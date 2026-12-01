@@ -183,6 +183,7 @@ interface QueueRow {
   code: string;
   state: 'booked' | 'cancelled';
   candidateMembershipIds: number[];
+  codeCancelled: boolean;
 }
 
 /**
@@ -219,6 +220,10 @@ export async function loadBookings(q: Queryable = db): Promise<LoyaltyBookings> 
  *   completed — the counted stays, by check-out descending then id.
  *   queue     — held bookings, newest received first then id descending, at most the queue limit;
  *               the suffix leaves the database already masked and the candidates are ids only.
+ *               `codeCancelled` (P8-42e1c D4) is computed here, in the same snapshot, and never
+ *               stored: a held BOOKED item whose program already has a cancelled stay of its code,
+ *               which a tap will not bring back. It is an existence test, not a JOIN, so no item can
+ *               repeat, and `coalesce` makes it a real boolean on every item.
  */
 async function bookingsOn(q: Queryable): Promise<LoyaltyBookings> {
   const year = await q.query<{ year: number }>('SELECT EXTRACT(YEAR FROM CURRENT_DATE)::int AS year');
@@ -241,7 +246,10 @@ async function bookingsOn(q: Queryable): Promise<LoyaltyBookings> {
               SELECT ms.id FROM loyalty_memberships ms
                WHERE ms.program_id = r.program_id AND ms.member_number IS NOT NULL
                  AND right(${NUMBER_KEY_SQL('ms.member_number')}, length(r.suffix)) = r.suffix
-               ORDER BY ms.id) END AS "candidateMembershipIds"
+               ORDER BY ms.id) END AS "candidateMembershipIds",
+            coalesce(r.booking ->> 'kind' = 'hotel_booked' AND EXISTS (
+              SELECT 1 FROM loyalty_stays s
+               WHERE s.program_id = r.program_id AND s.confirmation_code = r.booking ->> 'code' AND s.state = 'cancelled'), false) AS "codeCancelled"
        FROM loyalty_inbox_booking_reads r
       WHERE r.state = 'pending'
       ORDER BY r.received_on DESC, r.id DESC

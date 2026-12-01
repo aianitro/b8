@@ -253,11 +253,11 @@ describe('flights on /travel (P8-42e1b)', () => {
     const again = await resolve(owner, place, { action: 'ignore' });
     expect([again.status, again.body.error?.code]).toEqual([409, 'ITEM_RESOLVED']);
 
-    // Place is by hand, so it re-books a cancelled leg of the same identity.
+    // Place never re-books a cancelled leg of the same identity (P8-42e1c D3, D6): it stays cancelled.
     await segment(mA, 'ZQ42ETP08', 10, { state: 'cancelled', source: 'email', evidenceDay: -5 });
     const revive = await held(a, { code: 'ZQ42ETP08', day: -1 });
     expect((await resolve(owner, revive, { action: 'place', membershipId: mA })).status).toBe(200);
-    expect((await db.query(`SELECT state FROM loyalty_segments WHERE confirmation_code = 'ZQ42ETP08'`)).rows).toEqual([{ state: 'booked' }]);
+    expect((await db.query(`SELECT state FROM loyalty_segments WHERE confirmation_code = 'ZQ42ETP08'`)).rows).toEqual([{ state: 'cancelled' }]);
 
     // Ignore: that item alone.
     const ig = await held(a, { code: 'ZQ42ETP02' });

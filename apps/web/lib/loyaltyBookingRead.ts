@@ -257,8 +257,9 @@ type Applied = { state: 'applied'; stayId: number } | { state: 'stale' } | { sta
  *     award and state are replaced, its source becomes `email` and its evidence this mail. Its
  *     MEMBERSHIP IS NEVER CHANGED: the first attribution is sticky, so a later mail placed on another
  *     membership of the program updates the stay where it is. Otherwise nothing changes (`stale`).
- *     A mailed booking never revives a cancelled stay (SPEC.md A5); `byHand`, the hold's `place`,
- *     may.
+ *     A mailed booking never revives a cancelled stay (SPEC.md A5). Since P8-42e1c the hold's `place`
+ *     applies its booking as a mail too, so no caller passes `byHand` any more: a cancelled stay is
+ *     brought back only by the typed write.
  *
  * The row is locked before the rule reads it, and an insert that loses a race to another writer of
  * the same code falls through to the existing-stay branch rather than failing.
@@ -301,6 +302,21 @@ async function applyBooking(client: PoolClient, programId: number, membershipId:
     );
   }
   return { state: 'applied', stayId: stay.id };
+}
+
+/**
+ * Whether the program already holds a CANCELLED stay of this normalised code (P8-42e1c D1). A booked
+ * mail for such a code can only revive it, which a mail never may (A5), so the pass settles it as
+ * `stale` before attribution instead of holding it for a tap that could not apply it either. Read
+ * inside the caller's transaction after the program's memberships are locked, so a typed write or a
+ * tap of the same program cannot change the stay between this read and the read row being written.
+ */
+async function stayCancelled(client: PoolClient, programId: number, code: string): Promise<boolean> {
+  const r = await client.query(
+    `SELECT 1 FROM loyalty_stays WHERE program_id = $1 AND confirmation_code = $2 AND state = 'cancelled'`,
+    [programId, code]
+  );
+  return r.rows.length > 0;
 }
 
 /** What the pass decided for one read message; the run counts it. */
@@ -356,6 +372,13 @@ async function decideAndStore(c: Candidate, booking: CleanBooking): Promise<Outc
         } else {
           outcome = applied.state === 'stale' ? 'stale' : 'no_booking';
         }
+      } else if (b.kind === 'hotel_booked' && await stayCancelled(client, c.programId, b.code)) {
+        // Revive-only (P8-42e1c D1, D7): decided after the no-dates branch and BEFORE attribution and
+        // the not-mine list, so a re-forwarded confirmation of a cancelled stay is never held, whatever
+        // its suffix or forwarder. It stores no booking object and no reason, and no stay changes. A
+        // cancellation is never revive-only, and a booked mail for a booked stay or no stay goes on to
+        // attribution exactly as before.
+        outcome = 'stale';
       } else {
         const forwarder = c.memberId === null ? null : memberships.rows.find((m) => m.memberId === c.memberId)?.id ?? null;
         const notMine = suffix === null ? false : (await client.query(
@@ -612,7 +635,7 @@ interface ItemRow {
  *   place    — the membership must be one of the item's program. The held booking is applied by the
  *              dedupe and supersession rules, with the item's mail as evidence; the item becomes
  *              `placed_by_hand` (with the stay it wrote or updated, or none when the stay already
- *              reflects a newer mail).
+ *              reflects a newer mail or is cancelled: a tap never re-books, P8-42e1c D3).
  *   not_mine — the item, and every other held booking of its program and suffix, becomes `not_mine`;
  *              the pair is recorded on the not-mine list (idempotently) when there is a suffix.
  *   ignore   — the item becomes `ignored`. Nothing else.
@@ -641,8 +664,12 @@ export async function resolveBooking(id: number, body: LoyaltyBookingResolveRequ
       if (!memberships.rows.some((m) => m.id === body.membershipId)) {
         throw new Refusal(refuse('INVALID_INPUT', 'That membership is not one of this program.'));
       }
-      // By hand (SPEC.md A5): a person chose this booking, so it may re-book a cancelled stay.
-      const applied = await applyBooking(client, item.programId, body.membershipId, item.booking, { receivedOn: item.receivedOn, key: item.key }, true);
+      // Applied as a mail would be (P8-42e1c D3), not by hand: a person chose the membership, not to
+      // revive a cancellation. So a held booking over a cancelled stay leaves that stay exactly as it
+      // is and the item still resolves, with no stay; the page said so under the item (D5) before the
+      // tap. Every other effect, and the date rules, are what they were. The typed write is the way
+      // back for a cancelled stay.
+      const applied = await applyBooking(client, item.programId, body.membershipId, item.booking, { receivedOn: item.receivedOn, key: item.key }, false);
       await client.query(
         `UPDATE loyalty_inbox_booking_reads SET state = 'placed_by_hand', booking = NULL, membership_id = $2, stay_id = $3,
                 resolved_on = CURRENT_DATE

@@ -39,6 +39,8 @@
 // supersession against the code's group (`stale`), and only THEN attribution. Deciding staleness
 // before the hold is deliberate (D8): a re-forward of an old confirmation for a cancelled booking is
 // settled as `stale` and never offered for a tap that would re-book it by hand (42e1's NITS N6).
+// Since P8-42e1c the same holds for a partly cancelled code whose mail lists only cancelled legs and
+// would change nothing else, and a tap no longer re-books anything at all.
 //
 // ─── A SEGMENT IS NEVER DELETED ───────────────────────────────────────────────────────────────
 //
@@ -69,6 +71,7 @@ import {
   cleanFlight,
   flightStanding,
   flightSupersedes,
+  legIdentity,
   legsPlausible,
   planChanges,
   planFlight,
@@ -320,6 +323,22 @@ function bookingOf(flight: CleanFlight, receivedOn: string): Booking | null {
 }
 
 /**
+ * Whether a booked mail can only revive (P8-42e1c D2): its code has stored legs, every leg it lists
+ * has a row of that code in state `cancelled`, and its plan, made as a mail and not by hand, changes
+ * no row. The last test is what keeps the rule narrow: with every listed leg cancelled nothing is
+ * inserted or rewritten, so the plan changes something only when the mail says the itinerary is
+ * complete and a booked email leg is left unlisted, which it would cancel. Such a mail still has
+ * something worth a person's tap and goes on to attribution. Called only after the standing check,
+ * so a code that is WHOLLY cancelled never reaches it (that is already `stale`, 42e1b D8).
+ */
+function reviveOnly(existing: readonly StoredLeg[], b: Booking, receivedOn: string): boolean {
+  if (b.kind !== 'flight_booked' || existing.length === 0 || b.legs.length === 0) return false;
+  const cancelled = new Set(existing.filter((e) => e.state === 'cancelled').map(legIdentity));
+  if (!b.legs.every((l) => cancelled.has(legIdentity(l)))) return false;
+  return !planChanges(planFlight({ existing, incoming: b, receivedOn, byHand: false }));
+}
+
+/**
  * Decides one cleaned flight and stores the outcome in ONE transaction: the program's memberships are
  * locked first, so two writers of the same program (this pass, a tap, a typed write) take turns, and
  * the code's segments, the flight-read row and its state are written together or not at all.
@@ -360,6 +379,11 @@ async function decideAndStore(c: Candidate, flight: CleanFlight): Promise<Outcom
       } else if (b.kind === 'flight_cancelled' && b.legs.length === 0 && existing.length === 0) {
         // A whole-code cancellation of a code nothing knows: there is nothing to cancel.
         outcome = 'no_booking';
+      } else if (reviveOnly(existing, b, c.receivedOn)) {
+        // A partly cancelled code whose mail lists only cancelled legs and would change nothing else
+        // (P8-42e1c D2, D7): settled before attribution and the not-mine list, exactly like the
+        // wholly cancelled case above, so it is never held for a tap. Nothing is written.
+        outcome = 'stale';
       } else {
         const forwarder = c.memberId === null ? null : memberships.rows.find((m) => m.memberId === c.memberId)?.id ?? null;
         const notMine = suffix === null ? false : (await client.query(
@@ -617,7 +641,7 @@ interface ItemRow {
  * sentences and never echo input.
  *
  *   place    — the membership must be one of the item's program. The held booking is planned against
- *              the code's legs BY HAND (a person chose it, so it may re-book a cancelled leg; the date
+ *              the code's legs AS A MAIL (since P8-42e1c a tap never re-books a cancelled leg; the date
  *              rules still hold) with the item's mail as evidence; new legs go on the membership the
  *              code is already on, else the chosen one. The item becomes `placed_by_hand` with the
  *              chosen membership.
@@ -652,7 +676,12 @@ export async function resolveFlight(id: number, body: LoyaltyBookingResolveReque
       }
       const b = item.booking;
       const existing = await legsOfCode(client, item.programId, b.code);
-      const plan = planFlight({ existing, incoming: b, receivedOn: item.receivedOn, byHand: true });
+      // Planned as a mail would be (P8-42e1c D3), not by hand: a person chose the membership, not to
+      // revive a cancellation. A wholly cancelled code then plans nothing; a partly cancelled one
+      // leaves its cancelled legs alone and still rewrites its booked legs, inserts its new ones and,
+      // when complete, cancels unlisted booked email legs. The date rules are what they were. The
+      // typed write is the way back for a cancelled leg.
+      const plan = planFlight({ existing, incoming: b, receivedOn: item.receivedOn, byHand: false });
       if (planChanges(plan)) {
         const onto = existing.length > 0 ? existing[0].membershipId : body.membershipId;
         await applyPlan(client, item.programId, onto, b, plan, { receivedOn: item.receivedOn, key: item.key });

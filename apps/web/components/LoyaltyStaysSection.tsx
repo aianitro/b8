@@ -72,6 +72,10 @@ function HeldBooking({ item, programName, choices }: { item: LoyaltyBookingQueue
   return (
     <li className="py-2 text-sm">
       <p className="text-gray-900 break-words">{`${programName} · ${item.maskedSuffix ?? 'no number shown'} · ${kind} · ${propertyText(item.property)} · ${item.checkIn} to ${item.checkOut} · ${item.maskedCode}`}</p>
+      {/* P8-42e1c D5: said before the tap, because placing this item will leave the cancelled stay as it
+          is. Only an explicit `true` shows it; an absent key is not cancelled. Amber is the design
+          system's warning token. The buttons stay as they are: the item can still be resolved. */}
+      {item.codeCancelled === true && <p className="text-xs text-amber-600">{'This stay was cancelled. Adding this booking will not bring it back.'}</p>}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <select aria-label="Choose a membership for this stay" value={choice ?? ''} onChange={(e) => setChoice(e.target.value === '' ? null : Number(e.target.value))} className={field}>
           <option value="">Choose a membership</option>

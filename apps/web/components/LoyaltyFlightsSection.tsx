@@ -66,6 +66,10 @@ function HeldFlight({ item, programName, choices }: { item: LoyaltyFlightQueueIt
     <li className="py-2 text-sm">
       <p className="text-gray-900 break-words">{`${programName} · ${item.maskedSuffix ?? 'no number shown'} · ${what} · ${item.maskedCode}`}</p>
       <ul className="text-xs text-gray-500">{legs.map((t) => <li key={t}>{t}</li>)}</ul>
+      {/* P8-42e1c D5: said before the tap, because placing this item will leave a cancelled leg as it
+          is. Only an explicit `true` shows it; an absent key is not cancelled. Amber is the design
+          system's warning token. The buttons stay as they are: the item can still be resolved. */}
+      {item.codeCancelled === true && <p className="text-xs text-amber-600">{'A flight in this booking was cancelled. Adding this booking will not bring it back.'}</p>}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <select aria-label="Choose a membership for this flight" value={choice ?? ''} onChange={(e) => setChoice(e.target.value === '' ? null : Number(e.target.value))} className={field}>
           <option value="">Choose a membership</option>

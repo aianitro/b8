@@ -207,11 +207,11 @@ describe('hotel stays on /travel (P8-42e1)', () => {
     expect(await count(`SELECT count(*) AS n FROM loyalty_inbox_not_mine WHERE program_id = $1 AND suffix = 'NM12'`, [h])).toBe(1);
     expect((await resolve(owner, y, { action: 'not_mine' })).body.error?.code).toBe('ITEM_RESOLVED');
 
-    // Place is by hand, so it may re-book a cancelled stay of the same code (SPEC.md A5).
+    // Place never re-books a cancelled stay of the same code (P8-42e1c D3, D6): it stays cancelled.
     await stay(mA, 'ZQ42ETP08', 'CURRENT_DATE + 10', 'CURRENT_DATE + 12', 'cancelled');
     const revive = await held(h, { code: 'ZQ42ETP08' });
     expect((await resolve(owner, revive, { action: 'place', membershipId: mA })).status).toBe(200);
-    expect((await db.query(`SELECT state FROM loyalty_stays WHERE confirmation_code = 'ZQ42ETP08'`)).rows).toEqual([{ state: 'booked' }]);
+    expect((await db.query(`SELECT state FROM loyalty_stays WHERE confirmation_code = 'ZQ42ETP08'`)).rows).toEqual([{ state: 'cancelled' }]);
     // By hand the dates still decide: a held booking received the same day as the cancellation the stay
     // already reflects does not re-book it; the item is resolved and the stay is untouched.
     const same = await stay(mA, 'ZQ42ETP09', 'CURRENT_DATE + 10', 'CURRENT_DATE + 12', 'cancelled');

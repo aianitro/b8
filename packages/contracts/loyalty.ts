@@ -2135,6 +2135,15 @@ const SUFFIX_DECIDED_HOLDS: readonly string[] = ['unmatched_suffix', 'ambiguous_
  *   candidateMembershipIds — memberships of the item's program whose stored number ends with the
  *                            suffix, computed in SQL at read time, ascending, no repeat; empty with
  *                            no suffix. Ids only.
+ *   codeCancelled          — (P8-42e1c) true exactly when the item's `state` is `booked` and
+ *                            `loyalty_stays` holds a row of the item's program and code in state
+ *                            `cancelled`; false otherwise, and always false for a `cancelled` item.
+ *                            It warns that placing this item will not bring the stay back. NEVER
+ *                            STORED: computed in SQL at read time in the same snapshot as the queue,
+ *                            so an item held before its code was cancelled reads true as soon as the
+ *                            cancellation exists. The loader ALWAYS sets it to a real boolean; the key
+ *                            is optional only because a new required key is breaking under BUILD.md
+ *                            §9.2, and a consumer reads anything other than `true` as not cancelled.
  */
 export const LoyaltyBookingQueueItemSchema = z
   .strictObject({
@@ -2149,6 +2158,7 @@ export const LoyaltyBookingQueueItemSchema = z
     maskedCode: LoyaltyMaskedMemberNumberSchema,
     state: LoyaltyStayStateSchema,
     candidateMembershipIds: z.array(LoyaltyIdSchema),
+    codeCancelled: z.boolean().optional(),
   })
   .refine(stayDatesOk, {
     message: 'the check-out is after the check-in, within the night limit',
@@ -2436,6 +2446,16 @@ export const LoyaltySegmentCreateRequestSchema = z
  *                            when booked. A cancellation with none cancels the whole code.
  *   candidateMembershipIds — memberships of the item's program whose stored number ends with the
  *                            suffix, ascending, no repeat; empty with no suffix. Ids only.
+ *   codeCancelled          — (P8-42e1c) true exactly when the item's `state` is `booked` and at least
+ *                            one leg listed on the item has a `loyalty_segments` row of the item's
+ *                            program and code, with the same flight date, carrier and flight number,
+ *                            in state `cancelled`. A cancelled row of the code that the item does not
+ *                            list does not count, and a `cancelled` item is always false. It warns
+ *                            that placing this item will not bring that leg back. NEVER STORED:
+ *                            computed in SQL at read time in the same snapshot as the queue. The
+ *                            loader ALWAYS sets it to a real boolean; the key is optional only because
+ *                            a new required key is breaking under BUILD.md §9.2, and a consumer reads
+ *                            anything other than `true` as not cancelled.
  */
 export const LoyaltyFlightQueueItemSchema = z
   .strictObject({
@@ -2448,6 +2468,7 @@ export const LoyaltyFlightQueueItemSchema = z
     maskedCode: LoyaltyMaskedMemberNumberSchema,
     legs: z.array(StoredFlightLegSchema).max(LOYALTY_SEGMENTS_MAX_PER_MAIL),
     candidateMembershipIds: z.array(LoyaltyIdSchema),
+    codeCancelled: z.boolean().optional(),
   })
   .refine((i) => i.state !== 'booked' || i.legs.length >= 1, {
     message: 'a held booking has at least one leg',

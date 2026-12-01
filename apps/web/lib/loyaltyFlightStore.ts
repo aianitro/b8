@@ -185,6 +185,7 @@ interface QueueRow {
   state: 'booked' | 'cancelled';
   legs: LoyaltyFlightLeg[];
   candidateMembershipIds: number[];
+  codeCancelled: boolean;
 }
 
 /**
@@ -220,6 +221,12 @@ export async function loadFlights(q: Queryable = db): Promise<LoyaltyFlights> {
  *   queue                — held flight bookings, newest received first then id descending, at most
  *                          the queue limit; the suffix leaves the database already masked, the
  *                          candidates are ids only, and the code is masked before it leaves here.
+ *                          `codeCancelled` (P8-42e1c D4) is computed here, in the same snapshot,
+ *                          and never stored: a held BOOKED item at least one of whose LISTED legs
+ *                          (same date, carrier and number) has a cancelled row of its program and
+ *                          code, which a tap will not bring back. A cancelled leg the item does not
+ *                          list does not count. Existence tests, not JOINs, so no item can repeat,
+ *                          and `coalesce` makes it a real boolean on every item.
  *
  * A cancelled leg is in no list.
  */
@@ -245,7 +252,14 @@ async function flightsOn(q: Queryable): Promise<LoyaltyFlights> {
               SELECT ms.id FROM loyalty_memberships ms
                WHERE ms.program_id = r.program_id AND ms.member_number IS NOT NULL
                  AND right(${NUMBER_KEY_SQL('ms.member_number')}, length(r.suffix)) = r.suffix
-               ORDER BY ms.id) END AS "candidateMembershipIds"
+               ORDER BY ms.id) END AS "candidateMembershipIds",
+            coalesce(r.booking ->> 'kind' = 'flight_booked' AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(r.booking -> 'legs') l
+               WHERE EXISTS (
+                 SELECT 1 FROM loyalty_segments s
+                  WHERE s.program_id = r.program_id AND s.confirmation_code = r.booking ->> 'code' AND s.state = 'cancelled'
+                    AND s.flight_date = (l ->> 'flightDate')::date AND s.carrier = l ->> 'carrier'
+                    AND s.flight_number = l ->> 'flightNumber')), false) AS "codeCancelled"
        FROM loyalty_inbox_flight_reads r
       WHERE r.state = 'pending'
       ORDER BY r.received_on DESC, r.id DESC
