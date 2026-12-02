@@ -167,8 +167,12 @@ export async function saveTypedStay(body: LoyaltyStayCreateRequest): Promise<Loy
 /** The normalisation the suffix rule applies to a stored number, in SQL: letters and digits, upper-cased. */
 const NUMBER_KEY_SQL = (column: string) => `upper(regexp_replace(${column}, '[^A-Za-z0-9]', '', 'g'))`;
 
-/** A counted stay (SPEC.md D11): booked, checked out on or before today, and checked out this year. */
-const COUNTED_SQL = `s.state = 'booked' AND s.check_out <= CURRENT_DATE
+/**
+ * A counted stay (SPEC.md D11): booked, checked out on or before today, and checked out this year.
+ * Exported for the elite progress of P8-42e2, which must show THIS figure against a typed target and
+ * so reads the rule from here rather than restating it.
+ */
+export const COUNTED_SQL = `s.state = 'booked' AND s.check_out <= CURRENT_DATE
                  AND EXTRACT(YEAR FROM s.check_out) = EXTRACT(YEAR FROM CURRENT_DATE)`;
 
 interface QueueRow {

@@ -60,6 +60,8 @@ import { textForReader } from './domain/loyaltyInbox';
 import { matchSuffix, programCheck, type SuffixCandidate } from './domain/loyaltyRead';
 import { cleanBooking, placeBooking, supersedes, type CleanBooking } from './domain/loyaltyBooking';
 import { createBookingReader, readerAvailable, readTimeoutSeconds, type MailReader, type MailReaderResult } from './loyaltyReader';
+import { cleanPrintedPrice } from './domain/loyaltyRedemptionPrice';
+import { fillMailPriceForStay } from './loyaltyRedemptionStore';
 import {
   LOYALTY_READ_MAX_ATTEMPTS,
   LOYALTY_READ_MAX_CHARS,
@@ -326,8 +328,14 @@ type Outcome = 'none' | 'flight' | 'no_booking' | 'stale' | 'recorded' | 'pendin
  * Decides one cleaned booking and stores the outcome in ONE transaction: the program's memberships
  * are locked first, so two writers of the same program (this pass, a tap, a typed write) take turns,
  * and a stay, its booking-read row and its state are written together or not at all.
+ *
+ * `printedPrice` (P8-42e2 D11) is the cash price the confirmation printed, already cleaned by
+ * `cleanPrintedPrice` (canonical, or null). It is written only on the one path where a booked mail is
+ * APPLIED to a stay, and only into the stay's redemption when that redemption has no price yet and
+ * the stay is an award stay after the apply. A held, stale, cancelled or undated mail writes none,
+ * and the held booking object keeps exactly its keys (the price is lost with the hold, by decision).
  */
-async function decideAndStore(c: Candidate, booking: CleanBooking): Promise<Outcome> {
+async function decideAndStore(c: Candidate, booking: CleanBooking, printedPrice: string | null = null): Promise<Outcome> {
   const client = await db.connect();
   try {
     await client.query('BEGIN');
@@ -403,6 +411,7 @@ async function decideAndStore(c: Candidate, booking: CleanBooking): Promise<Outc
           if (applied.state === 'applied') {
             stayId = applied.stayId;
             outcome = 'recorded';
+            if (b.kind === 'hotel_booked' && b.award === true && printedPrice !== null) await fillMailPriceForStay(client, stayId, printedPrice);
           } else {
             outcome = 'stale';
           }
@@ -498,7 +507,7 @@ async function readAll(reader: MailReader, env: Env, counts: Counts): Promise<Lo
           if (!result.ok) {
             code = result.code;
           } else {
-            const outcome = await decideAndStore(c, cleanBooking(result.reading));
+            const outcome = await decideAndStore(c, cleanBooking(result.reading), cleanPrintedPrice(result.reading));
             counts.read++;
             if (outcome === 'recorded') counts.recorded++;
             else if (outcome === 'pending') counts.queued++;

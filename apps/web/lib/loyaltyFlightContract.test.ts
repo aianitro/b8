@@ -195,10 +195,10 @@ describe('the flights contract (P8-42e1b)', () => {
     expect(loyalty.LOYALTY_OBSERVATION_SOURCES).toEqual(['typed', 'import', 'email', 'screenshot']);
     const responses = Object.keys(loyalty).filter((k) => k.endsWith('ResponseSchema')).sort();
     expect(responses).toEqual([
-      'LoyaltyBookingResolveResponseSchema', 'LoyaltyInboxPollResponseSchema', 'LoyaltyInboxReadResponseSchema', 'LoyaltyInboxResolveResponseSchema',
-      'LoyaltyInstrumentResponseSchema', 'LoyaltyMemberNumberResponseSchema', 'LoyaltyMemberResponseSchema', 'LoyaltyMembershipResponseSchema',
-      'LoyaltyOverviewResponseSchema', 'LoyaltyProgramResponseSchema', 'LoyaltyScreenshotReadResponseSchema', 'LoyaltySegmentResponseSchema',
-      'LoyaltyStayResponseSchema',
+      'LoyaltyBookingResolveResponseSchema', 'LoyaltyCashRateReadResponseSchema', 'LoyaltyEliteTargetResponseSchema', 'LoyaltyInboxPollResponseSchema',
+      'LoyaltyInboxReadResponseSchema', 'LoyaltyInboxResolveResponseSchema', 'LoyaltyInstrumentResponseSchema', 'LoyaltyMemberNumberResponseSchema',
+      'LoyaltyMemberResponseSchema', 'LoyaltyMembershipResponseSchema', 'LoyaltyOverviewResponseSchema', 'LoyaltyProgramResponseSchema',
+      'LoyaltyRedemptionResponseSchema', 'LoyaltyScreenshotReadResponseSchema', 'LoyaltySegmentResponseSchema', 'LoyaltyStayResponseSchema',
     ]);
   });
 });

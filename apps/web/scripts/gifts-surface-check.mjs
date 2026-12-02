@@ -25,6 +25,10 @@
 // held-flight route `/api/v1/loyalty/inbox/flights/<id>` over real HTTP for both people, both flight
 // lists, a typed cancellation leaving a leg in no list, and no full confirmation code or
 // frequent-flyer number in any response).
+// P8-42e2 added H19 (the "Redemptions" and "Elite progress" sections: the redemption edit route, its
+// cash-rate screenshot read and confirm routes, and the elite target route over real HTTP for both
+// people; the read answering `disabled` with no key; one fixed price string shown exactly as stored;
+// and no full confirmation code or member number in any response), so the final line is `OK H1-H19`.
 //
 // THE MAILBOX VARIABLES. The dev server never inherits a `LOYALTY_IMAP_` variable from the shell that
 // runs this script: every one is removed from its environment, and five are then set to fabricated
@@ -1266,7 +1270,143 @@ try {
     pass('H18', `both users: the segments route is 401 with no credential, 403 for a read-scope token, 400 for seven refused bodies, 201 for an upcoming and a recent leg and 200 with the same id for the same leg again; /travel shows "Upcoming flights" and "Recent flights" once each with masked codes, "Hotel stays" as often as before, and the same Flights section for both people; the tap is 401, 403, 200 placed_by_hand, then 409, and the held leg is upcoming; a typed cancellation leaves the recent leg in no list and the row stored as cancelled; H15's ${READ.surface.expectAbsent.length} absent phrases stay absent, H16's control count and H17's dash hold; ${heard.length} responses hold no full code or frequent-flyer number`);
   }
 
-  console.log('OK H1-H18');
+  current = 'H19';
+  {
+    // The "Redemptions" and "Elite progress" sections (P8-42e2): the four new routes over real HTTP
+    // for both people, with no API key in the server's environment. A code canary and a member-number
+    // canary must appear in no response; only the masked code may. The price is a fabricated repeated
+    // digit, built from its parts, and must be shown exactly as stored after a dollar sign.
+    const NUMBER = 'ZQ42ESURFACERESORT8P3W';
+    const CODE = 'ZQ42ERESORTAW1';
+    const PRICE = ['22', '20'].join('.');
+    const SHOT = ['33', '30'].join('.');
+    psql(`
+      INSERT INTO loyalty_programs (name, kind, default_unit) VALUES ('ZQ42E Surface Resorts', 'hotel', 'points');
+      INSERT INTO household_members (display_name) VALUES ('ZQ42E Surface Sleeper');
+      INSERT INTO loyalty_memberships (member_id, program_id, member_number) VALUES
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42E Surface Sleeper'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42E Surface Resorts'), '${NUMBER}');
+      INSERT INTO loyalty_stays (membership_id, program_id, confirmation_code, check_in, check_out, property, state, source, award)
+        SELECT m.id, m.program_id, '${CODE}', CURRENT_DATE + 30, CURRENT_DATE + 32, 'ZQ42E Surface Resort', 'booked', 'typed', true
+          FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42E Surface Resorts';
+      INSERT INTO loyalty_instruments (membership_id, kind, description, source)
+        SELECT m.id, 'free_night', 'ZQ42E Surface free night', 'typed'
+          FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42E Surface Resorts';`);
+    const resortId = Number(psql(`SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42E Surface Resorts'`));
+    const unknownMembership = Number(psql(`SELECT coalesce(max(id), 0) + 1000 FROM loyalty_memberships`));
+    const redemptionId = Number(psql(`SELECT r.id FROM loyalty_redemptions r JOIN loyalty_stays s ON s.id = r.stay_id WHERE s.confirmation_code = '${CODE}'`));
+    const instrumentId = Number(psql(`SELECT id FROM loyalty_instruments WHERE membership_id = ${resortId}`));
+    check('H19', redemptionId > 0, 'the award stay has no redemption row');
+    const readToken = randomBytes(32).toString('base64url');
+    psql(`INSERT INTO auth_sessions (token_hash, credential_id, kind, scope, label, expires_at)
+      VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq42e redemptions read token', NOW() + interval '2 hours')`);
+    const heard = [];
+    const people = [['owner', w.owner], ['second user', w.two]];
+    const sendAs = async (method, path, headers, body, type = 'application/json') => {
+      const res = await fetch(`${ORIGIN}${path}`, { method, headers: { 'content-type': type, ...headers }, body: type === 'application/json' ? JSON.stringify(body) : body });
+      const text = await res.text();
+      heard.push(text);
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
+      return { status: res.status, json };
+    };
+    const travelOf = async (token) => {
+      const page = await get('/travel', token);
+      heard.push(page.text);
+      return { status: page.status, html: uncommented(page.text) };
+    };
+    const sectionText = (html, heading) => {
+      const start = html.indexOf(`>${heading}</h2>`);
+      const end = html.indexOf('</section>', start);
+      return start < 0 || end < 0 ? '' : html.slice(start, end).replace(/<[^>]+>/g, '\n').split('\n').map((t) => t.trim()).filter(Boolean).join('|');
+    };
+    const occurrences = (html, t) => html.split(t).length - 1;
+    const asOwner = { cookie: `b8_session=${w.owner}` };
+    const asTwo = { cookie: `b8_session=${w.two}` };
+    const patchPath = `/api/v1/loyalty/redemptions/${redemptionId}`;
+    const elitePath = `/api/v1/loyalty/elite-targets/${resortId}`;
+
+    // (a) The edit route: 401, 403, the refusals, then a typed price and a one-tap instrument link.
+    const anon = await sendAs('PATCH', patchPath, {}, { cashPrice: PRICE });
+    check('H19', anon.status === 401, `the redemption route with no credential answered ${anon.status}`);
+    const scoped = await sendAs('PATCH', patchPath, { authorization: `Bearer ${readToken}` }, { cashPrice: PRICE });
+    check('H19', scoped.status === 403, `the redemption route with a read-scope token answered ${scoped.status}`);
+    for (const [what, bad] of [
+      ['a source', { cashPrice: PRICE, source: 'typed' }],
+      ['an empty body', {}],
+      ['three decimals', { cashPrice: `${PRICE}5` }],
+      ['one decimal', { cashPrice: PRICE.slice(0, -1) }],
+      ['a JSON number', { cashPrice: 22 }],
+    ]) {
+      const r = await sendAs('PATCH', patchPath, asOwner, bad);
+      check('H19', r.status === 400, `the redemption route answered ${r.status} for ${what}`);
+    }
+    check('H19', psql(`SELECT count(*) FROM loyalty_redemptions WHERE id = ${redemptionId} AND cash_price IS NULL`) === '1', 'a refused request stored a price');
+    const typed = await sendAs('PATCH', patchPath, asOwner, { cashPrice: PRICE });
+    check('H19', typed.status === 200 && typed.json?.data?.cashPrice === PRICE && typed.json?.data?.cashPriceSource === 'typed', `the typed price answered ${typed.status}`);
+    check('H19', psql(`SELECT used_on IS NULL FROM loyalty_instruments WHERE id = ${instrumentId}`) === 't', 'an instrument was marked used without a tap');
+    const linked = await sendAs('PATCH', patchPath, asTwo, { instrumentId });
+    check('H19', linked.status === 200 && linked.json?.data?.instrumentId === instrumentId, `the link answered ${linked.status}`);
+    check('H19', psql(`SELECT used_on = CURRENT_DATE FROM loyalty_instruments WHERE id = ${instrumentId}`) === 't', 'the linked instrument is not used today');
+
+    // (b) The cash-rate read with no key is `disabled` and writes nothing; the confirm stores `screenshot`.
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 60 }, (_, i) => (i * 7) % 251)]);
+    const shotAnon = await sendAs('POST', `${patchPath}/screenshot`, {}, jpeg, 'image/jpeg');
+    check('H19', shotAnon.status === 401, `the cash-rate read with no credential answered ${shotAnon.status}`);
+    const shotScoped = await sendAs('POST', `${patchPath}/screenshot`, { authorization: `Bearer ${readToken}` }, jpeg, 'image/jpeg');
+    check('H19', shotScoped.status === 403, `the cash-rate read with a read-scope token answered ${shotScoped.status}`);
+    const shot = await sendAs('POST', `${patchPath}/screenshot`, asOwner, jpeg, 'image/jpeg');
+    check('H19', shot.status === 200 && shot.json?.data?.outcome === 'disabled' && shot.json?.data?.cashPrice === null, `the cash-rate read answered ${shot.status} ${shot.json?.data?.outcome}`);
+    check('H19', psql(`SELECT cash_price_source FROM loyalty_redemptions WHERE id = ${redemptionId}`) === 'typed', 'the read changed the stored price');
+    const confirmBad = await sendAs('POST', `${patchPath}/screenshot/confirm`, asOwner, { cashPrice: SHOT, source: 'typed' });
+    check('H19', confirmBad.status === 400, `the confirm with a source answered ${confirmBad.status}`);
+    const confirmed = await sendAs('POST', `${patchPath}/screenshot/confirm`, asTwo, { cashPrice: SHOT });
+    check('H19', confirmed.status === 200 && confirmed.json?.data?.cashPrice === SHOT && confirmed.json?.data?.cashPriceSource === 'screenshot', `the confirm answered ${confirmed.status}`);
+
+    // (c) The elite target route: 401, 403, the refusals, then a target the page shows against a dash.
+    const eliteAnon = await sendAs('PUT', elitePath, {}, { nights: 20 });
+    check('H19', eliteAnon.status === 401, `the elite route with no credential answered ${eliteAnon.status}`);
+    const eliteScoped = await sendAs('PUT', elitePath, { authorization: `Bearer ${readToken}` }, { nights: 20 });
+    check('H19', eliteScoped.status === 403, `the elite route with a read-scope token answered ${eliteScoped.status}`);
+    for (const [what, bad] of [['366', { nights: 366 }], ['zero', { nights: 0 }], ['a string', { nights: '20' }], ['an extra key', { nights: 20, tier: 'x' }]]) {
+      const r = await sendAs('PUT', elitePath, asOwner, bad);
+      check('H19', r.status === 400, `the elite route answered ${r.status} for ${what}`);
+    }
+    const missing = await sendAs('PUT', `/api/v1/loyalty/elite-targets/${unknownMembership}`, asOwner, { nights: 20 });
+    check('H19', missing.status === 404, `the elite route answered ${missing.status} for an unknown membership`);
+    const target = await sendAs('PUT', elitePath, asOwner, { nights: 20 });
+    check('H19', target.status === 200 && target.json?.data?.nights === 20 && target.json?.data?.membershipId === resortId, `the elite target answered ${target.status}`);
+
+    // (d) /travel for both people: each heading once, the price exactly as stored, the masked code,
+    // the target against a dash, and the same two sections for both.
+    const texts = [];
+    for (const [who, token] of people) {
+      const page = await travelOf(token);
+      check('H19', page.status === 200, `/travel answered ${page.status} for the ${who}`);
+      check('H19', occurrences(page.html, '>Redemptions</h2>') === 1 && occurrences(page.html, '>Elite progress</h2>') === 1, `/travel does not show each new heading once for the ${who}`);
+      const red = sectionText(page.html, 'Redemptions');
+      check('H19', red.includes(`$${SHOT}`) && red.includes('from a screenshot') && red.includes('••••TAW1'), `/travel lacks the price, its source or the masked code for the ${who}`);
+      check('H19', red.includes('Paid with ZQ42E Surface free night') && !red.includes('Showing the newest redemptions only.'), `/travel lacks the linked instrument for the ${who}`);
+      check('H19', sectionText(page.html, 'Elite progress').includes('— of 20 nights'), `/travel lacks the elite line for the ${who}`);
+      texts.push(red + '#' + sectionText(page.html, 'Elite progress'));
+    }
+    check('H19', texts[0] !== '#' && texts[0] === texts[1], 'the two users see different section text');
+
+    // (e) No response of the step holds the full code or the member number.
+    for (const text of heard) for (const canary of [NUMBER, CODE]) check('H19', !holds(text, canary), 'a response of the step holds a canary');
+
+    // (f) The step's own rows go before its program: the stay first (its redemption goes with it).
+    psql(`
+      DELETE FROM loyalty_stays WHERE program_id = (SELECT id FROM loyalty_programs WHERE name = 'ZQ42E Surface Resorts');
+      DELETE FROM loyalty_instruments WHERE membership_id = ${resortId};
+      DELETE FROM loyalty_elite_targets WHERE membership_id = ${resortId};
+      DELETE FROM loyalty_memberships WHERE program_id = (SELECT id FROM loyalty_programs WHERE name = 'ZQ42E Surface Resorts');
+      DELETE FROM loyalty_programs WHERE name = 'ZQ42E Surface Resorts';
+      DELETE FROM household_members WHERE display_name = 'ZQ42E Surface Sleeper';`);
+    check('H19', psql(`SELECT count(*) FROM loyalty_redemptions WHERE id = ${redemptionId}`) === '0', 'the step left its redemption behind');
+    pass('H19', `both users: the redemption route is 401 with no credential, 403 for a read-scope token, 400 for five refused bodies, 200 for a typed price and a tapped instrument (used today, never before the tap); the cash-rate read is 401, 403, then 200 disabled with nothing written; the confirm refuses a source and stores the screenshot price; the elite route is 401, 403, 400 for four refused bodies, 404 for an unknown membership and 200 for a target; /travel shows each new heading once, the price exactly as stored, the linked instrument and "— of 20 nights", the same for both people; ${heard.length} responses hold no full code or member number`);
+  }
+
+  console.log('OK H1-H19');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

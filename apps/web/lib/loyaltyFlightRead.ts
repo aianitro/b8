@@ -81,6 +81,8 @@ import {
   type Leg,
 } from './domain/loyaltyFlight';
 import { createFlightReader, readerAvailable, readTimeoutSeconds, type MailReader, type MailReaderResult } from './loyaltyReader';
+import { cleanPrintedPrice } from './domain/loyaltyRedemptionPrice';
+import { fillMailPriceForFlight } from './loyaltyRedemptionStore';
 import {
   LOYALTY_READ_MAX_ATTEMPTS,
   LOYALTY_READ_MAX_CHARS,
@@ -342,8 +344,13 @@ function reviveOnly(existing: readonly StoredLeg[], b: Booking, receivedOn: stri
  * Decides one cleaned flight and stores the outcome in ONE transaction: the program's memberships are
  * locked first, so two writers of the same program (this pass, a tap, a typed write) take turns, and
  * the code's segments, the flight-read row and its state are written together or not at all.
+ *
+ * `printedPrice` (P8-42e2 D11) is the booking's printed cash price, already cleaned by
+ * `cleanPrintedPrice`. It is written only when a booked mail's plan is APPLIED, once per booking (the
+ * code's one redemption, however many legs), only into an empty price and only when the booking is an
+ * award booking after the apply. A held, stale or cancellation mail writes none.
  */
-async function decideAndStore(c: Candidate, flight: CleanFlight): Promise<Outcome> {
+async function decideAndStore(c: Candidate, flight: CleanFlight, printedPrice: string | null = null): Promise<Outcome> {
   const client = await db.connect();
   try {
     await client.query('BEGIN');
@@ -412,6 +419,7 @@ async function decideAndStore(c: Candidate, flight: CleanFlight): Promise<Outcom
           if (planChanges(plan)) {
             await applyPlan(client, c.programId, membershipId, b, plan, { receivedOn: c.receivedOn, key: c.key });
             outcome = 'recorded';
+            if (b.kind === 'flight_booked' && b.award === true && printedPrice !== null) await fillMailPriceForFlight(client, c.programId, b.code, printedPrice);
           } else {
             outcome = 'stale';
           }
@@ -505,7 +513,7 @@ async function readAll(reader: MailReader, env: Env, counts: Counts): Promise<Lo
           if (!result.ok) {
             code = result.code;
           } else {
-            const outcome = await decideAndStore(c, cleanFlight(result.reading));
+            const outcome = await decideAndStore(c, cleanFlight(result.reading), cleanPrintedPrice(result.reading));
             counts.read++;
             if (outcome === 'recorded') counts.recorded++;
             else if (outcome === 'pending') counts.queued++;

@@ -4,6 +4,7 @@ import TravelBoard from '@/components/TravelBoard';
 import { loadOverview } from '@/lib/loyaltyStore';
 import { loadBookings } from '@/lib/loyaltyBookingStore';
 import { loadFlights } from '@/lib/loyaltyFlightStore';
+import { loadElite, loadRedemptions } from '@/lib/loyaltyRedemptionStore';
 
 // Nights & Miles (P8-42a). Reads the database directly, like app/properties/page.tsx, and hands the
 // client board exactly what `GET /api/v1/loyalty` returns: member numbers MASKED, balances as
@@ -28,7 +29,11 @@ import { loadFlights } from '@/lib/loyaltyFlightStore';
 // P8-42e1b: the `Flights` section's payload is loaded the same way, by its own loader, in the same
 // `Promise.all`. It carries flight legs (dates, airport, carrier and flight codes, MASKED confirmation
 // codes) and held flight bookings, read from the loyalty tables alone; it counts nothing.
+//
+// P8-42e2: the redemptions and the elite progress payloads are loaded the same way, by their own
+// loaders, in the same `Promise.all`. They carry masked codes, cash prices as decimal text, instrument
+// ids and counts of nights, read from the loyalty tables alone; no ledger row.
 export default async function TravelPage() {
-  const [overview, bookings, flights] = await Promise.all([loadOverview(), loadBookings(), loadFlights()]);
-  return <TravelBoard overview={overview} bookings={bookings} flights={flights} />;
+  const [overview, bookings, flights, redemptions, elite] = await Promise.all([loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadElite()]);
+  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} elite={elite} />;
 }

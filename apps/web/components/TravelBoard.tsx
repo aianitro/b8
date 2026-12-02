@@ -17,11 +17,17 @@
 // payload has an airline membership, a flight or a held booking. It is a section of its own rather
 // than part of the stays section, whose wording is pinned and whose count line is about nights.
 //
+// The redemptions and elite sections (P8-42e2) follow "Flights", each under the same rule: optional,
+// and drawn only when its payload has something to show (a listed redemption; a hotel membership).
+// Each has its own component and its own loader, so neither the stays nor the flights section, nor
+// any payload they read, changes.
+//
 // The "Link a card" choices (P8-42b) are the server's credit cards less the ones a membership already
 // holds: one card earns into one membership, so a taken card is not offered.
 
 import type { LoyaltyBookings, LoyaltyOverview } from '@b8/contracts/loyalty';
 import type { LoyaltyFlights } from '@b8/contracts/loyalty';
+import type { LoyaltyElite, LoyaltyRedemptions } from '@b8/contracts/loyalty';
 import LoyaltyAddPanel from './LoyaltyAddPanel';
 import LoyaltyProgramCard from './LoyaltyProgramCard';
 import LoyaltyInstrumentList from './LoyaltyInstrumentList';
@@ -29,8 +35,16 @@ import LoyaltyInboxPanel from './LoyaltyInboxPanel';
 import LoyaltyScreenshotDue from './LoyaltyScreenshotDue';
 import LoyaltyStaysSection from './LoyaltyStaysSection';
 import LoyaltyFlightsSection from './LoyaltyFlightsSection';
+import LoyaltyRedemptionsSection from './LoyaltyRedemptionsSection';
+import LoyaltyEliteSection from './LoyaltyEliteSection';
 
-export default function TravelBoard({ overview, bookings, flights }: { overview: LoyaltyOverview; bookings?: LoyaltyBookings; flights?: LoyaltyFlights }) {
+export default function TravelBoard({ overview, bookings, flights, redemptions, elite }: {
+  overview: LoyaltyOverview;
+  bookings?: LoyaltyBookings;
+  flights?: LoyaltyFlights;
+  redemptions?: LoyaltyRedemptions;
+  elite?: LoyaltyElite;
+}) {
   const programOf = new Map(overview.programs.map((p) => [p.id, p]));
   const taken = new Set(overview.cards.flatMap((c) => c.memberships.map((m) => m.cardAccountId)));
   const cardChoices = overview.cardAccounts.filter((a) => !taken.has(a.id));
@@ -63,6 +77,8 @@ export default function TravelBoard({ overview, bookings, flights }: { overview:
       )}
       {bookings && <LoyaltyStaysSection bookings={bookings} overview={overview} />}
       {flights && <LoyaltyFlightsSection flights={flights} overview={overview} />}
+      {redemptions && <LoyaltyRedemptionsSection redemptions={redemptions} overview={overview} />}
+      {bookings && elite && <LoyaltyEliteSection bookings={bookings} elite={elite} overview={overview} />}
       <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400">Certificates &amp; credits</h2>
       <LoyaltyInstrumentList instruments={overview.instruments} holderOf={holderOf} />
       {/* P8-42c1: forwarded loyalty mail — polling, forwarding health and coverage. */}

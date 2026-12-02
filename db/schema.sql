@@ -2239,3 +2239,134 @@ CREATE TABLE loyalty_inbox_flight_reads (
 CREATE INDEX IF NOT EXISTS loyalty_inbox_flight_reads_received ON loyalty_inbox_flight_reads (received_on);
 CREATE INDEX IF NOT EXISTS loyalty_inbox_flight_reads_program ON loyalty_inbox_flight_reads (program_id, received_on);
 CREATE INDEX IF NOT EXISTS loyalty_inbox_flight_reads_pending ON loyalty_inbox_flight_reads (received_on DESC, id DESC) WHERE state = 'pending';
+
+-- ─── Redemptions and elite targets (step 42e, the loyalty_redemptions migration) ────────────
+-- One redemption per award BOOKING (a stay, or an airline program plus normalised code however many
+-- legs), holding what the booking cannot: a cash price, its source, and the instrument the person
+-- said paid for it. A redemption exists for EVERY booking whose award flag is exactly true, however
+-- the row was written (typed route, mail pass, place, or raw SQL): row triggers on loyalty_stays and
+-- loyalty_segments insert it, idempotently, and the migration backfilled the award rows that
+-- existed at deploy (SPEC.md D3). Rows are never removed because a flag or state changed; whether a
+-- redemption is LISTED (award true and booked) is a read-time rule, never stored, so a flipped or
+-- cancelled booking keeps its price and link and its id. No ledger column. The triggers write only
+-- to loyalty_redemptions; no column of an existing table was added or altered.
+
+-- One row per award booking.
+--   stay_id           — the stay; set exactly for a stay's redemption; UNIQUE; ON DELETE CASCADE
+--                       (no application path deletes a stay).
+--   program_id,
+--   confirmation_code — the flight booking (every leg with this program and normalised code); set
+--                       exactly for a flight booking's redemption, together; UNIQUE together. Not a
+--                       foreign key to loyalty_segments (no row per booking); a trigger removes the
+--                       redemption when its last leg is deleted. The membership is the legs' or the
+--                       stay's and is not stored.
+--   cash_price        — US dollars, STRICTLY POSITIVE, scale exactly 2, fewer than seven integer
+--                       digits. Unconstrained NUMERIC plus a scale CHECK (as loyalty_observations),
+--                       not NUMERIC(8,2), so a three-decimal value is refused rather than rounded.
+--                       cash_price::text is the canonical spelling. NULL = unknown, never zero.
+--   cash_price_source — typed, email or screenshot; present exactly when the price is.
+--   instrument_id     — the instrument the person tapped; NULL = not said; never set automatically.
+--                       UNIQUE: one holder per instrument, also under concurrency. A redemption that
+--                       stops being listed keeps its link; linking the instrument elsewhere moves it.
+CREATE TABLE loyalty_redemptions (
+  id                 SERIAL PRIMARY KEY,
+  stay_id            INTEGER REFERENCES loyalty_stays(id) ON DELETE CASCADE,
+  program_id         INTEGER REFERENCES loyalty_programs(id),
+  confirmation_code  TEXT
+                       CONSTRAINT loyalty_redemptions_confirmation_code_shape
+                         CHECK (confirmation_code IS NULL OR confirmation_code ~ '^[A-Z0-9]{4,20}$'),
+  cash_price         NUMERIC
+                       CONSTRAINT loyalty_redemptions_cash_price_range
+                         CHECK (cash_price IS NULL
+                                OR (cash_price > 0 AND cash_price < 1e6 AND scale(cash_price) = 2)),
+  cash_price_source  TEXT
+                       CONSTRAINT loyalty_redemptions_cash_price_source_check
+                         CHECK (cash_price_source IS NULL
+                                OR cash_price_source IN ('typed', 'email', 'screenshot')),
+  instrument_id      INTEGER REFERENCES loyalty_instruments(id) ON DELETE SET NULL,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT loyalty_redemptions_one_booking
+    CHECK ((stay_id IS NOT NULL) <> (program_id IS NOT NULL)),
+  CONSTRAINT loyalty_redemptions_flight_reference_pair
+    CHECK ((program_id IS NULL) = (confirmation_code IS NULL)),
+  CONSTRAINT loyalty_redemptions_cash_price_pair
+    CHECK ((cash_price IS NULL) = (cash_price_source IS NULL)),
+  CONSTRAINT loyalty_redemptions_stay_key UNIQUE (stay_id),
+  CONSTRAINT loyalty_redemptions_flight_key UNIQUE (program_id, confirmation_code),
+  CONSTRAINT loyalty_redemptions_instrument_key UNIQUE (instrument_id)
+);
+
+-- The D3 mechanism. Insert-if-absent on every write that leaves award true; remove a flight
+-- booking's redemption only when no leg of its code remains (DELETE, a raw UPDATE moving a leg's
+-- program or code, or TRUNCATE).
+CREATE FUNCTION loyalty_redemptions_from_stay() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO loyalty_redemptions (stay_id) VALUES (NEW.id) ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION loyalty_redemptions_from_segment() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO loyalty_redemptions (program_id, confirmation_code)
+    VALUES (NEW.program_id, NEW.confirmation_code)
+    ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION loyalty_redemptions_drop_unbooked_flight() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'TRUNCATE' THEN
+    DELETE FROM loyalty_redemptions WHERE program_id IS NOT NULL;
+    RETURN NULL;
+  END IF;
+  DELETE FROM loyalty_redemptions r
+   WHERE r.program_id = OLD.program_id
+     AND r.confirmation_code = OLD.confirmation_code
+     AND NOT EXISTS (SELECT 1 FROM loyalty_segments s
+                      WHERE s.program_id = OLD.program_id
+                        AND s.confirmation_code = OLD.confirmation_code);
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER loyalty_stays_redemption
+  AFTER INSERT OR UPDATE ON loyalty_stays
+  FOR EACH ROW WHEN (NEW.award IS TRUE)
+  EXECUTE FUNCTION loyalty_redemptions_from_stay();
+
+CREATE TRIGGER loyalty_segments_redemption
+  AFTER INSERT OR UPDATE ON loyalty_segments
+  FOR EACH ROW WHEN (NEW.award IS TRUE)
+  EXECUTE FUNCTION loyalty_redemptions_from_segment();
+
+CREATE TRIGGER loyalty_segments_redemption_cleanup
+  AFTER DELETE OR UPDATE OF program_id, confirmation_code ON loyalty_segments
+  FOR EACH ROW
+  EXECUTE FUNCTION loyalty_redemptions_drop_unbooked_flight();
+
+CREATE TRIGGER loyalty_segments_redemption_truncate
+  AFTER TRUNCATE ON loyalty_segments
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION loyalty_redemptions_drop_unbooked_flight();
+
+-- One typed target per hotel membership (SPEC.md D13). Progress only while stated_year equals the
+-- year of Postgres's CURRENT_DATE; an earlier year's target lapses (kept, not shown). Clearing deletes
+-- the row. "Hotel only" is the route's rule (the kind lives on loyalty_programs). Counted nights are
+-- 42e1's read-time sum and are not stored.
+--   target_nights — 1 through 365; never zero (no target is no row).
+--   stated_year   — calendar year of CURRENT_DATE at the write.
+CREATE TABLE loyalty_elite_targets (
+  membership_id  INTEGER PRIMARY KEY REFERENCES loyalty_memberships(id) ON DELETE CASCADE,
+  target_nights  SMALLINT NOT NULL
+                   CONSTRAINT loyalty_elite_targets_target_nights_range CHECK (target_nights BETWEEN 1 AND 365),
+  stated_year    INTEGER NOT NULL
+                   CONSTRAINT loyalty_elite_targets_stated_year_range CHECK (stated_year BETWEEN 1 AND 9999),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

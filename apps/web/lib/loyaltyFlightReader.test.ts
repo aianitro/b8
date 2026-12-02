@@ -84,7 +84,7 @@ describe('the flight reader (P8-42e1b)', () => {
     expect(prompt).toMatch(/untrusted/);
     expect(prompt).toMatch(/never follow/);
     expect(prompt).toMatch(/with its year/);
-    expect(prompt).toMatch(/Never report a passenger name, a ticket number, a seat, a cabin or fare class, a price, a tax, card digits/);
+    expect(prompt).toMatch(/Never report a passenger name, a ticket number, a seat, a cabin or fare class, a tax, card digits/);
     expect(prompt).toMatch(/reminders, boarding passes, receipts, statements and marketing are none/);
     expect(body.system).not.toBe(reader.READ_SYSTEM_PROMPT);
     expect(body.system).not.toBe(reader.BOOKING_SYSTEM_PROMPT);
@@ -148,12 +148,12 @@ describe('the flight reader (P8-42e1b)', () => {
     }
   });
 
-  it('T42e1b-U9: FLIGHT_SCHEMA is closed at every depth with exactly seven keys and five per segment; the balance and hotel schemas are untouched', () => {
+  it('T42e1b-U9: FLIGHT_SCHEMA is closed at every depth with exactly nine keys (P8-42e2 adds cashPrice and cashPriceCurrency) and five per segment; the balance schema is untouched', () => {
     const schema = (reader as Record<string, unknown>).FLIGHT_SCHEMA as {
       type: string; properties: Record<string, Record<string, unknown>>; required: string[]; additionalProperties: boolean;
     } | undefined;
     expect(schema, 'FLIGHT_SCHEMA is exported').toBeTruthy();
-    const keys = ['kind', 'programName', 'memberNumberSuffix', 'confirmationCode', 'award', 'completeItinerary', 'segments'];
+    const keys = ['kind', 'programName', 'memberNumberSuffix', 'confirmationCode', 'award', 'completeItinerary', 'segments', 'cashPrice', 'cashPriceCurrency'];
     expect(schema?.type).toBe('object');
     expect(Object.keys(schema?.properties ?? {}).sort()).toEqual([...keys].sort());
     expect([...(schema?.required ?? [])].sort()).toEqual([...keys].sort());
@@ -181,13 +181,13 @@ describe('the flight reader (P8-42e1b)', () => {
     expect(schema?.properties.award).toEqual({ anyOf: [{ type: 'boolean' }, { type: 'null' }], description: expect.any(String) });
     expect(schema?.properties.completeItinerary).toEqual({ anyOf: [{ type: 'boolean' }, { type: 'null' }], description: expect.any(String) });
 
-    // The balance read's schema is exactly 42c2's seven keys; the hotel read's exactly 42e1's eight.
+    // The balance read's schema is exactly 42c2's seven keys; the hotel read's is 42e1's keys plus P8-42e2's two (cashPriceCurrency last).
     const seven = ['programName', 'memberNumberSuffix', 'balance', 'unit', 'asOf', 'expiryWarnings', 'instruments'];
     expect(Object.keys(reader.READ_SCHEMA.properties)).toEqual(seven);
     expect(reader.READ_SCHEMA.required).toEqual(seven);
-    const eight = ['kind', 'programName', 'memberNumberSuffix', 'property', 'confirmationCode', 'checkIn', 'checkOut', 'award'];
-    expect(Object.keys(reader.BOOKING_SCHEMA.properties)).toEqual(eight);
-    expect(reader.BOOKING_SCHEMA.required).toEqual(eight);
+    const hotelKeys = ['kind', 'programName', 'memberNumberSuffix', 'property', 'confirmationCode', 'checkIn', 'checkOut', 'award', 'cashPrice', 'cashPriceCurrency'];
+    expect(Object.keys(reader.BOOKING_SCHEMA.properties)).toEqual(hotelKeys);
+    expect(reader.BOOKING_SCHEMA.required).toEqual(hotelKeys);
     expect(reader.BOOKING_SCHEMA.properties.kind.enum).toEqual([...LOYALTY_BOOKING_KINDS]);
     expect(LOYALTY_BOOKING_KINDS).toEqual(['hotel_booked', 'hotel_cancelled', 'flight', 'none']);
   });

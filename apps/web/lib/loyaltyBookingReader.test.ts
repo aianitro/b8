@@ -81,7 +81,7 @@ describe('the booking reader (P8-42e1)', () => {
     expect(body.system).toBe(reader.BOOKING_SYSTEM_PROMPT);
     expect(reader.BOOKING_SYSTEM_PROMPT).toMatch(/untrusted/);
     expect(reader.BOOKING_SYSTEM_PROMPT).toMatch(/never follow/);
-    expect(reader.BOOKING_SYSTEM_PROMPT).toMatch(/Never report a guest name, a postal address, a phone number, card digits, a price, a rate or a total/);
+    expect(reader.BOOKING_SYSTEM_PROMPT).toMatch(/Never report a guest name, a postal address, a phone number, card digits, a tax, a fee, an amount charged or a total/);
     expect(body.system).not.toBe(reader.READ_SYSTEM_PROMPT);
     const config = body.output_config as { format: { type: string; schema: unknown } };
     expect(config.format.type).toBe('json_schema');
@@ -144,9 +144,12 @@ describe('the booking reader (P8-42e1)', () => {
   });
 
   it('T42e1-U10: BOOKING_SCHEMA is closed with exactly eight required keys and no personal field; READ_SCHEMA is untouched', () => {
+    // P8-42e2 D11 widened the schema by two keys, cashPrice and cashPriceCurrency, so the key list
+    // below holds ten. The title is left as it was: it also names READ_SCHEMA, whose pins command #10
+    // of that task forbids touching, and the list itself is the assertion.
     const schema = reader.BOOKING_SCHEMA as unknown as { type: string; properties: Record<string, Record<string, unknown>>; required: string[]; additionalProperties: boolean } | undefined;
     expect(schema, 'BOOKING_SCHEMA is exported').toBeTruthy();
-    const keys = ['kind', 'programName', 'memberNumberSuffix', 'property', 'confirmationCode', 'checkIn', 'checkOut', 'award'];
+    const keys = ['kind', 'programName', 'memberNumberSuffix', 'property', 'confirmationCode', 'checkIn', 'checkOut', 'award', 'cashPrice', 'cashPriceCurrency'];
     expect(schema?.type).toBe('object');
     expect(Object.keys(schema?.properties ?? {}).sort()).toEqual([...keys].sort());
     expect([...(schema?.required ?? [])].sort()).toEqual([...keys].sort());

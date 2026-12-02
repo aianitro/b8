@@ -1,7 +1,8 @@
 // Loyalty (P8-42a) — household members, the program catalog with its aliases, memberships with a
 // derived current balance, append-only balance observations, instruments, and (P8-42c1) the loyalty
 // inbox, and (P8-42c2) reading it, and (P8-42d) reading a screenshot, and (P8-42e1) hotel stays, and
-// (P8-42e1b) flights. The twenty endpoints, stated once:
+// (P8-42e1b) flights, and (P8-42e2) redemptions and elite targets. The twenty-four endpoints, stated
+// once:
 //
 //   GET   /api/v1/loyalty                                 —                                → LoyaltyOverviewResponseSchema
 //   POST  /api/v1/loyalty/members                         LoyaltyMemberCreateRequestSchema → LoyaltyMemberResponseSchema (201)
@@ -23,6 +24,10 @@
 //   POST  /api/v1/loyalty/inbox/bookings/[id]             LoyaltyBookingResolveRequestSchema → LoyaltyBookingResolveResponseSchema
 //   POST  /api/v1/loyalty/segments                        LoyaltySegmentCreateRequestSchema → LoyaltySegmentResponseSchema (201 created, 200 corrected)
 //   POST  /api/v1/loyalty/inbox/flights/[id]              LoyaltyBookingResolveRequestSchema → LoyaltyBookingResolveResponseSchema
+//   PATCH /api/v1/loyalty/redemptions/[id]                LoyaltyRedemptionPatchRequestSchema → LoyaltyRedemptionResponseSchema
+//   POST  /api/v1/loyalty/redemptions/[id]/screenshot     image bytes (JPEG, PNG or WebP)  → LoyaltyCashRateReadResponseSchema (200 for every read)
+//   POST  /api/v1/loyalty/redemptions/[id]/screenshot/confirm LoyaltyRedemptionScreenshotConfirmRequestSchema → LoyaltyRedemptionResponseSchema
+//   PUT   /api/v1/loyalty/elite-targets/[id]              LoyaltyEliteTargetRequestSchema  → LoyaltyEliteTargetResponseSchema
 //
 // There is no route that updates or deletes an observation, and none that deletes a member, a
 // program, a membership or an instrument. An edited balance is a POST of a new observation.
@@ -2563,3 +2568,303 @@ export type LoyaltySegment = z.infer<typeof LoyaltySegmentSchema>;
 export type LoyaltySegmentCreateRequest = z.infer<typeof LoyaltySegmentCreateRequestSchema>;
 export type LoyaltyFlightQueueItem = z.infer<typeof LoyaltyFlightQueueItemSchema>;
 export type LoyaltyFlights = z.infer<typeof LoyaltyFlightsSchema>;
+
+// ─── Redemptions and elite progress (P8-42e2) ───────────────────────────────────────────────────
+//
+// A REDEMPTION is an award booking: a stay whose award flag is exactly true, or a flight booking
+// (one airline program and normalised code, however many legs) with at least one leg whose flag is
+// exactly true, in any state. A null flag ("not stated") and false ("cash") are never an award. The
+// database keeps one row per award booking for every write path, raw SQL included (table and
+// triggers in the loyalty_redemptions migration), and its id is stable across flag
+// flips, cancellation and re-booking, and added legs.
+//
+// LISTED is a read-time rule, never stored: an award booking that is booked (a stay in state
+// `booked`; a flight booking with at least one leg `booked`). Only listed redemptions appear in a
+// payload or can be edited; one that stops being listed keeps its price and its instrument link.
+//
+// THE CASH PRICE is the displaced cost of paying in cash: US dollars, strictly positive, decimal
+// text end to end in exactly one spelling (`isLoyaltyCashPrice`), never a JSON number, never
+// rounded, never compared with or copied from a ledger amount. Null is "unknown" and is rendered as
+// a dash, never as zero. It never appears in a log line, an error body or any payload but these.
+//
+// THE CONFIRMATION CODE IS AN IDENTIFIER, exactly as for stays and segments: no schema here has a
+// field that can hold it in full (every entry carries `maskedCode`), and none has a field for a
+// member number.
+//
+// ELITE PROGRESS is a typed target of nights against 42e1's counted nights this year. Nothing here
+// computes a percentage, a remaining count or a tier.
+//
+// `LoyaltyOverviewSchema`, `LoyaltyBookingsSchema`, `LoyaltyFlightsSchema`, `LoyaltyStaySchema`,
+// `LoyaltySegmentSchema`, `LoyaltyMembershipSchema` and `LoyaltyErrorCodeSchema` are deliberately
+// unchanged: the two new payloads have their own loaders.
+
+/**
+ * The most redemptions one payload carries: the newest this many listed ones. When more are listed,
+ * the payload says so with `hasMore` and the page shows one fixed sentence. There is no paging.
+ */
+export const LOYALTY_REDEMPTIONS_MAX = 100;
+/** What a redemption redeems: a hotel stay, or a flight booking (all legs of one code). Never stored: it follows from which reference the row holds. */
+export const LOYALTY_REDEMPTION_KINDS = ['stay', 'flight'] as const;
+/**
+ * Where a stored cash price came from. Equals `loyalty_redemptions_cash_price_source_check`. Never in
+ * a request body: the PATCH route writes `typed`, the paid mail read writes `email` (and only into an
+ * empty price), the screenshot confirm route writes `screenshot`.
+ */
+export const LOYALTY_CASH_PRICE_SOURCES = ['typed', 'email', 'screenshot'] as const;
+/** The largest elite target, in nights, inclusive. Equals `loyalty_elite_targets_target_nights_range`; the smallest is 1. */
+export const LOYALTY_ELITE_TARGET_MAX_NIGHTS = 365;
+
+export const LoyaltyRedemptionKindSchema = z.enum(LOYALTY_REDEMPTION_KINDS);
+export const LoyaltyCashPriceSourceSchema = z.enum(LOYALTY_CASH_PRICE_SOURCES);
+
+/**
+ * THE ONE SPELLING OF A CASH PRICE (SPEC.md D4): an integer part of one to six digits with no
+ * leading zero (a lone `0` only before the decimal point), a decimal point, exactly two decimals,
+ * and strictly greater than zero. No sign, exponent, space, symbol or thousands separator. Decided
+ * on the text alone, so nothing is ever converted. It equals what `cash_price::text` emits for a
+ * stored value (the column's scale CHECK and bound), so a handler emits that text unchanged.
+ * Cleaning a model's proposal into this spelling is `cleanPrintedPrice`'s job in the app, never this.
+ */
+export function isLoyaltyCashPrice(text: string): boolean {
+  return /^(?:0|[1-9]\d{0,5})\.\d{2}$/.test(text) && text !== '0.00';
+}
+
+/** A cash price, as requests carry it and payloads emit it. A JSON number is refused. */
+export const LoyaltyCashPriceSchema = z
+  .string()
+  .refine(isLoyaltyCashPrice, 'a cash price is a positive amount with exactly two decimals and at most six integer digits');
+
+/** Ascending with no repeat: the order every id list here is emitted in. */
+const strictlyAscending = (ids: number[]) => ids.every((id, k, a) => k === 0 || a[k - 1] < id);
+
+/**
+ * The fields every redemption entry carries, whatever it redeems.
+ *
+ *   id                    — the redemption's own stable id (the `[id]` of its routes).
+ *   membershipId          — the booking's membership (the stay's, or the legs').
+ *   programId             — the booking's program.
+ *   maskedCode            — the booking's code, masked; the ONLY code field.
+ *   cashPrice             — canonical text or null (unknown; rendered as a dash, never zero).
+ *   cashPriceSource       — where the price came from; null exactly when the price is.
+ *   instrumentId          — the instrument the person tapped as having paid for it, or null. Its
+ *                           description comes from the overview's instruments; never set by a guess.
+ *   eligibleInstrumentIds — the instruments that may be tapped for it now (SPEC.md D5: same
+ *                           membership, unused, a fitting kind, not expired, issued, and not held by
+ *                           another LISTED redemption), ascending. A convenience: the route checks
+ *                           the same rules itself.
+ */
+const redemptionCommon = {
+  id: LoyaltyIdSchema,
+  membershipId: LoyaltyIdSchema,
+  programId: LoyaltyIdSchema,
+  maskedCode: LoyaltyMaskedMemberNumberSchema,
+  cashPrice: LoyaltyCashPriceSchema.nullable(),
+  cashPriceSource: LoyaltyCashPriceSourceSchema.nullable(),
+  instrumentId: LoyaltyIdSchema.nullable(),
+  eligibleInstrumentIds: z.array(LoyaltyIdSchema),
+};
+
+/**
+ * One listed redemption, as every payload and route answer shows it. Discriminated on `kind`:
+ *
+ *   stay   — `property` (null = not stated, rendered `Property not stated`), `checkIn`, `checkOut`.
+ *   flight — the EARLIEST BOOKED leg's `flightDate`, `origin` and `destination` (a cancelled leg
+ *            never dates or describes the booking).
+ *
+ * Strict per branch, so no key can hold a full code, a member number, a guest name, a total or a
+ * per-point figure. The refinements make a price without its source (or the reverse) and an
+ * unordered eligible list unparseable.
+ */
+export const LoyaltyRedemptionSchema = z
+  .discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('stay'),
+      ...redemptionCommon,
+      property: z.string().refine(isStayProperty, 'expected a stored property name').nullable(),
+      checkIn: calendarDate,
+      checkOut: calendarDate,
+    }),
+    z.strictObject({
+      kind: z.literal('flight'),
+      ...redemptionCommon,
+      flightDate: calendarDate,
+      origin: airportStored,
+      destination: airportStored,
+    }),
+  ])
+  .refine((r) => (r.cashPrice === null) === (r.cashPriceSource === null), {
+    message: 'a cash price and its source are present together or absent together',
+    path: ['cashPriceSource'],
+  })
+  .refine((r) => strictlyAscending(r.eligibleInstrumentIds), {
+    message: 'eligible instruments are ascending with no repeat',
+    path: ['eligibleInstrumentIds'],
+  })
+  .refine((r) => r.kind !== 'stay' || r.checkOut > r.checkIn, {
+    message: 'the check-out is after the check-in',
+    path: ['checkOut'],
+  })
+  .refine((r) => r.kind !== 'flight' || r.origin !== r.destination, AIRPORTS_DIFFER);
+
+/** The date a redemption is ordered by: a stay's check-in, a flight booking's earliest booked leg. */
+const redemptionDate = (r: z.infer<typeof LoyaltyRedemptionSchema>) => (r.kind === 'stay' ? r.checkIn : r.flightDate);
+
+/**
+ * THE REDEMPTIONS PAYLOAD for the `Redemptions` section on /travel, produced in one snapshot.
+ *
+ *   redemptions — the listed redemptions of every year, newest first: by booking date descending
+ *                 (see `redemptionDate`), then id descending; at most `LOYALTY_REDEMPTIONS_MAX`, the
+ *                 newest ones.
+ *   hasMore     — true exactly when more than `LOYALTY_REDEMPTIONS_MAX` are listed and the oldest
+ *                 were left out. So `hasMore` true always comes with a full list.
+ *
+ * Empty is a valid payload (the page then renders no section). No count, total or sum is carried.
+ */
+export const LoyaltyRedemptionsSchema = z
+  .strictObject({
+    redemptions: z.array(LoyaltyRedemptionSchema).max(LOYALTY_REDEMPTIONS_MAX),
+    hasMore: z.boolean(),
+  })
+  .refine((p) => !p.hasMore || p.redemptions.length === LOYALTY_REDEMPTIONS_MAX, {
+    message: 'more are listed only when the payload is full',
+    path: ['hasMore'],
+  })
+  .refine(
+    (p) =>
+      p.redemptions.every((r, k, a) => {
+        if (k === 0) return true;
+        const prev = a[k - 1];
+        const d = redemptionDate(prev);
+        const e = redemptionDate(r);
+        return d > e || (d === e && prev.id > r.id);
+      }),
+    { message: 'redemptions are newest first by booking date, then id descending', path: ['redemptions'] }
+  );
+
+/**
+ * `PATCH /api/v1/loyalty/redemptions/[id]` — set or clear the price, and link, replace or remove the
+ * instrument, on a LISTED redemption (else 400 `INVALID_INPUT`; an unknown id is 404).
+ *
+ *   cashPrice    — a canonical price replaces whatever price is there, whatever its source, and is
+ *                  stored with source `typed`; null clears the price and its source together.
+ *   instrumentId — an eligible instrument (SPEC.md D5, checked by the route) is linked and its
+ *                  `used_on` set to Postgres's CURRENT_DATE; a different one already held is
+ *                  released (its `used_on` back to null). The instrument already held is a no-op.
+ *                  Null removes the link and clears the held instrument's `used_on`, and no other's.
+ *
+ * At least one key. Both keys are applied in one transaction, or neither. There is deliberately no
+ * `source`, `cashPriceSource`, `state`, `membershipId` or booking key, and the strict object refuses
+ * each: a client never chooses provenance and never edits the booking through its redemption.
+ * Error messages never echo the submitted price.
+ */
+export const LoyaltyRedemptionPatchRequestSchema = z
+  .strictObject({
+    cashPrice: LoyaltyCashPriceSchema.nullable().optional(),
+    instrumentId: LoyaltyIdSchema.nullable().optional(),
+  })
+  .refine((b) => Object.keys(b).length > 0, 'nothing to change');
+
+/**
+ * `POST /api/v1/loyalty/redemptions/[id]/screenshot` — the cash-rate read answer. Writes nothing.
+ *
+ *   outcome   — `read` (the model answered and the price was cleaned), `disabled` (no
+ *               `ANTHROPIC_API_KEY`; nothing sent) or `error` (`errorCode` says how). All HTTP 200.
+ *   errorCode — set exactly on `error`. No library or model text accompanies it.
+ *   cashPrice — on `read`, the cleaned canonical price, or null when nothing usable was shown (a
+ *               reading, not an error). Always null on `disabled` and `error`.
+ *
+ * Strict: no key can carry the image, the currency text, a name or the model's answer.
+ */
+export const LoyaltyCashRateReadSchema = z
+  .strictObject({
+    outcome: LoyaltyScreenshotOutcomeSchema,
+    errorCode: LoyaltyReadErrorCodeSchema.nullable(),
+    cashPrice: LoyaltyCashPriceSchema.nullable(),
+  })
+  .refine((r) => (r.errorCode !== null) === (r.outcome === 'error'), {
+    message: 'errorCode is set exactly when the outcome is error',
+    path: ['errorCode'],
+  })
+  .refine((r) => r.outcome === 'read' || r.cashPrice === null, {
+    message: 'a disabled or failed read carries no price',
+    path: ['cashPrice'],
+  });
+
+/**
+ * `POST /api/v1/loyalty/redemptions/[id]/screenshot/confirm` — stores the confirmed price on a
+ * LISTED redemption with the source the HANDLER sets, `screenshot`, replacing whatever price was
+ * there; answers `LoyaltyRedemptionResponseSchema`. The price is required and canonical (never
+ * null: clearing is the PATCH route's). No `source` key, and the strict object refuses one. Never
+ * reads an image. Error messages never echo the price.
+ */
+export const LoyaltyRedemptionScreenshotConfirmRequestSchema = z.strictObject({
+  cashPrice: LoyaltyCashPriceSchema,
+});
+
+/** An elite target in whole nights, 1 through `LOYALTY_ELITE_TARGET_MAX_NIGHTS`. A JSON integer only: a fraction or a string is refused, never coerced. */
+const eliteTargetNights = z.int().min(1).max(LOYALTY_ELITE_TARGET_MAX_NIGHTS);
+
+/**
+ * One hotel membership's progress this year. Present only when the membership has a target stated
+ * in the calendar year of Postgres's CURRENT_DATE (an earlier year's target lapses and is absent).
+ *
+ *   targetNights   — the typed target.
+ *   nightsThisYear — 42e1's counted figure for the membership, by the same rule as
+ *                    `LoyaltyBookingNightsSchema` (booked stays checked out on or before CURRENT_DATE
+ *                    in its year); null when nothing counts (rendered as a dash), never 0.
+ *
+ * Strict: no percentage, remaining count, tier or bar can be carried.
+ */
+export const LoyaltyEliteProgressSchema = z.strictObject({
+  membershipId: LoyaltyIdSchema,
+  targetNights: eliteTargetNights,
+  nightsThisYear: z.int().min(1).nullable(),
+});
+
+/**
+ * THE ELITE PAYLOAD for the `Elite progress` section on /travel: one entry per hotel membership with
+ * a current-year target, membership ids strictly ascending. A membership with no current-year target
+ * has no entry (the page offers only the control to set one).
+ */
+export const LoyaltyEliteSchema = z
+  .strictObject({
+    progress: z.array(LoyaltyEliteProgressSchema),
+  })
+  .refine((e) => strictlyAscending(e.progress.map((p) => p.membershipId)), {
+    message: 'progress is strictly ascending by membership with no repeat',
+    path: ['progress'],
+  });
+
+/**
+ * `PUT /api/v1/loyalty/elite-targets/[id]` (the id is a membership id) — set or replace the target,
+ * stored with the calendar year of Postgres's CURRENT_DATE; null clears it. `nights` is a required
+ * key. The membership must be of a hotel-kind program (else 400 `INVALID_INPUT`, the route's rule).
+ */
+export const LoyaltyEliteTargetRequestSchema = z.strictObject({
+  nights: eliteTargetNights.nullable(),
+});
+
+/** The PUT answer: the membership and the target as stored, or null after a clear. */
+export const LoyaltyEliteTargetSchema = z.strictObject({
+  membershipId: LoyaltyIdSchema,
+  nights: eliteTargetNights.nullable(),
+});
+
+/** `PATCH …/redemptions/[id]` and `POST …/redemptions/[id]/screenshot/confirm`. */
+export const LoyaltyRedemptionResponseSchema = apiResponseSchema(LoyaltyRedemptionSchema);
+/** `POST …/redemptions/[id]/screenshot`. */
+export const LoyaltyCashRateReadResponseSchema = apiResponseSchema(LoyaltyCashRateReadSchema);
+/** `PUT …/elite-targets/[id]`. */
+export const LoyaltyEliteTargetResponseSchema = apiResponseSchema(LoyaltyEliteTargetSchema);
+
+export type LoyaltyRedemptionKind = z.infer<typeof LoyaltyRedemptionKindSchema>;
+export type LoyaltyCashPriceSource = z.infer<typeof LoyaltyCashPriceSourceSchema>;
+export type LoyaltyRedemption = z.infer<typeof LoyaltyRedemptionSchema>;
+export type LoyaltyRedemptions = z.infer<typeof LoyaltyRedemptionsSchema>;
+export type LoyaltyRedemptionPatchRequest = z.infer<typeof LoyaltyRedemptionPatchRequestSchema>;
+export type LoyaltyCashRateRead = z.infer<typeof LoyaltyCashRateReadSchema>;
+export type LoyaltyRedemptionScreenshotConfirmRequest = z.infer<typeof LoyaltyRedemptionScreenshotConfirmRequestSchema>;
+export type LoyaltyEliteProgress = z.infer<typeof LoyaltyEliteProgressSchema>;
+export type LoyaltyElite = z.infer<typeof LoyaltyEliteSchema>;
+export type LoyaltyEliteTargetRequest = z.infer<typeof LoyaltyEliteTargetRequestSchema>;
+export type LoyaltyEliteTarget = z.infer<typeof LoyaltyEliteTargetSchema>;
