@@ -1,8 +1,8 @@
 // Loyalty (P8-42a) — household members, the program catalog with its aliases, memberships with a
 // derived current balance, append-only balance observations, instruments, and (P8-42c1) the loyalty
 // inbox, and (P8-42c2) reading it, and (P8-42d) reading a screenshot, and (P8-42e1) hotel stays, and
-// (P8-42e1b) flights, and (P8-42e2) redemptions and elite targets. The twenty-four endpoints, stated
-// once:
+// (P8-42e1b) flights, and (P8-42e2) redemptions and elite targets, and (P8-42e2c) stay charges. The
+// twenty-five endpoints, stated once:
 //
 //   GET   /api/v1/loyalty                                 —                                → LoyaltyOverviewResponseSchema
 //   POST  /api/v1/loyalty/members                         LoyaltyMemberCreateRequestSchema → LoyaltyMemberResponseSchema (201)
@@ -28,6 +28,7 @@
 //   POST  /api/v1/loyalty/redemptions/[id]/screenshot     image bytes (JPEG, PNG or WebP)  → LoyaltyCashRateReadResponseSchema (200 for every read)
 //   POST  /api/v1/loyalty/redemptions/[id]/screenshot/confirm LoyaltyRedemptionScreenshotConfirmRequestSchema → LoyaltyRedemptionResponseSchema
 //   PUT   /api/v1/loyalty/elite-targets/[id]              LoyaltyEliteTargetRequestSchema  → LoyaltyEliteTargetResponseSchema
+//   POST  /api/v1/loyalty/stays/[id]/charge               LoyaltyStayChargeRequestSchema   → LoyaltyStayChargeResponseSchema
 //
 // There is no route that updates or deletes an observation, and none that deletes a member, a
 // program, a membership or an instrument. An edited balance is a POST of a new observation.
@@ -2868,3 +2869,232 @@ export type LoyaltyEliteProgress = z.infer<typeof LoyaltyEliteProgressSchema>;
 export type LoyaltyElite = z.infer<typeof LoyaltyEliteSchema>;
 export type LoyaltyEliteTargetRequest = z.infer<typeof LoyaltyEliteTargetRequestSchema>;
 export type LoyaltyEliteTarget = z.infer<typeof LoyaltyEliteTargetSchema>;
+
+// ─── Stay charges (P8-42e2c) ────────────────────────────────────────────────────────────────────
+//
+// A booked hotel stay is LINKED to the one ledger charge that paid for it: by the daily pass when
+// the match is confident (`auto`), or by a person's tap on an offered charge (`confirmed`). Tables
+// in the loyalty_stay_charges migration; a link and a rejection hold ids and a source only.
+//
+// WHAT AN ENTRY CARRIES OF THE LEDGER: a row id, its posted date, its amount and its account's name,
+// which the gift mask keeps for every viewer anyway, and nothing else. No schema here has a key that
+// can hold ledger text (a merchant, a description, a note, a category or any Plaid field), a full
+// confirmation code or a member number, and the strict objects refuse any such key at every depth.
+// The ledger is read as viewer null, and a row a gift holds before its reveal is a candidate for
+// nobody and is never shown, so every viewer receives identical payloads (SPEC.md D2, D9).
+//
+// THE AMOUNT is the ledger column's decimal text, strictly positive (a charge is money out; a refund
+// or credit is negative and is never a candidate), never negated, never a JSON number, never
+// rounded, summed or compared with any other amount. It is shown after a dollar sign as it is.
+//
+// OFFERED, CANDIDATE and CONFIDENT are read-time rules, never stored (SPEC.md D3). The window is
+// `LOYALTY_CHARGE_WINDOW_AFTER_DAYS`; the text signal is the app's `chargeTextSignal`.
+//
+// `LoyaltyOverviewSchema`, `LoyaltyBookingsSchema`, `LoyaltyFlightsSchema`, `LoyaltyStaySchema`,
+// `LoyaltySegmentSchema`, `LoyaltyRedemptionsSchema`, `LoyaltyMembershipSchema` and
+// `LoyaltyErrorCodeSchema` are deliberately unchanged: the new payload has its own loader, and the
+// route's refusals reuse `INVALID_INPUT` and `NOT_FOUND`.
+
+/**
+ * The most stays one `Stay charges` payload carries: the newest this many that hold a shown link or
+ * an offer. When more qualify, the payload says so with `hasMore` and the page shows one fixed
+ * sentence. There is no paging.
+ */
+export const LOYALTY_CHARGES_MAX = 50;
+/**
+ * The most charges offered for one stay: the newest by posted date, then ledger row id descending.
+ * A candidate beyond these is not offered, and the route refuses to confirm or reject it.
+ */
+export const LOYALTY_CHARGE_OFFERS_MAX = 3;
+/**
+ * The window, in days after the check-out, inclusive: a charge is a candidate when its posted date
+ * is on or after the stay's check-in and on or before its check-out plus this many days. A charge
+ * before the check-in (a prepaid rate) is never a candidate. Calendar dates from Postgres only.
+ */
+export const LOYALTY_CHARGE_WINDOW_AFTER_DAYS = 7;
+/**
+ * Who made a link. Equals `loyalty_stay_charges_source_check`. Never in a request body: the daily
+ * pass writes `auto`, the confirm action writes `confirmed`.
+ */
+export const LOYALTY_CHARGE_SOURCES = ['auto', 'confirmed'] as const;
+/**
+ * What an entry is. NEVER STORED. `matched` — the stay holds a shown link; `offered` — the stay is
+ * booked, holds no shown link, and has at least one offered charge.
+ */
+export const LOYALTY_CHARGE_MATCH_STATES = ['matched', 'offered'] as const;
+
+export const LoyaltyChargeSourceSchema = z.enum(LOYALTY_CHARGE_SOURCES);
+export const LoyaltyChargeMatchStateSchema = z.enum(LOYALTY_CHARGE_MATCH_STATES);
+
+/**
+ * THE ONE SPELLING OF A CHARGE AMOUNT: what the ledger column (NUMERIC with scale 2 and ten integer
+ * digits) emits as text for a strictly positive value. An integer part of one to ten digits with no
+ * leading zero (a lone `0` only before the decimal point), a decimal point, exactly two decimals,
+ * and not zero. No sign, exponent, space, symbol or thousands separator. Decided on the text alone,
+ * so nothing is converted; the loader selects the amount as text and emits it unchanged.
+ */
+export function isLoyaltyChargeAmount(text: string): boolean {
+  return /^(?:0|[1-9]\d{0,9})\.\d{2}$/.test(text) && text !== '0.00';
+}
+
+/** A charge amount as every payload emits it. A JSON number is refused. */
+export const LoyaltyChargeAmountSchema = z
+  .string()
+  .refine(isLoyaltyChargeAmount, 'a charge amount is positive decimal text with exactly two decimals');
+
+/**
+ * One ledger charge as an entry shows it, and nothing more.
+ *
+ *   transactionId — the ledger row's id: the key the confirm and reject actions name.
+ *   postedOn      — its posted date (never the authorised date).
+ *   amount        — its amount, canonical and strictly positive (see `isLoyaltyChargeAmount`).
+ *   accountName   — its account's name, as stored. Never an account number or mask.
+ */
+export const LoyaltyChargeRefSchema = z.strictObject({
+  transactionId: LoyaltyIdSchema,
+  postedOn: calendarDate,
+  amount: LoyaltyChargeAmountSchema,
+  accountName: z.string().min(1),
+});
+
+/**
+ * One offered charge: the reference plus `onLinkedCard`, true exactly when the charge's account is
+ * the card linked to the stay's membership (`card_account_id`, P8-42b), else false.
+ */
+export const LoyaltyChargeOfferSchema = z.strictObject({
+  ...LoyaltyChargeRefSchema.shape,
+  onLinkedCard: z.boolean(),
+});
+
+/**
+ * One stay in the `Stay charges` section.
+ *
+ *   stayId, membershipId, programId — the stay and where it sits.
+ *   property     — null = not stated (rendered `Property not stated`).
+ *   maskedCode   — the stay's code, masked; the ONLY code field.
+ *   checkIn, checkOut — the stay's dates.
+ *   state        — the stay's state. A matched entry may be `cancelled` (a confirmed link survives
+ *                  cancellation, and an auto link is shown until the next pass dissolves it); an
+ *                  offered entry is always `booked`.
+ *   match        — `matched` or `offered`.
+ *   charge       — the linked charge; present exactly when `matched`.
+ *   source       — who made the link; present exactly when `matched`.
+ *   offers       — empty when `matched`; one to `LOYALTY_CHARGE_OFFERS_MAX` when `offered`, newest
+ *                  posted date first, then ledger row id descending, no row twice.
+ *
+ * A stay with neither a shown link nor an offer has no entry at all: never an empty one.
+ */
+export const LoyaltyStayChargeEntrySchema = z
+  .strictObject({
+    stayId: LoyaltyIdSchema,
+    membershipId: LoyaltyIdSchema,
+    programId: LoyaltyIdSchema,
+    property: z.string().refine(isStayProperty, 'expected a stored property name').nullable(),
+    maskedCode: LoyaltyMaskedMemberNumberSchema,
+    checkIn: calendarDate,
+    checkOut: calendarDate,
+    state: LoyaltyStayStateSchema,
+    match: LoyaltyChargeMatchStateSchema,
+    charge: LoyaltyChargeRefSchema.nullable(),
+    source: LoyaltyChargeSourceSchema.nullable(),
+    offers: z.array(LoyaltyChargeOfferSchema).max(LOYALTY_CHARGE_OFFERS_MAX),
+  })
+  .refine(stayDatesOk, {
+    message: 'the check-out is after the check-in, within the night limit',
+    path: ['checkOut'],
+  })
+  .refine((e) => e.match !== 'matched' || (e.charge !== null && e.source !== null && e.offers.length === 0), {
+    message: 'a matched entry has its charge and source and no offers',
+    path: ['match'],
+  })
+  .refine((e) => e.match !== 'offered' || (e.charge === null && e.source === null && e.offers.length >= 1), {
+    message: 'an offered entry has no charge or source and at least one offer',
+    path: ['match'],
+  })
+  .refine((e) => e.match !== 'offered' || e.state === 'booked', {
+    message: 'a cancelled stay is never offered a charge',
+    path: ['state'],
+  })
+  .refine((e) => new Set(e.offers.map((o) => o.transactionId)).size === e.offers.length, {
+    message: 'a charge is offered at most once per stay',
+    path: ['offers'],
+  })
+  .refine(
+    (e) =>
+      e.offers.every((o, k, a) => {
+        if (k === 0) return true;
+        const prev = a[k - 1];
+        return prev.postedOn > o.postedOn || (prev.postedOn === o.postedOn && prev.transactionId > o.transactionId);
+      }),
+    { message: 'offers are newest posted first, then id descending', path: ['offers'] }
+  );
+
+/**
+ * THE STAY CHARGES PAYLOAD for the `Stay charges` section on /travel, produced in one snapshot.
+ *
+ *   charges — the entries, newest check-in first, then stay id descending; at most
+ *             `LOYALTY_CHARGES_MAX`, the newest ones.
+ *   hasMore — true exactly when more than `LOYALTY_CHARGES_MAX` stays qualify and the oldest were left
+ *             out. So `hasMore` true always comes with a full list.
+ *
+ * Empty is a valid payload (the page then renders no section). No count, total or sum is carried.
+ */
+export const LoyaltyStayChargesSchema = z
+  .strictObject({
+    charges: z.array(LoyaltyStayChargeEntrySchema).max(LOYALTY_CHARGES_MAX),
+    hasMore: z.boolean(),
+  })
+  .refine((p) => !p.hasMore || p.charges.length === LOYALTY_CHARGES_MAX, {
+    message: 'more qualify only when the payload is full',
+    path: ['hasMore'],
+  })
+  .refine(
+    (p) =>
+      p.charges.every((e, k, a) => {
+        if (k === 0) return true;
+        const prev = a[k - 1];
+        return prev.checkIn > e.checkIn || (prev.checkIn === e.checkIn && prev.stayId > e.stayId);
+      }),
+    { message: 'entries are newest check-in first, then stay id descending', path: ['charges'] }
+  );
+
+/**
+ * `POST /api/v1/loyalty/stays/[id]/charge` (the id is a stay id) — one action on one stay.
+ *
+ *   confirm — link `transactionId`, which must be currently OFFERED for this stay (so every hard
+ *             filter, the window, the text signal, the rejection list and the cap already hold),
+ *             with source `confirmed`. Refused when the stay already holds a link or is cancelled.
+ *   reject  — record (stay, `transactionId`) as rejected; it must be currently offered.
+ *   unlink  — remove the stay's link (auto or confirmed, the stay in any state) and record the same
+ *             pair as rejected. Refused when the stay holds no link.
+ *
+ * Discriminated on `action` and strict per branch, so a `transactionId` with `unlink`, a missing one
+ * with `confirm` or `reject`, a string, zero, a negative or a fraction, and any other key are all
+ * refused. Every refusal of an action is 400 `INVALID_INPUT` with one fixed message that echoes
+ * nothing and does not say why, so a held row's existence is never disclosed.
+ */
+export const LoyaltyStayChargeRequestSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('confirm'), transactionId: LoyaltyIdSchema }),
+  z.strictObject({ action: z.literal('reject'), transactionId: LoyaltyIdSchema }),
+  z.strictObject({ action: z.literal('unlink') }),
+]);
+
+/**
+ * The route's answer: the stay's entry after the change, or null when the stay then has neither a
+ * shown link nor an offer (and so would have no entry in the payload).
+ */
+export const LoyaltyStayChargeSchema = z.strictObject({
+  charge: LoyaltyStayChargeEntrySchema.nullable(),
+});
+
+/** `POST …/stays/[id]/charge`. */
+export const LoyaltyStayChargeResponseSchema = apiResponseSchema(LoyaltyStayChargeSchema);
+
+export type LoyaltyChargeSource = z.infer<typeof LoyaltyChargeSourceSchema>;
+export type LoyaltyChargeMatchState = z.infer<typeof LoyaltyChargeMatchStateSchema>;
+export type LoyaltyChargeRef = z.infer<typeof LoyaltyChargeRefSchema>;
+export type LoyaltyChargeOffer = z.infer<typeof LoyaltyChargeOfferSchema>;
+export type LoyaltyStayChargeEntry = z.infer<typeof LoyaltyStayChargeEntrySchema>;
+export type LoyaltyStayCharges = z.infer<typeof LoyaltyStayChargesSchema>;
+export type LoyaltyStayChargeRequest = z.infer<typeof LoyaltyStayChargeRequestSchema>;
+export type LoyaltyStayCharge = z.infer<typeof LoyaltyStayChargeSchema>;

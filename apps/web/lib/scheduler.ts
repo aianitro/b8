@@ -11,6 +11,7 @@ import { runLoyaltyInboxDaily } from './loyaltyInbox';
 import { runLoyaltyReadDaily } from './loyaltyInboxRead';
 import { runLoyaltyBookingsDaily } from './loyaltyBookingRead';
 import { runLoyaltyFlightsDaily } from './loyaltyFlightRead';
+import { runLoyaltyChargeMatchDaily } from './loyaltyChargeMatch';
 import { createLogger } from './logger';
 
 const log = createLogger('scheduler');
@@ -92,6 +93,11 @@ export async function runDailyJob() {
   await runLoyaltyReadDaily();
   await runLoyaltyBookingsDaily();
   await runLoyaltyFlightsDaily();
+  // Stay charges (P8-42e2c): link each booked stay to the one ledger charge that paid for it when
+  // the match is confident, and dissolve auto links whose conditions stopped holding — after the
+  // syncs (so this morning's charges are seen) and after the bookings read (so this morning's stays
+  // are), and before the digest. Resolves rather than rejects, like the reads above it.
+  await runLoyaltyChargeMatchDaily();
 
   // Last, and after the syncs, so the outlook it reads is computed over the transactions this run
   // just pulled rather than yesterday's — an alert about a month the job has not finished loading

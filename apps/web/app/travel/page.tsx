@@ -5,6 +5,7 @@ import { loadOverview } from '@/lib/loyaltyStore';
 import { loadBookings } from '@/lib/loyaltyBookingStore';
 import { loadFlights } from '@/lib/loyaltyFlightStore';
 import { loadElite, loadRedemptions } from '@/lib/loyaltyRedemptionStore';
+import { loadStayCharges } from '@/lib/loyaltyChargeStore';
 
 // Nights & Miles (P8-42a). Reads the database directly, like app/properties/page.tsx, and hands the
 // client board exactly what `GET /api/v1/loyalty` returns: member numbers MASKED, balances as
@@ -33,7 +34,15 @@ import { loadElite, loadRedemptions } from '@/lib/loyaltyRedemptionStore';
 // P8-42e2: the redemptions and the elite progress payloads are loaded the same way, by their own
 // loaders, in the same `Promise.all`. They carry masked codes, cash prices as decimal text, instrument
 // ids and counts of nights, read from the loyalty tables alone; no ledger row.
+//
+// P8-42e2c: the `Stay charges` payload is loaded the same way, by its own loader, in the same
+// `Promise.all`. It is the first payload of this page that carries ledger rows one by one: a row's id,
+// posted date, amount as decimal text and account name, read through the gift read path as viewer null
+// with gift-held rows excluded for everyone, and never the row's text — so it stays `numeric-only` and
+// both users see the same section. This page still reads no ledger table itself; the loader does.
 export default async function TravelPage() {
-  const [overview, bookings, flights, redemptions, elite] = await Promise.all([loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadElite()]);
-  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} elite={elite} />;
+  const [overview, bookings, flights, redemptions, elite, charges] = await Promise.all([
+    loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadElite(), loadStayCharges(),
+  ]);
+  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} elite={elite} charges={charges} />;
 }

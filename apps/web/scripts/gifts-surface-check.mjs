@@ -28,7 +28,12 @@
 // P8-42e2 added H19 (the "Redemptions" and "Elite progress" sections: the redemption edit route, its
 // cash-rate screenshot read and confirm routes, and the elite target route over real HTTP for both
 // people; the read answering `disabled` with no key; one fixed price string shown exactly as stored;
-// and no full confirmation code or member number in any response), so the final line is `OK H1-H19`.
+// and no full confirmation code or member number in any response), so the final line was `OK H1-H19`.
+// P8-42e2c added H20 (the "Stay charges" section: the stay-charge route over real HTTP for both
+// people, an offered charge shown as a date, the stored amount after a dollar sign and an account name,
+// a gift-held charge offered to nobody and refused with the same body as a missing one, a confirm and
+// an unlink, the same section text for both people, and no full code, member number or held row's text
+// in any response), so the final line is now `OK H1-H20`.
 //
 // THE MAILBOX VARIABLES. The dev server never inherits a `LOYALTY_IMAP_` variable from the shell that
 // runs this script: every one is removed from its environment, and five are then set to fabricated
@@ -1406,7 +1411,128 @@ try {
     pass('H19', `both users: the redemption route is 401 with no credential, 403 for a read-scope token, 400 for five refused bodies, 200 for a typed price and a tapped instrument (used today, never before the tap); the cash-rate read is 401, 403, then 200 disabled with nothing written; the confirm refuses a source and stores the screenshot price; the elite route is 401, 403, 400 for four refused bodies, 404 for an unknown membership and 200 for a target; /travel shows each new heading once, the price exactly as stored, the linked instrument and "— of 20 nights", the same for both people; ${heard.length} responses hold no full code or member number`);
   }
 
-  console.log('OK H1-H19');
+  current = 'H20';
+  {
+    // The "Stay charges" section (P8-42e2c): the one new route over real HTTP for both people. One
+    // booked stay on a hotel membership whose card is linked; one plausible charge on that card, and
+    // one held by an unrevealed gift whose text is a canary. The amount is a fabricated repeated digit
+    // built from its parts and must be shown exactly as stored after a dollar sign. Nothing runs the
+    // daily pass here, so every link is a person's. The stay's property is exactly `Gift`, the label a
+    // held row's text is masked to, so the held row matches the text rule and is kept out only by the
+    // gift filter (SPEC.md A2, G3 N1); the good row names the property too.
+    const NUMBER = 'ZQ42ESURFACELODGE5R2M';
+    const CODE = 'ZQ42ELODGEAB12';
+    const HELD = 'ZQ42ESURFACEHELDCANARY';
+    const AMOUNT = ['44', '44'].join('.');
+    const CARD = 'zq42e_surface_card';
+    psql(`
+      INSERT INTO loyalty_programs (name, kind, default_unit) VALUES ('ZQ42E Surface Lodges', 'hotel', 'points');
+      INSERT INTO household_members (display_name) VALUES ('ZQ42E Surface Lodger');
+      INSERT INTO accounts (id, name, type) VALUES ('${CARD}', 'ZQ42E Surface Card', 'credit');
+      INSERT INTO loyalty_memberships (member_id, program_id, member_number, card_account_id) VALUES
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42E Surface Lodger'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42E Surface Lodges'), '${NUMBER}', '${CARD}');
+      INSERT INTO loyalty_stays (membership_id, program_id, confirmation_code, check_in, check_out, property, state, source, award)
+        SELECT m.id, m.program_id, '${CODE}', CURRENT_DATE - 2, CURRENT_DATE, 'Gift', 'booked', 'typed', false
+          FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42E Surface Lodges';
+      INSERT INTO transactions (plaid_transaction_id, account_id, date, amount, name, merchant_name) VALUES
+        ('zq42e-check-good', '${CARD}', CURRENT_DATE - 1, ${AMOUNT}, 'ZQ42E SURFACE GIFT SHOP', NULL),
+        ('zq42e-check-held', '${CARD}', CURRENT_DATE - 1, ${AMOUNT}, 'ZQ42E SURFACE GIFT ${HELD}', '${HELD}');
+      INSERT INTO gifts (giver_user_id, recipient_user_id, merchant, window_start, window_end, reveal_date, state)
+        VALUES ((SELECT id FROM users WHERE NOT is_owner), (SELECT id FROM users WHERE is_owner), 'ZQ42E SURFACE GIFT',
+                CURRENT_DATE - 3, CURRENT_DATE + 3, CURRENT_DATE + 30, 'matched');
+      INSERT INTO gift_transactions (transaction_id, gift_id, prior_mapped_category, prior_rule_applied)
+        VALUES ((SELECT id FROM transactions WHERE plaid_transaction_id = 'zq42e-check-held'),
+                (SELECT id FROM gifts WHERE merchant = 'ZQ42E SURFACE GIFT'), NULL, FALSE);`);
+    const stayId = Number(psql(`SELECT id FROM loyalty_stays WHERE confirmation_code = '${CODE}'`));
+    const good = Number(psql(`SELECT id FROM transactions WHERE plaid_transaction_id = 'zq42e-check-good'`));
+    const held = Number(psql(`SELECT id FROM transactions WHERE plaid_transaction_id = 'zq42e-check-held'`));
+    const readToken = randomBytes(32).toString('base64url');
+    psql(`INSERT INTO auth_sessions (token_hash, credential_id, kind, scope, label, expires_at)
+      VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq42e charges read token', NOW() + interval '2 hours')`);
+    const heard = [];
+    const people = [['owner', w.owner], ['second user', w.two]];
+    const sendAs = async (path, headers, body) => {
+      const res = await fetch(`${ORIGIN}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+      const text = await res.text();
+      heard.push(text);
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
+      return { status: res.status, text, json };
+    };
+    const sectionText = (html, heading) => {
+      const start = html.indexOf(`>${heading}</h2>`);
+      const end = html.indexOf('</section>', start);
+      return start < 0 || end < 0 ? '' : html.slice(start, end).replace(/<[^>]+>/g, '\n').split('\n').map((t) => t.trim()).filter(Boolean).join('|');
+    };
+    const occurrences = (html, t) => html.split(t).length - 1;
+    const asOwner = { cookie: `b8_session=${w.owner}` };
+    const asTwo = { cookie: `b8_session=${w.two}` };
+    const path = `/api/v1/loyalty/stays/${stayId}/charge`;
+    const shown = '$' + AMOUNT;
+
+    // (a) 401, 403, malformed bodies, an unknown stay.
+    const anon = await sendAs(path, {}, { action: 'confirm', transactionId: good });
+    check('H20', anon.status === 401, `the charge route with no credential answered ${anon.status}`);
+    const scoped = await sendAs(path, { authorization: `Bearer ${readToken}` }, { action: 'confirm', transactionId: good });
+    check('H20', scoped.status === 403, `the charge route with a read-scope token answered ${scoped.status}`);
+    for (const [what, bad] of [['an unknown action', { action: 'pick', transactionId: good }], ['no id', { action: 'confirm' }],
+      ['a string id', { action: 'confirm', transactionId: String(good) }], ['unlink with an id', { action: 'unlink', transactionId: good }]]) {
+      const r = await sendAs(path, asOwner, bad);
+      check('H20', r.status === 400, `the charge route answered ${r.status} for ${what}`);
+    }
+    const unknownStay = await sendAs(`/api/v1/loyalty/stays/${2 ** 30}/charge`, asOwner, { action: 'unlink' });
+    check('H20', unknownStay.status === 404, `the charge route answered ${unknownStay.status} for an unknown stay`);
+
+    // (b) The held row and a missing row are refused with one body; nothing was linked.
+    const heldTry = await sendAs(path, asTwo, { action: 'confirm', transactionId: held });
+    const missingTry = await sendAs(path, asTwo, { action: 'confirm', transactionId: 2 ** 30 });
+    check('H20', heldTry.status === 400 && heldTry.text === missingTry.text, 'a held charge is refused differently from a missing one');
+    check('H20', psql(`SELECT count(*) FROM loyalty_stay_charges WHERE stay_id = ${stayId}`) === '0', 'a refused confirm linked a charge');
+
+    // (c) /travel for both people: the heading once, the one offer as stored, the same text for both.
+    const texts = [];
+    for (const [who, token] of people) {
+      const page = await get('/travel', token);
+      heard.push(page.text);
+      const html = uncommented(page.text);
+      check('H20', page.status === 200, `/travel answered ${page.status} for the ${who}`);
+      check('H20', occurrences(html, '>Stay charges</h2>') === 1, `/travel does not show the heading once for the ${who}`);
+      const sec = sectionText(html, 'Stay charges');
+      check('H20', sec.includes(shown) && sec.includes('ZQ42E Surface Card') && sec.includes('••••AB12') && sec.includes('On the linked card'), `/travel lacks the offer for the ${who}`);
+      check('H20', occurrences(sec, 'Not this one') === 1, `/travel offers the held charge for the ${who}`);
+      texts.push(sec);
+    }
+    check('H20', texts[0] !== '' && texts[0] === texts[1], 'the two users see different section text');
+
+    // (d) A confirm by one person, an unlink by the other, and the pair is then refused.
+    const confirmed = await sendAs(path, asOwner, { action: 'confirm', transactionId: good });
+    check('H20', confirmed.status === 200 && confirmed.json?.data?.charge?.match === 'matched' && confirmed.json?.data?.charge?.source === 'confirmed'
+      && confirmed.json?.data?.charge?.charge?.amount === AMOUNT, `the confirm answered ${confirmed.status}`);
+    const matchedPage = sectionText(uncommented((await get('/travel', w.two)).text), 'Stay charges');
+    check('H20', matchedPage.includes('Matched by you') && matchedPage.includes(shown), '/travel does not show the confirmed link');
+    const unlinked = await sendAs(path, asTwo, { action: 'unlink' });
+    check('H20', unlinked.status === 200 && unlinked.json?.data?.charge === null, `the unlink answered ${unlinked.status}`);
+    const again = await sendAs(path, asOwner, { action: 'confirm', transactionId: good });
+    check('H20', again.status === 400 && again.text === missingTry.text, 'an unlinked pair was confirmable again');
+
+    // (e) No response of the step holds the full code, the member number or the held row's text.
+    for (const text of heard) for (const canary of [NUMBER, CODE, HELD]) check('H20', !holds(text, canary), 'a response of the step holds a canary');
+
+    // (f) The step's own rows, the stay first (its link and rejection go with it).
+    psql(`
+      DELETE FROM loyalty_stays WHERE program_id = (SELECT id FROM loyalty_programs WHERE name = 'ZQ42E Surface Lodges');
+      DELETE FROM gift_transactions WHERE gift_id = (SELECT id FROM gifts WHERE merchant = 'ZQ42E SURFACE GIFT');
+      DELETE FROM gifts WHERE merchant = 'ZQ42E SURFACE GIFT';
+      DELETE FROM transactions WHERE account_id = '${CARD}';
+      DELETE FROM loyalty_memberships WHERE program_id = (SELECT id FROM loyalty_programs WHERE name = 'ZQ42E Surface Lodges');
+      DELETE FROM accounts WHERE id = '${CARD}';
+      DELETE FROM loyalty_programs WHERE name = 'ZQ42E Surface Lodges';
+      DELETE FROM household_members WHERE display_name = 'ZQ42E Surface Lodger';`);
+    check('H20', psql(`SELECT count(*) FROM loyalty_stay_charge_rejections WHERE stay_id = ${stayId}`) === '0', 'the step left its rejection behind');
+    pass('H20', `both users: the charge route is 401 with no credential, 403 for a read-scope token, 400 for four malformed bodies and 404 for an unknown stay; a held charge and a missing one get one refusal body; /travel shows "Stay charges" once with the one offer as stored, the same for both people; a confirm, an unlink by the other person, and the pair refused afterwards; ${heard.length} responses hold no full code, member number or held text`);
+  }
+
+  console.log('OK H1-H20');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

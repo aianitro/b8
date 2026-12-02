@@ -2370,3 +2370,43 @@ CREATE TABLE loyalty_elite_targets (
   created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- ─── Stay charges (step 42e, the loyalty_stay_charges migration) ────────────────────────────
+-- A hotel stay linked to the one ledger row that paid for it, and the pairs a person rejected.
+-- Two ids and a source only: no ledger text, amount, date or account is copied (they are read at
+-- request time through the gift read path, SPEC.md D9), and no offer, candidate or "confident"
+-- flag is stored (read-time rules, SPEC.md D2, D3). Linking writes nothing to the stay, the ledger
+-- row, a redemption or an instrument. Both references cascade on delete in both tables: a sync
+-- that deletes a ledger row takes its link and rejections with it, so nothing points at a missing
+-- row. No existing table was altered.
+
+-- One link per stay and one per ledger row, by UNIQUE constraints, so two concurrent confirms (or a
+-- confirm racing the daily pass) end with exactly one link; the loser gets 23505.
+--   stay_id        — any state: a confirmed link survives cancellation, re-dating and award flips.
+--   transaction_id — gift hold, hidden, transfer, landscape and sign are read-time rules, not here.
+--   source         — auto (the daily pass, confident match) or confirmed (a person's tap). A link is
+--                    only inserted or deleted, never updated, so there is no updated_at.
+CREATE TABLE loyalty_stay_charges (
+  id              SERIAL PRIMARY KEY,
+  stay_id         INTEGER NOT NULL REFERENCES loyalty_stays(id) ON DELETE CASCADE,
+  transaction_id  INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  source          TEXT NOT NULL
+                    CONSTRAINT loyalty_stay_charges_source_check CHECK (source IN ('auto', 'confirmed')),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT loyalty_stay_charges_stay_key UNIQUE (stay_id),
+  CONSTRAINT loyalty_stay_charges_transaction_key UNIQUE (transaction_id)
+);
+
+-- Rejected (stay, ledger row) pairs, from "not this one" and from unlink (which deletes the link and
+-- records the pair in one transaction). Never offered or linked again; no un-reject (SPEC.md D6).
+-- Dissolving an auto link records nothing here. The pair is the key, so a repeat is a no-op.
+CREATE TABLE loyalty_stay_charge_rejections (
+  stay_id         INTEGER NOT NULL REFERENCES loyalty_stays(id) ON DELETE CASCADE,
+  transaction_id  INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT loyalty_stay_charge_rejections_pkey PRIMARY KEY (stay_id, transaction_id)
+);
+
+-- So a ledger row's deletion finds its rejections without a scan (the key leads with stay_id).
+CREATE INDEX IF NOT EXISTS loyalty_stay_charge_rejections_transaction
+  ON loyalty_stay_charge_rejections (transaction_id);

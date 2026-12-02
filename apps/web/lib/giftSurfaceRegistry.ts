@@ -103,6 +103,10 @@ export const ROUTES: Surface[] = [
   { file: 'app/api/v1/loyalty/redemptions/[id]/screenshot/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/loyalty/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/loyalty/segments/route.ts', classes: ['no-transaction-data'] },
+  // P8-42e2c: the stay-charge route answers with a ledger row's posted date, amount and account name,
+  // read through `visibleTransactions(null)` with gift-held rows excluded for everyone, and never the
+  // row's text: numeric-only, and identical for every viewer.
+  { file: 'app/api/v1/loyalty/stays/[id]/charge/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/loyalty/stays/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/overview/route.ts', classes: ['text-bearing'], scenario: 'X1' },
   { file: 'app/api/v1/plaid/create-link-token/route.ts', classes: ['no-transaction-data'] },

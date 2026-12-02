@@ -162,7 +162,7 @@ describe('the Flights section (P8-42e1b)', () => {
 
     const page = read('app/travel/page.tsx');
     expect(page).toMatch(/import \{ loadFlights \} from '@\/lib\/loyaltyFlightStore';/);
-    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} elite=\{elite\} \/>/);
+    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} elite=\{elite\} charges=\{charges\} \/>/);
     expect(page).not.toMatch(/@\/lib\/db|raw_mail/);
     const board = read('components/TravelBoard.tsx');
     expect(board).toMatch(/flights\?: LoyaltyFlights/);
