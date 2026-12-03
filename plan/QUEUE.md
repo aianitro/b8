@@ -99,6 +99,7 @@ the item that justified it.
 | P8-42e2c-loyalty-charge-match | 42e (part 2c, [ITEM.md](tasks/P8-42e2c-loyalty-charge-match/ITEM.md)) | **G4** 2026-12-02 (G0 ✅ G1 ✅ G2 ✅ G3 BLOCK → A2, cycle 1: G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅, amendments A0–A2; owner accepted the defaults: daily auto-link of confident matches, date/amount/account shown, check-in to +7 days, reject permanent) — a hotel stay linked to the ledger charge that paid for it, through the gift read path; offered for one tap when not confident; flights deferred | P8-42e2 (merged) | expected: `packages/contracts/loyalty.ts`, one migration, `db/schema.sql` |
 | P8-42f-loyalty-transfers | 42f ([ITEM.md](tasks/P8-42f-loyalty-transfers/ITEM.md)) | **G4** 2026-12-02 (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅, amendments A0–A3; one task by owner decision) |
 | P8-42g-loyalty-alerts | 42g ([ITEM.md](tasks/P8-42g-loyalty-alerts/ITEM.md)) | **G4** 2026-12-03 (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS → A1, cycle 1: G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅, amendments A0–A1; owner decisions: no digest widget, push to every user) |
+| P8-42h-loyalty-agent-tool | 42h ([ITEM.md](tasks/P8-42h-loyalty-agent-tool/ITEM.md)) | **G4** 2026-12-03 (G0 ✅ G1 n/a G2 ✅ G3 ACCEPT_WITH_NITS → A2, cycle 1: G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅, amendments A0–A2) |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

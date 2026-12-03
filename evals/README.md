@@ -49,7 +49,7 @@ export B8_BASE_URL='https://<machine>.tail368cae.ts.net'
 .venv/bin/python -m b8evals list                  # the golden set, no requests
 .venv/bin/python -m b8evals estimate              # what a run costs, before spending it
 .venv/bin/python -m b8evals preflight             # is the database still the right one? (1 request)
-.venv/bin/python -m b8evals run                   # 13 questions x 3 = 39 requests
+.venv/bin/python -m b8evals run                   # 23 questions x 3 = 69 requests
 .venv/bin/python -m b8evals run --filter refuse --repeats 1
 .venv/bin/python -m b8evals run --json report.json
 ```

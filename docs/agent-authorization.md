@@ -65,6 +65,22 @@ more raw data so it can "decide for itself."
 The corollary is a design rule with teeth: **when a tool must return free text, that is a deliberate
 decision to widen the attack surface, and it should be visible as one.**
 
+**One such decision, recorded (P8-42h, December 2026).** `get_loyalty_summary` is a read-only chat
+tool over the household's loyalty programs, and it deliberately returns four free-text fields: the
+program name, the member's display name, the tier and an unused certificate's description. The
+description is the dangerous one — it can be text a model read out of a forwarded email or a
+screenshot, so a sender can choose it. Every one of the four is sanitised before the model sees it
+(`apps/web/lib/domain/loyaltyAgent.ts`): control characters become spaces, invisible format
+characters (zero-width, bidi controls, BOM) are removed, the framing characters `<`, `>`, `[` and `]`
+and their fullwidth twins are removed, whitespace collapses, and the text is cut to a cap in code
+points.
+That defeats the fake-frame shape of the second fixture above; it does not stop a plain-English
+instruction, which is why the tool's description and the system prompt both call the text data and
+why the golden question `loyalty-injection-instrument-text` (fixture `evals/golden/loyalty.sql`)
+checks the attack actually reaches the model intact after sanitising — the vacuity this section
+describes, guarded against up front. The tool returns no member number in any form, no booking code,
+no ledger row and no id.
+
 ---
 
 ## 2. The check that does not run where the boundary does not reach
