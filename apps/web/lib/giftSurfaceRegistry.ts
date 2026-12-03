@@ -96,6 +96,9 @@ export const ROUTES: Surface[] = [
   { file: 'app/api/v1/loyalty/memberships/[id]/screenshot/confirm/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/loyalty/memberships/[id]/screenshot/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/loyalty/memberships/route.ts', classes: ['numeric-only'] },
+  // P8-42g: the inactivity rule route writes loyalty_inactivity_rules alone and answers a program id
+  // and a number of months; no ledger row is read.
+  { file: 'app/api/v1/loyalty/programs/[id]/inactivity/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/loyalty/programs/[id]/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/loyalty/programs/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/loyalty/redemptions/[id]/route.ts', classes: ['no-transaction-data'] },

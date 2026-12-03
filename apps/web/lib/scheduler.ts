@@ -13,6 +13,7 @@ import { runLoyaltyBookingsDaily } from './loyaltyBookingRead';
 import { runLoyaltyFlightsDaily } from './loyaltyFlightRead';
 import { runLoyaltyChargeMatchDaily } from './loyaltyChargeMatch';
 import { runLoyaltyTransfersDaily } from './loyaltyTransferRead';
+import { runLoyaltyAlertsDaily } from './loyaltyAlerts';
 import { createLogger } from './logger';
 
 const log = createLogger('scheduler');
@@ -103,6 +104,10 @@ export async function runDailyJob() {
   // syncs (so this morning's charges are seen) and after the bookings read (so this morning's stays
   // are), and before the digest. Resolves rather than rejects, like the reads above it.
   await runLoyaltyChargeMatchDaily();
+  // Expiry alerts (P8-42g): announce, with the existing content-free ping, the loyalty findings that
+  // crossed a lead threshold to every active user not yet told — after the charge pass, so it reads
+  // this morning's data, and before the digest, which it does not touch. Resolves rather than rejects.
+  await runLoyaltyAlertsDaily();
 
   // Last, and after the syncs, so the outlook it reads is computed over the transactions this run
   // just pulled rather than yesterday's — an alert about a month the job has not finished loading

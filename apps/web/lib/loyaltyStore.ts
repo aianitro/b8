@@ -330,7 +330,7 @@ const FEE_WATCH_SQL = `
  * A membership with no card is absent: its `feeWatch` is null. Reads nothing but the card's rows
  * through the read path and the membership's instruments, and writes nothing.
  */
-async function feeWatchesOf(q: Queryable, ids: number[] | null): Promise<Map<number, LoyaltyFeeWatch>> {
+export async function feeWatchesOf(q: Queryable, ids: number[] | null): Promise<Map<number, LoyaltyFeeWatch>> {
   const r = await q.query<{ id: number; feeDate: string | null; expectedBy: string | null; state: LoyaltyFeeWatchState | null }>(
     FEE_WATCH_SQL, [ids]
   );

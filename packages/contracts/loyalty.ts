@@ -35,6 +35,11 @@
 // (P8-42f) point transfers add the last two routes above, so there are twenty-seven endpoints in
 // all; the count in the first lines is left as written because those lines are not edited.
 //
+// (P8-42g) expiry alerts add one more route, so there are twenty-eight endpoints in all; again the
+// lines above are left as written:
+//
+//   POST  /api/v1/loyalty/programs/[id]/inactivity       LoyaltyInactivityRuleRequestSchema → LoyaltyInactivityRuleResponseSchema
+//
 // There is no route that updates or deletes an observation, and none that deletes a member, a
 // program, a membership or an instrument. An edited balance is a POST of a new observation.
 //
@@ -3396,3 +3401,158 @@ export type LoyaltyTransfers = z.infer<typeof LoyaltyTransfersSchema>;
 export type LoyaltyTransferCreateRequest = z.infer<typeof LoyaltyTransferCreateRequestSchema>;
 export type LoyaltyTransferActionRequest = z.infer<typeof LoyaltyTransferActionRequestSchema>;
 export type LoyaltyTransferResult = z.infer<typeof LoyaltyTransferResultSchema>;
+
+// ─── Expiry alerts (P8-42g) ─────────────────────────────────────────────────────────────────────
+//
+// A FINDING says that something on a membership is about to be lost: a certificate or credit that
+// expires soon (`instrument_expiry`), a balance that lapses soon for want of activity under a TYPED
+// per-program rule (`inactivity`), or a card's annual certificate that has not arrived although the
+// 42b fee watch says it is `overdue` (`certificate_missing`). Findings are NEVER STORED: one loader
+// derives them on every read against Postgres's CURRENT_DATE, and the `/travel` section, the
+// dashboard card and the daily push step all read that one loader. Tables in the loyalty_alerts
+// migration hold only the typed rules and the push dedupe ledger.
+//
+// NO KEY HERE CAN HOLD a member number (full or masked), a balance, an amount, a fee date or fee
+// amount, a reference, an evidence key, or a member's or a program's name, and the strict objects
+// refuse any such key at every depth. Names come from the overview payload the page already has.
+// The one free text is an instrument's own typed description, carried exactly for an instrument
+// finding so the section can show it beside the phrase; it never enters a phrase, a push or a log.
+//
+// DAY COUNTS are whole numbers computed by Postgres (due date minus CURRENT_DATE), never by a JS
+// clock, and never negative: a due date before today is not a finding at all. Zero means the last
+// day. A missing certificate is past due rather than counting down, so its count is null, which
+// is rendered as its phrase and never as zero.
+//
+// `LoyaltyOverviewSchema`, `LoyaltyProgramSchema`, `LoyaltyMembershipSchema`, the bookings,
+// flights, redemptions, transfers and inbox-read payloads, and `LoyaltyErrorCodeSchema` are
+// deliberately unchanged: the new payload has its own loader, and the route's refusals reuse
+// `INVALID_INPUT` and `NOT_FOUND`.
+
+/**
+ * What a finding is about. NEVER STORED as a finding; the same three words are the `kind` CHECK of
+ * the notices table, where they say which table a notice's subject id names.
+ */
+export const LOYALTY_FINDING_KINDS = ['instrument_expiry', 'inactivity', 'certificate_missing'] as const;
+/**
+ * The window, in days, inclusive at both ends: a dated finding is one whose due date is from
+ * CURRENT_DATE to CURRENT_DATE plus this many days.
+ */
+export const LOYALTY_FINDING_WINDOW_DAYS = 60;
+/**
+ * The push lead thresholds of the two dated kinds, in days before the due date. A threshold is
+ * crossed once the day count is at or below it, so a skipped scheduler day still announces. A
+ * missing certificate has one threshold of its own, crossed as soon as the finding exists, and is
+ * not listed here. The notices table's CHECK equals this list.
+ */
+export const LOYALTY_FINDING_LEAD_DAYS = [30, 7] as const;
+/** The most findings one payload carries: the soonest. When more exist, `hasMore` says so. No paging. */
+export const LOYALTY_FINDINGS_MAX = 50;
+/** The largest typed inactivity rule, in months, inclusive; the smallest is 1. Equals `loyalty_inactivity_rules_months_range`. */
+export const LOYALTY_INACTIVITY_MONTHS_MAX = 120;
+
+/** A typed rule's months: a JSON integer from 1 to the maximum. A fraction or a string is refused, never coerced. */
+const inactivityMonths = z.int().min(1).max(LOYALTY_INACTIVITY_MONTHS_MAX);
+
+/**
+ * One finding.
+ *
+ *   kind           — one of `LOYALTY_FINDING_KINDS`.
+ *   programId      — the membership's program.
+ *   membershipId   — the membership the finding is about (for an instrument, the one it belongs to).
+ *   instrumentId   — the instrument; non-null exactly for `instrument_expiry`.
+ *   daysLeft       — due date minus CURRENT_DATE, 0 to `LOYALTY_FINDING_WINDOW_DAYS`; null exactly
+ *                    for `certificate_missing` (past due, not a countdown).
+ *   dueOn          — the instrument's expiry date, the membership's lapse date, or the fee watch's
+ *                    expected-by date. A calendar date from Postgres.
+ *   lastActivityOn — the activity date the lapse date was computed from; non-null exactly for
+ *                    `inactivity`.
+ *   description    — the instrument's typed description; non-null exactly for `instrument_expiry`.
+ */
+export const LoyaltyFindingSchema = z
+  .strictObject({
+    kind: z.enum(LOYALTY_FINDING_KINDS),
+    programId: LoyaltyIdSchema,
+    membershipId: LoyaltyIdSchema,
+    instrumentId: LoyaltyIdSchema.nullable(),
+    daysLeft: z.int().min(0).max(LOYALTY_FINDING_WINDOW_DAYS).nullable(),
+    dueOn: calendarDate,
+    lastActivityOn: calendarDate.nullable(),
+    description: z.string().min(1).nullable(),
+  })
+  .refine((f) => (f.instrumentId !== null) === (f.kind === 'instrument_expiry'), {
+    message: 'an instrument id is present exactly for an instrument expiry',
+    path: ['instrumentId'],
+  })
+  .refine((f) => (f.description !== null) === (f.kind === 'instrument_expiry'), {
+    message: 'a description is present exactly for an instrument expiry',
+    path: ['description'],
+  })
+  .refine((f) => (f.lastActivityOn !== null) === (f.kind === 'inactivity'), {
+    message: 'a last-activity date is present exactly for an inactivity finding',
+    path: ['lastActivityOn'],
+  })
+  .refine((f) => (f.daysLeft === null) === (f.kind === 'certificate_missing'), {
+    message: 'the day count is null exactly for a missing certificate',
+    path: ['daysLeft'],
+  });
+
+/** One typed rule: the program and its months. A program with no rule has no entry anywhere. */
+export const LoyaltyInactivityRuleSchema = z.strictObject({
+  programId: LoyaltyIdSchema,
+  months: inactivityMonths,
+});
+
+/**
+ * THE EXPIRY PAYLOAD, from the one loader, for the `Expiry watch` section, the dashboard card and
+ * the daily step alike.
+ *
+ *   findings — the soonest findings, at most `LOYALTY_FINDINGS_MAX`, in the loader's order (SPEC.md
+ *              D1; not checked here).
+ *   hasMore  — true exactly when more findings exist than the payload carries. So `hasMore` true
+ *              always comes with a full list.
+ *   rules    — one entry per program with a typed rule; a program appears at most once.
+ *
+ * Empty is `{ findings: [], hasMore: false, rules: [] }`. No count, total or balance is carried.
+ */
+export const LoyaltyExpirySchema = z
+  .strictObject({
+    findings: z.array(LoyaltyFindingSchema).max(LOYALTY_FINDINGS_MAX),
+    hasMore: z.boolean(),
+    rules: z.array(LoyaltyInactivityRuleSchema),
+  })
+  .refine((p) => !p.hasMore || p.findings.length === LOYALTY_FINDINGS_MAX, {
+    message: 'more exist only when the payload is full',
+    path: ['hasMore'],
+  })
+  .refine((p) => new Set(p.rules.map((r) => r.programId)).size === p.rules.length, {
+    message: 'a program has at most one rule',
+    path: ['rules'],
+  });
+
+/**
+ * `POST /api/v1/loyalty/programs/[id]/inactivity` (the id is a program id) — set or replace the
+ * program's rule, or clear it with `null`. `months` is a required key. Clearing an absent rule is
+ * not an error. Strict: no other key arrives. Every refusal is 400 `INVALID_INPUT` with a fixed
+ * sentence per class that echoes no id, months or name; an unknown program is 404 `NOT_FOUND`.
+ */
+export const LoyaltyInactivityRuleRequestSchema = z.strictObject({
+  months: inactivityMonths.nullable(),
+});
+
+/** The route's answer: the program's rule as stored, with `months` null after a clear. */
+export const LoyaltyInactivityRuleResultSchema = z.strictObject({
+  rule: z.strictObject({
+    programId: LoyaltyIdSchema,
+    months: inactivityMonths.nullable(),
+  }),
+});
+
+/** `POST …/programs/[id]/inactivity`. */
+export const LoyaltyInactivityRuleResponseSchema = apiResponseSchema(LoyaltyInactivityRuleResultSchema);
+
+export type LoyaltyFindingKind = (typeof LOYALTY_FINDING_KINDS)[number];
+export type LoyaltyFinding = z.infer<typeof LoyaltyFindingSchema>;
+export type LoyaltyInactivityRule = z.infer<typeof LoyaltyInactivityRuleSchema>;
+export type LoyaltyExpiry = z.infer<typeof LoyaltyExpirySchema>;
+export type LoyaltyInactivityRuleRequest = z.infer<typeof LoyaltyInactivityRuleRequestSchema>;
+export type LoyaltyInactivityRuleResult = z.infer<typeof LoyaltyInactivityRuleResultSchema>;

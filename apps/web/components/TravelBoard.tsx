@@ -29,6 +29,10 @@
 // component and loader, and drawn when there is a transfer or when one household member holds two
 // programs that can transfer (so a transfer can be typed).
 //
+// The expiry section (P8-42g) sits right after "Needs a screenshot" and before anything to add:
+// it says what is about to be lost. Optional like the others, but drawn whenever its payload is passed,
+// even with nothing due, because its inactivity rule form must be reachable before any rule exists.
+//
 // The "Link a card" choices (P8-42b) are the server's credit cards less the ones a membership already
 // holds: one card earns into one membership, so a taken card is not offered.
 
@@ -37,6 +41,7 @@ import type { LoyaltyFlights } from '@b8/contracts/loyalty';
 import type { LoyaltyElite, LoyaltyRedemptions } from '@b8/contracts/loyalty';
 import type { LoyaltyStayCharges } from '@b8/contracts/loyalty';
 import type { LoyaltyTransfers } from '@b8/contracts/loyalty';
+import type { LoyaltyExpiry } from '@b8/contracts/loyalty';
 import LoyaltyAddPanel from './LoyaltyAddPanel';
 import LoyaltyProgramCard from './LoyaltyProgramCard';
 import LoyaltyInstrumentList from './LoyaltyInstrumentList';
@@ -48,8 +53,9 @@ import LoyaltyRedemptionsSection from './LoyaltyRedemptionsSection';
 import LoyaltyEliteSection from './LoyaltyEliteSection';
 import LoyaltyChargesSection from './LoyaltyChargesSection';
 import LoyaltyTransfersSection from './LoyaltyTransfersSection';
+import LoyaltyExpirySection from './LoyaltyExpirySection';
 
-export default function TravelBoard({ overview, bookings, flights, redemptions, elite, charges, transfers }: {
+export default function TravelBoard({ overview, bookings, flights, redemptions, elite, charges, transfers, expiry }: {
   overview: LoyaltyOverview;
   bookings?: LoyaltyBookings;
   flights?: LoyaltyFlights;
@@ -57,6 +63,7 @@ export default function TravelBoard({ overview, bookings, flights, redemptions, 
   elite?: LoyaltyElite;
   charges?: LoyaltyStayCharges;
   transfers?: LoyaltyTransfers;
+  expiry?: LoyaltyExpiry;
 }) {
   const programOf = new Map(overview.programs.map((p) => [p.id, p]));
   const taken = new Set(overview.cards.flatMap((c) => c.memberships.map((m) => m.cardAccountId)));
@@ -77,6 +84,7 @@ export default function TravelBoard({ overview, bookings, flights, redemptions, 
         </p>
       </div>
       <LoyaltyScreenshotDue overview={overview} />
+      {expiry && <LoyaltyExpirySection expiry={expiry} overview={overview} />}
       <LoyaltyAddPanel overview={overview} />
       {overview.cards.length === 0 ? (
         <p className="mb-8 text-sm text-gray-400">No memberships yet. Add a person, then a membership.</p>

@@ -38,7 +38,12 @@
 // route over real HTTP for both people, 401 with no credential, 403 for a read-scope token, 400 for
 // malformed bodies and 404 for an unknown transfer, a typed departure shown as an open transfer with
 // its stored digit amount, dismissed by the other person, and no member number in any response), so
-// the final line is now `OK H1-H21`.
+// the final line was `OK H1-H21`.
+// P8-42g added H22 (the "Expiry watch" section: the inactivity rule route over real HTTP for both
+// people, 401 with no credential, 403 for a read-scope token, 400 for malformed bodies and 404 for an
+// unknown program, a typed rule shown on /travel and cleared by the other person, an instrument expiring
+// soon shown as its phrase, and no member number in any response), so the final line is now
+// `OK H1-H22`.
 //
 // THE MAILBOX VARIABLES. The dev server never inherits a `LOYALTY_IMAP_` variable from the shell that
 // runs this script: every one is removed from its environment, and five are then set to fabricated
@@ -1616,7 +1621,76 @@ try {
     pass('H21', `both users: the transfer routes are 401 with no credential, 403 for a read-scope token, 400 for three malformed bodies and 404 for an unknown transfer; a typed departure is 201 and open, a duplicate is refused, /travel shows "Point transfers" once with the amount as stored for both people, the other person dismisses it and a second dismiss is 404; ${heard.length} responses hold no member number`);
   }
 
-  console.log('OK H1-H21');
+  current = 'H22';
+  {
+    // The "Expiry watch" section (P8-42g): the rule route over real HTTP for both people. One household
+    // member holds a hotel membership with a certificate expiring in ten days; one person types an
+    // inactivity rule, both see it on /travel, and the other clears it. No balance is involved.
+    const NUMBER = 'ZQ42GSURFACEHOTEL5R8T';
+    psql(`
+      INSERT INTO loyalty_programs (name, kind, default_unit) VALUES ('ZQ42G Surface Hotels', 'hotel', 'points');
+      INSERT INTO household_members (display_name) VALUES ('ZQ42G Surface Sleeper');
+      INSERT INTO loyalty_memberships (member_id, program_id, member_number) VALUES
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42G Surface Sleeper'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42G Surface Hotels'), '${NUMBER}');
+      INSERT INTO loyalty_instruments (membership_id, kind, description, expires_on, source) VALUES
+        ((SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42G Surface Hotels'), 'free_night', 'ZQ42G surface night', CURRENT_DATE + 10, 'typed');`);
+    const programId = Number(psql(`SELECT id FROM loyalty_programs WHERE name = 'ZQ42G Surface Hotels'`));
+    const readToken = randomBytes(32).toString('base64url');
+    psql(`INSERT INTO auth_sessions (token_hash, credential_id, kind, scope, label, expires_at)
+      VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq42g rule read token', NOW() + interval '2 hours')`);
+    const heard = [];
+    const sendAs = async (path, headers, body) => {
+      const res = await fetch(`${ORIGIN}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+      const text = await res.text();
+      heard.push(text);
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
+      return { status: res.status, text, json };
+    };
+    const asOwner = { cookie: `b8_session=${w.owner}` };
+    const asTwo = { cookie: `b8_session=${w.two}` };
+    const path = `/api/v1/loyalty/programs/${programId}/inactivity`;
+
+    // (a) 401, 403, malformed bodies, an unknown program.
+    const anon = await sendAs(path, {}, { months: 24 });
+    check('H22', anon.status === 401, `the rule route with no credential answered ${anon.status}`);
+    const scoped = await sendAs(path, { authorization: `Bearer ${readToken}` }, { months: 24 });
+    check('H22', scoped.status === 403, `the rule route with a read-scope token answered ${scoped.status}`);
+    for (const [what, bad] of [['no months', {}], ['a fraction', { months: 1.5 }], ['an extra key', { months: 24, unit: 'months' }]]) {
+      const r = await sendAs(path, asOwner, bad);
+      check('H22', r.status === 400, `the rule route answered ${r.status} for ${what}`);
+    }
+    const unknown = await sendAs(`/api/v1/loyalty/programs/${2 ** 30}/inactivity`, asOwner, { months: 24 });
+    check('H22', unknown.status === 404, `the rule route answered ${unknown.status} for an unknown program`);
+
+    // (b) A typed rule, shown to both people with the instrument's finding.
+    const set = await sendAs(path, asOwner, { months: 24 });
+    check('H22', set.status === 200 && set.json?.data?.rule?.months === 24, `the rule set answered ${set.status}`);
+    for (const token of [w.owner, w.two]) {
+      const page = await get('/travel', token);
+      heard.push(page.text);
+      const html = uncommented(page.text);
+      check('H22', html.split('>Expiry watch</h2>').length - 1 === 1, '/travel does not show the heading once');
+      check('H22', html.includes('a certificate or credit expires in 10 days'), '/travel lacks the instrument finding');
+    }
+
+    // (c) The other person clears it; a second clear is still 200.
+    const cleared = await sendAs(path, asTwo, { months: null });
+    check('H22', cleared.status === 200 && cleared.json?.data?.rule?.months === null, `the clear answered ${cleared.status}`);
+    const twice = await sendAs(path, asOwner, { months: null });
+    check('H22', twice.status === 200, `a second clear answered ${twice.status}`);
+
+    // (d) No response holds the member number; then the step's own rows.
+    for (const text of heard) check('H22', !holds(text, NUMBER), 'a response of the step holds a member number');
+    psql(`
+      DELETE FROM loyalty_instruments WHERE membership_id IN (SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name LIKE 'ZQ42G Surface%');
+      DELETE FROM loyalty_memberships WHERE program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42G Surface%');
+      DELETE FROM loyalty_programs WHERE name LIKE 'ZQ42G Surface%';
+      DELETE FROM household_members WHERE display_name = 'ZQ42G Surface Sleeper';`);
+    pass('H22', `both users: the rule route is 401 with no credential, 403 for a read-scope token, 400 for three malformed bodies and 404 for an unknown program; a typed rule is 200, /travel shows "Expiry watch" once with the instrument's phrase for both people, the other person clears it and a second clear is 200; ${heard.length} responses hold no member number`);
+  }
+
+  console.log('OK H1-H22');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

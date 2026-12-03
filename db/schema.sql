@@ -2616,3 +2616,48 @@ CREATE TABLE loyalty_inbox_transfer_reads (
 -- The retention purge, and per-program lookups (the cascade and candidate selection).
 CREATE INDEX loyalty_inbox_transfer_reads_received ON loyalty_inbox_transfer_reads (received_on);
 CREATE INDEX loyalty_inbox_transfer_reads_program ON loyalty_inbox_transfer_reads (program_id, received_on);
+
+-- ─── Expiry alerts (P8-42g) ─────────────────────────────────────────────────────────────────
+-- No finding is stored: instrument expiry, inactivity lapse and a missing certificate are read-time
+-- rules against CURRENT_DATE. These two tables hold a person's typed rule and the push dedupe
+-- ledger, and no member number, balance, amount, description or name.
+
+-- One row per program with a TYPED inactivity rule. No row means no rule (no inactivity finding for
+-- that program), never zero months or a default; nothing is seeded. Clearing deletes the row. The
+-- lapse date is last activity plus "months" calendar months, computed by Postgres at read time.
+-- updated_on is audit only; its DEFAULT covers an insert, so an upsert sets it.
+CREATE TABLE loyalty_inactivity_rules (
+  program_id  INTEGER PRIMARY KEY REFERENCES loyalty_programs(id) ON DELETE CASCADE,
+  months      SMALLINT NOT NULL
+                CONSTRAINT loyalty_inactivity_rules_months_range CHECK (months BETWEEN 1 AND 120),
+  updated_on  DATE NOT NULL DEFAULT CURRENT_DATE
+);
+
+-- One row per lead threshold of one finding announced to one b8 user, written only after that
+-- user's ping reached a device. due_on is in the key so a moved due date re-arms; the recipient is
+-- in the key so one user's notice never suppresses another's. subject_id (an instrument for
+-- instrument_expiry, a membership otherwise) and recipient_user_id are deliberately not foreign
+-- keys. A missing certificate has one threshold, stored as 0 (never NULL, which would defeat the
+-- unique key). Rows are purged by the daily step by due_on.
+CREATE TABLE loyalty_alert_notices (
+  id                 SERIAL PRIMARY KEY,
+  kind               TEXT NOT NULL
+                       CONSTRAINT loyalty_alert_notices_kind_check
+                         CHECK (kind IN ('instrument_expiry', 'inactivity', 'certificate_missing')),
+  subject_id         INTEGER NOT NULL
+                       CONSTRAINT loyalty_alert_notices_subject_id_positive CHECK (subject_id > 0),
+  due_on             DATE NOT NULL,
+  threshold          SMALLINT NOT NULL,
+  recipient_user_id  INTEGER NOT NULL
+                       CONSTRAINT loyalty_alert_notices_recipient_positive CHECK (recipient_user_id > 0),
+  notified_on        DATE NOT NULL DEFAULT CURRENT_DATE,
+
+  CONSTRAINT loyalty_alert_notices_threshold_fits_kind
+    CHECK ((kind = 'certificate_missing' AND threshold = 0)
+           OR (kind <> 'certificate_missing' AND threshold IN (7, 30))),
+  CONSTRAINT loyalty_alert_notices_once_key
+    UNIQUE (kind, subject_id, due_on, threshold, recipient_user_id)
+);
+
+-- The retention purge.
+CREATE INDEX loyalty_alert_notices_due ON loyalty_alert_notices (due_on);

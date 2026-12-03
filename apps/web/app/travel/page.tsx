@@ -7,6 +7,7 @@ import { loadFlights } from '@/lib/loyaltyFlightStore';
 import { loadElite, loadRedemptions } from '@/lib/loyaltyRedemptionStore';
 import { loadStayCharges } from '@/lib/loyaltyChargeStore';
 import { loadTransfers } from '@/lib/loyaltyTransferStore';
+import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';
 
 // Nights & Miles (P8-42a). Reads the database directly, like app/properties/page.tsx, and hands the
 // client board exactly what `GET /api/v1/loyalty` returns: member numbers MASKED, balances as
@@ -45,9 +46,16 @@ import { loadTransfers } from '@/lib/loyaltyTransferStore';
 // P8-42f: the `Point transfers` payload is loaded the same way, by its own loader, in the same
 // `Promise.all`. It carries program and membership ids, point amounts as stored digit text and dates,
 // read from the loyalty tables alone; no ledger row, reference, evidence key or member name.
+//
+// P8-42g: the `Expiry watch` payload is loaded the same way, by its own loader, in the same
+// `Promise.all`. It carries program, membership and instrument ids, day counts, dates, an instrument's
+// own description and the typed rules. Its one ledger-derived fact is the fee watch's `overdue` state,
+// read by the overview's own fee watch (gift-held rows excluded for everyone), so the page stays
+// `numeric-only` and both users see the same section. This page still reads no ledger table itself.
 export default async function TravelPage() {
-  const [overview, bookings, flights, redemptions, elite, charges, transfers] = await Promise.all([
+  const [overview, bookings, flights, redemptions, elite, charges, transfers, expiry] = await Promise.all([
     loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadElite(), loadStayCharges(), loadTransfers(),
+    loadLoyaltyExpiry(),
   ]);
-  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} elite={elite} charges={charges} transfers={transfers} />;
+  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} elite={elite} charges={charges} transfers={transfers} expiry={expiry} />;
 }

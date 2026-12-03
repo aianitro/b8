@@ -10,6 +10,9 @@ import { loadReceiptAlerts } from '@/lib/receiptCaptureStore';
 import CashStalenessCard from '@/components/CashStalenessCard';
 import ValuationStalenessCard from '@/components/ValuationStalenessCard';
 import { loadValuationFindings } from '@/lib/valuationStalenessRead';
+import LoyaltyFindingsCard from '@/components/LoyaltyFindingsCard';
+import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';
+import { loadOverview as loadLoyaltyOverview } from '@/lib/loyaltyStore';
 import { loadSuggestions } from '@/lib/categorySuggester';
 import { loadBuckets } from '@/lib/unspentStore';
 import { loadYearEndMoves } from '@/lib/yearEndSnapshots';
@@ -206,6 +209,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   const viewer = await pageViewer('/dashboard');
   // And those whose next week of recurring charges would take them there.
   const forecastsPromise = loadForecasts();
+  const loyaltyExpiryPromise = loadLoyaltyExpiry();
   const valuationFindingsPromise = loadValuationFindings(
     `${asOf.year}-${String(asOf.month + 1).padStart(2, '0')}-${String(asOf.day).padStart(2, '0')}`);
 
@@ -231,6 +235,11 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   // Started before the overview and collected here, so the two reads overlap rather than queue.
   const categoryOptions = await categoryOptionsPromise;
   const valuationFindings = await valuationFindingsPromise;
+  // Loyalty findings (P8-42g): what is about to be lost on a membership, from the one loader the
+  // /travel section and the daily ping read too. The same for both users (no viewer). The loyalty
+  // overview is read only when there is something to name, for the program and member names.
+  const loyaltyExpiry = await loyaltyExpiryPromise;
+  const loyaltyNames = loyaltyExpiry.findings.length > 0 ? await loadLoyaltyOverview() : null;
   const { thisMonth: offCycleThisMonth } = await offCyclePromise;
   // Unspent budget from closed months still waiting to be allocated, across both landscapes.
   const overdrafts = await overdraftsPromise;
@@ -283,7 +292,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
             many things there are to read, which is the only sense in which a reader counts them. */}
         <AlertBell count={(overdrafts.length > 0 ? 1 : 0) + (forecasts.length > 0 ? 1 : 0) + (feedFindings.length > 0 ? 1 : 0) + (driftFindings.length > 0 ? 1 : 0)
           + (jobHealth.status !== 'fresh' ? 1 : 0) + (walletFindings.length > 0 ? 1 : 0)
-          + (valuationFindings.length > 0 ? 1 : 0) + (receiptAlerts.length > 0 ? 1 : 0)}>
+          + (valuationFindings.length > 0 ? 1 : 0) + (receiptAlerts.length > 0 ? 1 : 0) + (loyaltyExpiry.findings.length > 0 ? 1 : 0)}>
           {/* Ahead of everything: the others say a figure may be wrong or old, this says a fee is
               coming, and it is the one with a deadline. */}
           <OverdraftCard findings={overdrafts} />
@@ -304,6 +313,9 @@ export default async function DashboardPage({ searchParams }: PageProps) {
           {/* Cash's sibling, for the same reason last: a figure as old as the last time the owner
               refreshed it, with the action that refreshes it. */}
           <ValuationStalenessCard findings={valuationFindings} />
+          {/* After it, the loyalty findings: a certificate or points about to be lost, with the link to
+              /travel where they are listed. Silent when nothing is due. */}
+          <LoyaltyFindingsCard findings={loyaltyExpiry.findings} overview={loyaltyNames} />
         </AlertBell>
         {/* The installed app's notification switch, in the app bar after the warning sign. It
             portals there, so its place in this markup only decides that it comes second. */}
