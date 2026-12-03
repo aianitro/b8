@@ -33,7 +33,12 @@
 // people, an offered charge shown as a date, the stored amount after a dollar sign and an account name,
 // a gift-held charge offered to nobody and refused with the same body as a missing one, a confirm and
 // an unlink, the same section text for both people, and no full code, member number or held row's text
-// in any response), so the final line is now `OK H1-H20`.
+// in any response), so the final line was `OK H1-H20`.
+// P8-42f added H21 (the "Point transfers" section: the typed transfer route and the transfer action
+// route over real HTTP for both people, 401 with no credential, 403 for a read-scope token, 400 for
+// malformed bodies and 404 for an unknown transfer, a typed departure shown as an open transfer with
+// its stored digit amount, dismissed by the other person, and no member number in any response), so
+// the final line is now `OK H1-H21`.
 //
 // THE MAILBOX VARIABLES. The dev server never inherits a `LOYALTY_IMAP_` variable from the shell that
 // runs this script: every one is removed from its environment, and five are then set to fabricated
@@ -1532,7 +1537,86 @@ try {
     pass('H20', `both users: the charge route is 401 with no credential, 403 for a read-scope token, 400 for four malformed bodies and 404 for an unknown stay; a held charge and a missing one get one refusal body; /travel shows "Stay charges" once with the one offer as stored, the same for both people; a confirm, an unlink by the other person, and the pair refused afterwards; ${heard.length} responses hold no full code, member number or held text`);
   }
 
-  console.log('OK H1-H20');
+  current = 'H21';
+  {
+    // The "Point transfers" section (P8-42f): both new routes over real HTTP for both people. One
+    // household member holds a card-currency membership and an airline membership; a typed departure
+    // is created by one person, shown on /travel to both, and dismissed by the other. The amount is a
+    // fabricated repeated digit and must be shown exactly as stored, with no sign before it.
+    const NUMBER_A = 'ZQ42FSURFACEBANK7Q2M';
+    const NUMBER_B = 'ZQ42FSURFACEAIR4K9P';
+    const AMOUNT = '4'.repeat(2);
+    psql(`
+      INSERT INTO loyalty_programs (name, kind, default_unit) VALUES ('ZQ42F Surface Bank Points', 'card_currency', 'points'), ('ZQ42F Surface Air', 'airline', 'miles');
+      INSERT INTO household_members (display_name) VALUES ('ZQ42F Surface Mover');
+      INSERT INTO loyalty_memberships (member_id, program_id, member_number) VALUES
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42F Surface Mover'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42F Surface Bank Points'), '${NUMBER_A}'),
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42F Surface Mover'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42F Surface Air'), '${NUMBER_B}');`);
+    const fromId = Number(psql(`SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42F Surface Bank Points'`));
+    const toId = Number(psql(`SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42F Surface Air'`));
+    const sentOn = psql(`SELECT (CURRENT_DATE - 2)::text`);
+    const readToken = randomBytes(32).toString('base64url');
+    psql(`INSERT INTO auth_sessions (token_hash, credential_id, kind, scope, label, expires_at)
+      VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq42f transfers read token', NOW() + interval '2 hours')`);
+    const heard = [];
+    const sendAs = async (path, headers, body) => {
+      const res = await fetch(`${ORIGIN}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+      const text = await res.text();
+      heard.push(text);
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
+      return { status: res.status, text, json };
+    };
+    const asOwner = { cookie: `b8_session=${w.owner}` };
+    const asTwo = { cookie: `b8_session=${w.two}` };
+    const create = { fromMembershipId: fromId, toMembershipId: toId, amountOut: AMOUNT, initiatedOn: sentOn };
+
+    // (a) 401, 403, malformed bodies, an unknown transfer.
+    const anon = await sendAs('/api/v1/loyalty/transfers', {}, create);
+    check('H21', anon.status === 401, `the transfer route with no credential answered ${anon.status}`);
+    const scoped = await sendAs('/api/v1/loyalty/transfers', { authorization: `Bearer ${readToken}` }, create);
+    check('H21', scoped.status === 403, `the transfer route with a read-scope token answered ${scoped.status}`);
+    for (const [what, bad] of [['an amount as a number', { ...create, amountOut: Number(AMOUNT) }], ['an extra key', { ...create, source: 'typed' }],
+      ['half a credit', { ...create, amountIn: AMOUNT }]]) {
+      const r = await sendAs('/api/v1/loyalty/transfers', asOwner, bad);
+      check('H21', r.status === 400, `the transfer route answered ${r.status} for ${what}`);
+    }
+    const unknown = await sendAs(`/api/v1/loyalty/transfers/${2 ** 30}`, asOwner, { action: 'dismiss' });
+    check('H21', unknown.status === 404, `the action route answered ${unknown.status} for an unknown transfer`);
+
+    // (b) A typed departure, shown to both people as an open transfer with the stored amount.
+    const created = await sendAs('/api/v1/loyalty/transfers', asOwner, create);
+    check('H21', created.status === 201 && created.json?.data?.transfer?.state === 'open' && created.json?.data?.transfer?.from?.amount === AMOUNT,
+      `the typed create answered ${created.status}`);
+    const id = created.json?.data?.transfer?.id;
+    const again = await sendAs('/api/v1/loyalty/transfers', asTwo, create);
+    check('H21', again.status === 400, `a duplicate typed create answered ${again.status}`);
+    for (const token of [w.owner, w.two]) {
+      const page = await get('/travel', token);
+      heard.push(page.text);
+      const html = uncommented(page.text);
+      check('H21', html.split('>Point transfers</h2>').length - 1 === 1, '/travel does not show the heading once');
+      check('H21', html.includes('Departure seen, credit not seen yet') && html.includes(`>${AMOUNT}<`) && !html.includes('$' + AMOUNT), '/travel lacks the open transfer as stored');
+    }
+
+    // (c) The other person dismisses it; it is gone from the page and a second dismiss is 404.
+    const dismissed = await sendAs(`/api/v1/loyalty/transfers/${id}`, asTwo, { action: 'dismiss' });
+    check('H21', dismissed.status === 200 && dismissed.json?.data?.transfer === null, `the dismiss answered ${dismissed.status}`);
+    const twice = await sendAs(`/api/v1/loyalty/transfers/${id}`, asOwner, { action: 'dismiss' });
+    check('H21', twice.status === 404, `a second dismiss answered ${twice.status}`);
+
+    // (d) No response holds a member number; then the step's own rows, transfers first.
+    for (const text of heard) for (const canary of [NUMBER_A, NUMBER_B]) check('H21', !holds(text, canary), 'a response of the step holds a member number');
+    psql(`
+      DELETE FROM loyalty_transfers WHERE out_program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42F Surface%')
+         OR in_program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42F Surface%');
+      DELETE FROM loyalty_memberships WHERE program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42F Surface%');
+      DELETE FROM loyalty_programs WHERE name LIKE 'ZQ42F Surface%';
+      DELETE FROM household_members WHERE display_name = 'ZQ42F Surface Mover';`);
+    pass('H21', `both users: the transfer routes are 401 with no credential, 403 for a read-scope token, 400 for three malformed bodies and 404 for an unknown transfer; a typed departure is 201 and open, a duplicate is refused, /travel shows "Point transfers" once with the amount as stored for both people, the other person dismisses it and a second dismiss is 404; ${heard.length} responses hold no member number`);
+  }
+
+  console.log('OK H1-H21');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

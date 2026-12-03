@@ -29,6 +29,11 @@
 //   POST  /api/v1/loyalty/redemptions/[id]/screenshot/confirm LoyaltyRedemptionScreenshotConfirmRequestSchema → LoyaltyRedemptionResponseSchema
 //   PUT   /api/v1/loyalty/elite-targets/[id]              LoyaltyEliteTargetRequestSchema  → LoyaltyEliteTargetResponseSchema
 //   POST  /api/v1/loyalty/stays/[id]/charge               LoyaltyStayChargeRequestSchema   → LoyaltyStayChargeResponseSchema
+//   POST  /api/v1/loyalty/transfers                       LoyaltyTransferCreateRequestSchema → LoyaltyTransferResponseSchema (201)
+//   POST  /api/v1/loyalty/transfers/[id]                  LoyaltyTransferActionRequestSchema → LoyaltyTransferResponseSchema
+//
+// (P8-42f) point transfers add the last two routes above, so there are twenty-seven endpoints in
+// all; the count in the first lines is left as written because those lines are not edited.
 //
 // There is no route that updates or deletes an observation, and none that deletes a member, a
 // program, a membership or an instrument. An edited balance is a POST of a new observation.
@@ -3098,3 +3103,296 @@ export type LoyaltyStayChargeEntry = z.infer<typeof LoyaltyStayChargeEntrySchema
 export type LoyaltyStayCharges = z.infer<typeof LoyaltyStayChargesSchema>;
 export type LoyaltyStayChargeRequest = z.infer<typeof LoyaltyStayChargeRequestSchema>;
 export type LoyaltyStayCharge = z.infer<typeof LoyaltyStayChargeSchema>;
+
+// ─── Point transfers (P8-42f) ───────────────────────────────────────────────────────────────────
+//
+// A TRANSFER moves points or miles from one program to another. It has at most one `from` side (the
+// departure) and at most one `to` side (the credit), and at least one. With one side it is `open`;
+// with both it is `complete`. A side is read from mail by the fourth, separate model read, or typed
+// by a person; a mail side supersedes a typed one in place. Tables in the loyalty_transfers
+// migration.
+//
+// DIRECTION IS THE SIDE, NEVER A SIGN. Every amount is a positive whole number in digit text, one
+// to `LOYALTY_TRANSFER_AMOUNT_DIGITS_MAX` digits with no leading zero, never a JSON number, never
+// negated, summed, averaged, divided or converted. Nine digits times `LOYALTY_TRANSFER_RATIO_MAX`
+// exceeds a 32-bit integer, so every comparison is done in bigint by the app and the database.
+//
+// OPEN, COMPLETE, OVERDUE and PARTNERS are read-time values, never stored. Overdue is decided by
+// Postgres's CURRENT_DATE against `LOYALTY_TRANSFER_USUAL_DELAY_DAYS` (strictly greater than).
+//
+// NO KEY HERE CAN HOLD a member number, a printed reference, an evidence (dedupe) key, the
+// counterpart text the mail named, a member's or a program's name, a ratio or a total, and the strict
+// objects refuse any such key at every depth. A program's name comes from the overview payload.
+//
+// `LoyaltyOverviewSchema`, `LoyaltyBookingsSchema`, `LoyaltyFlightsSchema`,
+// `LoyaltyRedemptionsSchema`, `LoyaltyMembershipSchema` and `LoyaltyErrorCodeSchema` are
+// deliberately unchanged: the new payload has its own loader, and the routes' refusals reuse
+// `INVALID_INPUT` and `NOT_FOUND`.
+
+/**
+ * What the transfer read's model reports a mail to be: a departure, a credit, or neither. Equals
+ * `loyalty_inbox_transfer_reads_kind_check` and the `kind` enum of the app's `TRANSFER_SCHEMA`.
+ */
+export const LOYALTY_TRANSFER_KINDS = ['transfer_out', 'transfer_in', 'none'] as const;
+/**
+ * The most transfers one payload carries: open ones first, then complete ones, the newest of each.
+ * When more are listed, `hasMore` says so and the page shows one fixed sentence. There is no paging.
+ */
+export const LOYALTY_TRANSFERS_MAX = 50;
+/** The most compatible partners offered for one open transfer, all present in the same payload. */
+export const LOYALTY_TRANSFER_PARTNERS_MAX = 5;
+/**
+ * The ratio bound, either way, by whole-number cross-multiplication only: an in amount times this is
+ * at least the out amount, and the in amount is at most the out amount times this. No division.
+ */
+export const LOYALTY_TRANSFER_RATIO_MAX = 4;
+/** A credit dated at most this many days after its departure can pair with it, inclusive. */
+export const LOYALTY_TRANSFER_PAIR_WINDOW_DAYS = 30;
+/** A credit dated at most this many days BEFORE its departure can still pair with it, inclusive. */
+export const LOYALTY_TRANSFER_PAIR_EARLY_DAYS = 1;
+/**
+ * An open, non-dismissed transfer is past its usual delay when CURRENT_DATE minus its one side's date
+ * is STRICTLY greater than this. Exactly this many days is not overdue. One delay for every pair.
+ */
+export const LOYALTY_TRANSFER_USUAL_DELAY_DAYS = 10;
+/**
+ * The oldest acceptable side date, in days: a mail's date before its received date minus this, or a
+ * typed date before CURRENT_DATE minus this, is refused. The newest is one day after either.
+ */
+export const LOYALTY_TRANSFER_DATE_BACK_DAYS = 60;
+/**
+ * A mail side supersedes a typed side, and a typed create counts as a duplicate, when the dates are
+ * within this many days of each other, either way, inclusive, on the same direction, program and
+ * membership.
+ */
+export const LOYALTY_TRANSFER_TYPED_MATCH_DAYS = 3;
+/** The most digits an amount may have. Equals the `{0,8}` in the amount CHECKs (one plus eight). */
+export const LOYALTY_TRANSFER_AMOUNT_DIGITS_MAX = 9;
+
+/** An amount as every payload emits it and every request carries it: positive whole digit text. */
+const transferAmount = z
+  .string()
+  .regex(
+    new RegExp(`^[1-9]\\d{0,${LOYALTY_TRANSFER_AMOUNT_DIGITS_MAX - 1}}$`),
+    'an amount is a positive whole number in plain digits'
+  );
+
+/** Where a side came from. Equals the `*_source` CHECKs. Never in a request body. */
+const transferSource = z.enum(['email', 'typed']);
+
+/**
+ * One side of a transfer, as a payload shows it.
+ *
+ *   programId    — the side's own program (the one points left, or arrived in).
+ *   membershipId — the membership it sits on; null = UNPLACED (rendered `Not placed on a
+ *                  membership`). A typed side is always placed.
+ *   amount       — positive whole digit text, as stored.
+ *   date         — the side's date.
+ *   source       — `email` or `typed`.
+ *
+ * There is no counterpart key: the other program is the other side's, or unknown, and the text the
+ * mail named is never stored.
+ */
+export const LoyaltyTransferSideSchema = z
+  .strictObject({
+    programId: LoyaltyIdSchema,
+    membershipId: LoyaltyIdSchema.nullable(),
+    amount: transferAmount,
+    date: calendarDate,
+    source: transferSource,
+  })
+  .refine((s) => s.source !== 'typed' || s.membershipId !== null, {
+    message: 'a typed side is always placed on a membership',
+    path: ['membershipId'],
+  });
+
+type TransferSide = z.infer<typeof LoyaltyTransferSideSchema>;
+
+/** The sides present, out first. */
+const presentSides = (t: { from: TransferSide | null; to: TransferSide | null }) =>
+  [t.from, t.to].filter((s): s is TransferSide => s !== null);
+
+/**
+ * One transfer in the `Point transfers` section.
+ *
+ *   id        — the transfer's id (the `[id]` of its action route). After a merge it is the
+ *               departure's id.
+ *   state     — `open` with exactly one side, `complete` with both.
+ *   overdue   — see `LOYALTY_TRANSFER_USUAL_DELAY_DAYS`; always false when complete.
+ *   from, to  — the departure and the credit; null when not seen (never a zero or a placeholder).
+ *   partners  — for an open transfer, the ids of at most `LOYALTY_TRANSFER_PARTNERS_MAX` other open
+ *               transfers in the same payload, on the opposite side, that it could pair with; empty
+ *               for a complete transfer and for an unplaced side (an unplaced side is compatible
+ *               with nothing). Newest first, then id descending (the loader's duty; not checked here).
+ *   canRemove — true exactly when every present side is typed.
+ */
+export const LoyaltyTransferSchema = z
+  .strictObject({
+    id: LoyaltyIdSchema,
+    state: z.enum(['open', 'complete']),
+    overdue: z.boolean(),
+    from: LoyaltyTransferSideSchema.nullable(),
+    to: LoyaltyTransferSideSchema.nullable(),
+    partners: z.array(LoyaltyIdSchema).max(LOYALTY_TRANSFER_PARTNERS_MAX),
+    canRemove: z.boolean(),
+  })
+  .refine((t) => t.state !== 'open' || presentSides(t).length === 1, {
+    message: 'an open transfer has exactly one side',
+    path: ['state'],
+  })
+  .refine((t) => t.state !== 'complete' || (presentSides(t).length === 2 && !t.overdue && t.partners.length === 0), {
+    message: 'a complete transfer has both sides, is never overdue and offers no partners',
+    path: ['state'],
+  })
+  .refine((t) => t.from === null || t.to === null || t.from.programId !== t.to.programId, {
+    message: 'the two sides are on two different programs',
+    path: ['to'],
+  })
+  .refine((t) => new Set(t.partners).size === t.partners.length && !t.partners.includes(t.id), {
+    message: 'partners are unique and never the transfer itself',
+    path: ['partners'],
+  })
+  .refine((t) => t.partners.length === 0 || presentSides(t).every((s) => s.membershipId !== null), {
+    message: 'an unplaced side has no partners',
+    path: ['partners'],
+  })
+  .refine((t) => t.canRemove === presentSides(t).every((s) => s.source === 'typed'), {
+    message: 'canRemove is true exactly when every present side is typed',
+    path: ['canRemove'],
+  });
+
+type TransferEntry = z.infer<typeof LoyaltyTransferSchema>;
+
+/** The latest date among an entry's present sides: the date the list is ordered by. */
+const latestSideDate = (t: TransferEntry) =>
+  presentSides(t)
+    .map((s) => s.date)
+    .reduce((a, b) => (a > b ? a : b), '');
+
+/**
+ * THE TRANSFERS PAYLOAD for the `Point transfers` section on /travel, produced in one snapshot.
+ *
+ *   transfers — the listed (non-dismissed) transfers: every open one before every complete one; each
+ *               group by its latest side date descending, then id descending; at most
+ *               `LOYALTY_TRANSFERS_MAX`. Every partner id names another open entry of this list whose
+ *               present side is the opposite one.
+ *   hasMore   — true exactly when more than `LOYALTY_TRANSFERS_MAX` are listed. So `hasMore` true
+ *               always comes with a full list.
+ *
+ * Empty is `{ transfers: [], hasMore: false }`. No count, total, sum or ratio is carried.
+ */
+export const LoyaltyTransfersSchema = z
+  .strictObject({
+    transfers: z.array(LoyaltyTransferSchema).max(LOYALTY_TRANSFERS_MAX),
+    hasMore: z.boolean(),
+  })
+  .refine((p) => !p.hasMore || p.transfers.length === LOYALTY_TRANSFERS_MAX, {
+    message: 'more are listed only when the payload is full',
+    path: ['hasMore'],
+  })
+  .refine((p) => new Set(p.transfers.map((t) => t.id)).size === p.transfers.length, {
+    message: 'a transfer appears at most once',
+    path: ['transfers'],
+  })
+  .refine(
+    (p) =>
+      p.transfers.every((t, k, a) => {
+        if (k === 0) return true;
+        const prev = a[k - 1];
+        if (prev.state !== t.state) return prev.state === 'open';
+        const d = latestSideDate(prev);
+        const e = latestSideDate(t);
+        return d > e || (d === e && prev.id > t.id);
+      }),
+    { message: 'open before complete, each newest side date first, then id descending', path: ['transfers'] }
+  )
+  .refine(
+    (p) =>
+      p.transfers.every((t) =>
+        t.partners.every((id) => {
+          const other = p.transfers.find((o) => o.id === id);
+          return (
+            other !== undefined &&
+            other.state === 'open' &&
+            (t.from === null) === (other.from !== null)
+          );
+        })
+      ),
+    { message: 'a partner is another open entry of this list, on the opposite side', path: ['transfers'] }
+  );
+
+/**
+ * `POST /api/v1/loyalty/transfers` — a typed transfer (201 with the entry after the create and the
+ * pairing that follows it).
+ *
+ *   fromMembershipId — the membership the points left; its program is the departure's program.
+ *   toMembershipId   — the membership they went to; its program is the departure's counterpart.
+ *   amountOut        — positive whole digit text.
+ *   initiatedOn      — the departure's date.
+ *   amountIn, completedOn — the credit, both present or both absent. Absent: an open transfer.
+ *
+ * A credit-only typed transfer does not exist: the departure is required. The route refuses, with
+ * 400 `INVALID_INPUT` and a fixed sentence that echoes nothing, dates outside the window, a credit
+ * outside the pairing window or the ratio bound, two memberships on one program, of two household
+ * members, or of a program kind other than card currency, airline or hotel, and a duplicate of a
+ * side already shown. An unknown membership id is 404 `NOT_FOUND`. Strict: no `source`, reference
+ * or name key can arrive.
+ */
+export const LoyaltyTransferCreateRequestSchema = z
+  .strictObject({
+    fromMembershipId: LoyaltyIdSchema,
+    toMembershipId: LoyaltyIdSchema,
+    amountOut: transferAmount,
+    initiatedOn: calendarDate,
+    amountIn: transferAmount.optional(),
+    completedOn: calendarDate.optional(),
+  })
+  .refine((b) => (b.amountIn === undefined) === (b.completedOn === undefined), {
+    message: 'the credit amount and its date are given together or not at all',
+    path: ['completedOn'],
+  })
+  .refine((b) => b.fromMembershipId !== b.toMembershipId, {
+    message: 'a transfer is between two memberships',
+    path: ['toMembershipId'],
+  });
+
+/**
+ * `POST /api/v1/loyalty/transfers/[id]` (the id is a transfer id) — one action on one transfer.
+ *
+ *   place   — put the named side, which must be unplaced, on `membershipId`, a membership of that
+ *             side's own program (and of the other side's household member when that side is
+ *             placed); the pairing then runs.
+ *   pair    — merge with `partnerId`, which must be among this transfer's offered partners; the
+ *             departure's id survives.
+ *   dismiss — an open transfer leaves the list for good. No un-dismiss.
+ *   remove  — delete a transfer whose present sides are all typed.
+ *
+ * Discriminated on `action` and strict per branch, so a missing or extra key, a side other than
+ * `from` or `to`, and a string, zero, negative or fractional id are all refused. Every refusal of an
+ * action is 400 `INVALID_INPUT` with one fixed sentence per class that echoes nothing.
+ */
+export const LoyaltyTransferActionRequestSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('place'), side: z.enum(['from', 'to']), membershipId: LoyaltyIdSchema }),
+  z.strictObject({ action: z.literal('pair'), partnerId: LoyaltyIdSchema }),
+  z.strictObject({ action: z.literal('dismiss') }),
+  z.strictObject({ action: z.literal('remove') }),
+]);
+
+/**
+ * Both routes' answer: the transfer's entry after the change, or null when it is no longer listed
+ * (dismissed or removed). The create always answers an entry.
+ */
+export const LoyaltyTransferResultSchema = z.strictObject({
+  transfer: LoyaltyTransferSchema.nullable(),
+});
+
+/** `POST …/transfers` (201) and `POST …/transfers/[id]`. */
+export const LoyaltyTransferResponseSchema = apiResponseSchema(LoyaltyTransferResultSchema);
+
+export type LoyaltyTransferKind = (typeof LOYALTY_TRANSFER_KINDS)[number];
+export type LoyaltyTransferSide = z.infer<typeof LoyaltyTransferSideSchema>;
+export type LoyaltyTransfer = z.infer<typeof LoyaltyTransferSchema>;
+export type LoyaltyTransfers = z.infer<typeof LoyaltyTransfersSchema>;
+export type LoyaltyTransferCreateRequest = z.infer<typeof LoyaltyTransferCreateRequestSchema>;
+export type LoyaltyTransferActionRequest = z.infer<typeof LoyaltyTransferActionRequestSchema>;
+export type LoyaltyTransferResult = z.infer<typeof LoyaltyTransferResultSchema>;

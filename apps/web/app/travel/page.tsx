@@ -6,6 +6,7 @@ import { loadBookings } from '@/lib/loyaltyBookingStore';
 import { loadFlights } from '@/lib/loyaltyFlightStore';
 import { loadElite, loadRedemptions } from '@/lib/loyaltyRedemptionStore';
 import { loadStayCharges } from '@/lib/loyaltyChargeStore';
+import { loadTransfers } from '@/lib/loyaltyTransferStore';
 
 // Nights & Miles (P8-42a). Reads the database directly, like app/properties/page.tsx, and hands the
 // client board exactly what `GET /api/v1/loyalty` returns: member numbers MASKED, balances as
@@ -40,9 +41,13 @@ import { loadStayCharges } from '@/lib/loyaltyChargeStore';
 // posted date, amount as decimal text and account name, read through the gift read path as viewer null
 // with gift-held rows excluded for everyone, and never the row's text — so it stays `numeric-only` and
 // both users see the same section. This page still reads no ledger table itself; the loader does.
+//
+// P8-42f: the `Point transfers` payload is loaded the same way, by its own loader, in the same
+// `Promise.all`. It carries program and membership ids, point amounts as stored digit text and dates,
+// read from the loyalty tables alone; no ledger row, reference, evidence key or member name.
 export default async function TravelPage() {
-  const [overview, bookings, flights, redemptions, elite, charges] = await Promise.all([
-    loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadElite(), loadStayCharges(),
+  const [overview, bookings, flights, redemptions, elite, charges, transfers] = await Promise.all([
+    loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadElite(), loadStayCharges(), loadTransfers(),
   ]);
-  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} elite={elite} charges={charges} />;
+  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} elite={elite} charges={charges} transfers={transfers} />;
 }

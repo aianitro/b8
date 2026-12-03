@@ -199,6 +199,7 @@ describe('the flights contract (P8-42e1b)', () => {
       'LoyaltyInboxReadResponseSchema', 'LoyaltyInboxResolveResponseSchema', 'LoyaltyInstrumentResponseSchema', 'LoyaltyMemberNumberResponseSchema',
       'LoyaltyMemberResponseSchema', 'LoyaltyMembershipResponseSchema', 'LoyaltyOverviewResponseSchema', 'LoyaltyProgramResponseSchema',
       'LoyaltyRedemptionResponseSchema', 'LoyaltyScreenshotReadResponseSchema', 'LoyaltySegmentResponseSchema', 'LoyaltyStayChargeResponseSchema', 'LoyaltyStayResponseSchema',
+      'LoyaltyTransferResponseSchema',
     ]);
   });
 });

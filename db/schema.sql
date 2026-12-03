@@ -2410,3 +2410,209 @@ CREATE TABLE loyalty_stay_charge_rejections (
 -- So a ledger row's deletion finds its rejections without a scan (the key leads with stay_id).
 CREATE INDEX IF NOT EXISTS loyalty_stay_charge_rejections_transaction
   ON loyalty_stay_charge_rejections (transaction_id);
+
+-- ─── Point transfers (step 42f, the loyalty_transfers migration) ─────────────────────────────
+-- A transfer of points or miles between two programs, read from its departure and credit mail by a
+-- fourth, separate model read, or typed by hand. No existing table was altered. Nothing derived is
+-- stored: open or complete follows from the sides present, "past its usual delay" is a read-time
+-- rule against CURRENT_DATE, and no balance observation is written (the event only). No text from
+-- the mail or the model is stored: the counterpart program the mail names is resolved to an id and
+-- the text discarded; there is no column for a name, a balance, a bonus or a price.
+
+-- One row per transfer: at most one OUT side (departure, out_ columns) and one IN side (credit, in_
+-- columns), at least one; open with one side, complete with two. Direction is the side, never a
+-- sign: every amount is a positive whole number on both sides.
+--   *_program_id             — the side's program; present exactly when the side is (whole or absent).
+--   *_counterpart_program_id — the OTHER program, resolved exactly from the name the mail gives, or
+--                              the typed destination. NULL = not resolved. Never the side's own
+--                              program. NOT an inheriting column.
+--   *_membership_id          — NULL = UNPLACED (attribution held it); it never pairs until a person
+--                              places it. NOT an inheriting column. The composite key pins it to the
+--                              side's program; a typed side is always placed.
+--   *_amount                 — digit text, one to nine digits, no leading zero. Text because nine
+--                              digits times the ratio bound exceeds int4; compared only after an
+--                              explicit ::bigint cast, never as int4 or a float.
+--   *_reference              — printed reference, upper-cased, four to forty of A-Z, 0-9 and hyphen;
+--                              NULL = none printed. A typed side never has one.
+--   *_source                 — email or typed. A mail supersedes a typed side in place (row, id and
+--                              other side kept).
+--   *_evidence_key           — the deciding message's dedupe key, present exactly for email. Plain
+--                              text, not a foreign key: the transfer outlives the mail and its read row.
+--   dismissed                — a person dismissed an open transfer; sides and evidence stay so a
+--                              re-forwarded copy is a duplicate. Never set on a complete transfer.
+-- Merging two open transfers keeps the out-side row's id: delete the in-side row first, then update
+-- the out-side row, in one transaction (the per-direction keys would otherwise collide). The ratio
+-- bound and the pairing window are not CHECKs: a superseding mail is not re-checked against them.
+-- "One household member" spans another table and is the application's rule.
+CREATE TABLE loyalty_transfers (
+  id                          SERIAL PRIMARY KEY,
+
+  out_program_id              INTEGER REFERENCES loyalty_programs(id),
+  out_counterpart_program_id  INTEGER REFERENCES loyalty_programs(id),
+  out_membership_id           INTEGER,
+  out_amount                  TEXT
+                                CONSTRAINT loyalty_transfers_out_amount_shape
+                                  CHECK (out_amount IS NULL OR out_amount ~ '^[1-9][0-9]{0,8}$'),
+  out_date                    DATE,
+  out_reference               TEXT
+                                CONSTRAINT loyalty_transfers_out_reference_shape
+                                  CHECK (out_reference IS NULL OR out_reference ~ '^[A-Z0-9-]{4,40}$'),
+  out_source                  TEXT
+                                CONSTRAINT loyalty_transfers_out_source_check
+                                  CHECK (out_source IS NULL OR out_source IN ('email', 'typed')),
+  out_evidence_key            TEXT
+                                CONSTRAINT loyalty_transfers_out_evidence_key_shape
+                                  CHECK (out_evidence_key IS NULL OR out_evidence_key ~ '^[0-9a-f]{64}$'),
+
+  in_program_id               INTEGER REFERENCES loyalty_programs(id),
+  in_counterpart_program_id   INTEGER REFERENCES loyalty_programs(id),
+  in_membership_id            INTEGER,
+  in_amount                   TEXT
+                                CONSTRAINT loyalty_transfers_in_amount_shape
+                                  CHECK (in_amount IS NULL OR in_amount ~ '^[1-9][0-9]{0,8}$'),
+  in_date                     DATE,
+  in_reference                TEXT
+                                CONSTRAINT loyalty_transfers_in_reference_shape
+                                  CHECK (in_reference IS NULL OR in_reference ~ '^[A-Z0-9-]{4,40}$'),
+  in_source                   TEXT
+                                CONSTRAINT loyalty_transfers_in_source_check
+                                  CHECK (in_source IS NULL OR in_source IN ('email', 'typed')),
+  in_evidence_key             TEXT
+                                CONSTRAINT loyalty_transfers_in_evidence_key_shape
+                                  CHECK (in_evidence_key IS NULL OR in_evidence_key ~ '^[0-9a-f]{64}$'),
+
+  dismissed                   BOOLEAN NOT NULL DEFAULT false,
+  created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+  CONSTRAINT loyalty_transfers_out_side_whole
+    CHECK ((out_program_id IS NULL) = (out_amount IS NULL)
+           AND (out_program_id IS NULL) = (out_date IS NULL)
+           AND (out_program_id IS NULL) = (out_source IS NULL)),
+  CONSTRAINT loyalty_transfers_in_side_whole
+    CHECK ((in_program_id IS NULL) = (in_amount IS NULL)
+           AND (in_program_id IS NULL) = (in_date IS NULL)
+           AND (in_program_id IS NULL) = (in_source IS NULL)),
+  CONSTRAINT loyalty_transfers_out_absent_holds_nothing
+    CHECK (out_program_id IS NOT NULL
+           OR (out_counterpart_program_id IS NULL AND out_membership_id IS NULL
+               AND out_reference IS NULL AND out_evidence_key IS NULL)),
+  CONSTRAINT loyalty_transfers_in_absent_holds_nothing
+    CHECK (in_program_id IS NOT NULL
+           OR (in_counterpart_program_id IS NULL AND in_membership_id IS NULL
+               AND in_reference IS NULL AND in_evidence_key IS NULL)),
+  CONSTRAINT loyalty_transfers_has_a_side
+    CHECK (out_program_id IS NOT NULL OR in_program_id IS NOT NULL),
+  CONSTRAINT loyalty_transfers_sides_differ
+    CHECK (out_program_id IS NULL OR in_program_id IS NULL OR out_program_id <> in_program_id),
+  CONSTRAINT loyalty_transfers_out_counterpart_other
+    CHECK (out_counterpart_program_id IS NULL OR out_counterpart_program_id <> out_program_id),
+  CONSTRAINT loyalty_transfers_in_counterpart_other
+    CHECK (in_counterpart_program_id IS NULL OR in_counterpart_program_id <> in_program_id),
+  CONSTRAINT loyalty_transfers_out_evidence_iff_email
+    CHECK ((out_evidence_key IS NOT NULL) = (out_source IS NOT DISTINCT FROM 'email')),
+  CONSTRAINT loyalty_transfers_in_evidence_iff_email
+    CHECK ((in_evidence_key IS NOT NULL) = (in_source IS NOT DISTINCT FROM 'email')),
+  CONSTRAINT loyalty_transfers_out_typed_shape
+    CHECK (out_source IS DISTINCT FROM 'typed' OR (out_membership_id IS NOT NULL AND out_reference IS NULL)),
+  CONSTRAINT loyalty_transfers_in_typed_shape
+    CHECK (in_source IS DISTINCT FROM 'typed' OR (in_membership_id IS NOT NULL AND in_reference IS NULL)),
+  CONSTRAINT loyalty_transfers_evidence_sides_differ
+    CHECK (out_evidence_key IS NULL OR in_evidence_key IS NULL OR out_evidence_key <> in_evidence_key),
+  CONSTRAINT loyalty_transfers_dismissed_is_open
+    CHECK (NOT dismissed OR ((out_program_id IS NULL) <> (in_program_id IS NULL))),
+  -- One message evidences one side per direction, dismissed rows included; a lost race is 23505.
+  -- The same key as an out side in one row and an in side in another is not expressible
+  -- declaratively; the read table's unique dedupe_key, the writers' shared lock and the
+  -- application's duplicate rule rule it out.
+  CONSTRAINT loyalty_transfers_out_evidence_key_key UNIQUE (out_evidence_key),
+  CONSTRAINT loyalty_transfers_in_evidence_key_key UNIQUE (in_evidence_key),
+  CONSTRAINT loyalty_transfers_out_membership_program_fkey
+    FOREIGN KEY (out_membership_id, out_program_id) REFERENCES loyalty_memberships (id, program_id),
+  CONSTRAINT loyalty_transfers_in_membership_program_fkey
+    FOREIGN KEY (in_membership_id, in_program_id) REFERENCES loyalty_memberships (id, program_id)
+);
+
+-- A printed reference identifies one side per program and direction, dismissed rows included, so a
+-- copy printing the same reference settles as a duplicate even under a race.
+CREATE UNIQUE INDEX loyalty_transfers_out_reference_key
+  ON loyalty_transfers (out_program_id, out_reference) WHERE out_reference IS NOT NULL;
+CREATE UNIQUE INDEX loyalty_transfers_in_reference_key
+  ON loyalty_transfers (in_program_id, in_reference) WHERE in_reference IS NOT NULL;
+
+-- One row per stored message the transfer read attempted; a read ledger only, holding no side.
+-- States: retry, failed (unread, with a code); none, no_transfer, duplicate, recorded, unplaced (with
+-- a reason), superseded, not_mine_known (read, checked and dated). No pending state: an unplaced side
+-- is already a transfer row, so resolved_on equals read_on. The attempt is committed before the
+-- model is called. Purged by received_on past LOYALTY_READ_RETENTION_DAYS; transfers never are.
+-- The program reference cascades: this row holds no person's decision, and a retry row left by the
+-- daily step must not block deleting a program.
+CREATE TABLE loyalty_inbox_transfer_reads (
+  id               SERIAL PRIMARY KEY,
+  dedupe_key       TEXT NOT NULL
+                     CONSTRAINT loyalty_inbox_transfer_reads_dedupe_key_key UNIQUE
+                     CONSTRAINT loyalty_inbox_transfer_reads_dedupe_key_shape CHECK (dedupe_key ~ '^[0-9a-f]{64}$'),
+  program_id       INTEGER NOT NULL REFERENCES loyalty_programs(id) ON DELETE CASCADE,
+  received_on      DATE NOT NULL,
+  state            TEXT NOT NULL
+                     CONSTRAINT loyalty_inbox_transfer_reads_state_check
+                       CHECK (state IN ('retry', 'failed', 'none', 'no_transfer', 'duplicate', 'recorded',
+                                        'unplaced', 'superseded', 'not_mine_known')),
+  attempts         SMALLINT NOT NULL
+                     CONSTRAINT loyalty_inbox_transfer_reads_attempts_range CHECK (attempts BETWEEN 0 AND 3),
+  last_error_code  TEXT
+                     CONSTRAINT loyalty_inbox_transfer_reads_last_error_code_check
+                       CHECK (last_error_code IS NULL
+                              OR last_error_code IN ('rate_limited', 'timeout', 'api_error', 'refused',
+                                                     'bad_output', 'empty_message')),
+  kind             TEXT
+                     CONSTRAINT loyalty_inbox_transfer_reads_kind_check
+                       CHECK (kind IS NULL OR kind IN ('transfer_out', 'transfer_in', 'none')),
+  program_check    TEXT
+                     CONSTRAINT loyalty_inbox_transfer_reads_program_check_check
+                       CHECK (program_check IS NULL OR program_check IN ('match', 'mismatch', 'not_stated')),
+  reason           TEXT
+                     CONSTRAINT loyalty_inbox_transfer_reads_reason_check
+                       CHECK (reason IS NULL
+                              OR reason IN ('no_suffix', 'unmatched_suffix', 'ambiguous_suffix',
+                                            'forwarder_conflict', 'program_mismatch')),
+  suffix           TEXT
+                     CONSTRAINT loyalty_inbox_transfer_reads_suffix_shape CHECK (suffix IS NULL OR suffix ~ '^[A-Z0-9]{3,4}$'),
+  read_on          DATE,
+  resolved_on      DATE,
+
+  CONSTRAINT loyalty_inbox_transfer_reads_retry_attempts
+    CHECK (state <> 'retry' OR attempts BETWEEN 1 AND 2),
+  CONSTRAINT loyalty_inbox_transfer_reads_failed_attempts
+    CHECK (state <> 'failed' OR attempts >= 1),
+  CONSTRAINT loyalty_inbox_transfer_reads_code_iff_unread
+    CHECK ((last_error_code IS NOT NULL) = (state IN ('retry', 'failed'))),
+  CONSTRAINT loyalty_inbox_transfer_reads_kind_iff_read
+    CHECK ((kind IS NULL) = (state IN ('retry', 'failed'))),
+  CONSTRAINT loyalty_inbox_transfer_reads_unread_holds_nothing
+    CHECK (state NOT IN ('retry', 'failed')
+           OR (suffix IS NULL AND program_check IS NULL AND reason IS NULL AND read_on IS NULL)),
+  CONSTRAINT loyalty_inbox_transfer_reads_read_is_checked_and_dated
+    CHECK (state IN ('retry', 'failed') OR (program_check IS NOT NULL AND read_on IS NOT NULL)),
+  CONSTRAINT loyalty_inbox_transfer_reads_resolved_iff_read
+    CHECK ((resolved_on IS NULL) = (state IN ('retry', 'failed'))),
+  CONSTRAINT loyalty_inbox_transfer_reads_resolved_not_before_read
+    CHECK (resolved_on IS NULL OR read_on IS NULL OR resolved_on >= read_on),
+  CONSTRAINT loyalty_inbox_transfer_reads_none_state
+    CHECK ((state = 'none') = (kind IS NOT DISTINCT FROM 'none')),
+  CONSTRAINT loyalty_inbox_transfer_reads_none_holds_nothing
+    CHECK (state <> 'none' OR suffix IS NULL),
+  CONSTRAINT loyalty_inbox_transfer_reads_reason_iff_unplaced
+    CHECK ((reason IS NOT NULL) = (state = 'unplaced')),
+  CONSTRAINT loyalty_inbox_transfer_reads_not_mine_known_unmatched
+    CHECK (state <> 'not_mine_known' OR suffix IS NOT NULL),
+  CONSTRAINT loyalty_inbox_transfer_reads_mismatch_reason_is_mismatch
+    CHECK (reason IS DISTINCT FROM 'program_mismatch' OR program_check IS NOT DISTINCT FROM 'mismatch'),
+  CONSTRAINT loyalty_inbox_transfer_reads_reason_suffix
+    CHECK ((reason IS DISTINCT FROM 'no_suffix' OR suffix IS NULL)
+           AND (reason IS NULL OR reason IN ('no_suffix', 'program_mismatch') OR suffix IS NOT NULL))
+);
+
+-- The retention purge, and per-program lookups (the cascade and candidate selection).
+CREATE INDEX loyalty_inbox_transfer_reads_received ON loyalty_inbox_transfer_reads (received_on);
+CREATE INDEX loyalty_inbox_transfer_reads_program ON loyalty_inbox_transfer_reads (program_id, received_on);

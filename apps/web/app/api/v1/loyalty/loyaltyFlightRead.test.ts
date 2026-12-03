@@ -55,6 +55,7 @@ vi.mock('@/lib/loyaltyReader', async (importOriginal) => {
     createMailReader: vi.fn(() => ({ read: async () => { H.mailReads++; return { ok: false, code: 'api_error' }; } })),
     createBookingReader: vi.fn(() => ({ read: async () => { H.bookingReads++; return { ok: false, code: 'api_error' }; } })),
     createFlightReader: vi.fn(() => H.reader ?? { read: async () => { H.unexpected++; return { ok: false, code: 'api_error' }; } }),
+    createTransferReader: vi.fn(() => ({ read: async () => ({ ok: false, code: 'api_error' }) })),
   };
 });
 // The daily job's other steps, so `runDailyJob` runs nothing that needs Plaid, mail or push. The

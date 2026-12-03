@@ -12,6 +12,7 @@ import { runLoyaltyReadDaily } from './loyaltyInboxRead';
 import { runLoyaltyBookingsDaily } from './loyaltyBookingRead';
 import { runLoyaltyFlightsDaily } from './loyaltyFlightRead';
 import { runLoyaltyChargeMatchDaily } from './loyaltyChargeMatch';
+import { runLoyaltyTransfersDaily } from './loyaltyTransferRead';
 import { createLogger } from './logger';
 
 const log = createLogger('scheduler');
@@ -93,6 +94,10 @@ export async function runDailyJob() {
   await runLoyaltyReadDaily();
   await runLoyaltyBookingsDaily();
   await runLoyaltyFlightsDaily();
+  // Point transfers (P8-42f): the fourth read of the stored mail (a transfer departure or credit),
+  // then the pairing of departures with their credits, then the read rows' retention purge. After the
+  // other reads and before the stay-charge pass and the digest. Resolves rather than rejects.
+  await runLoyaltyTransfersDaily();
   // Stay charges (P8-42e2c): link each booked stay to the one ledger charge that paid for it when
   // the match is confident, and dissolve auto links whose conditions stopped holding — after the
   // syncs (so this morning's charges are seen) and after the bookings read (so this morning's stays

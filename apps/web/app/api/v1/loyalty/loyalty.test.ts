@@ -503,7 +503,7 @@ describe('loyalty routes (P8-42a)', () => {
   it('T42a-C10: every loyalty route is registered as no-transaction-data and no loyalty source reads the ledger', async () => {
     const dir = join(WEB, 'app/api/v1/loyalty');
     const files = (readdirSync(dir, { recursive: true }) as string[]).filter((f) => f.endsWith('route.ts')).map((f) => relative(WEB, join(dir, f)).split('\\').join('/'));
-    expect(files).toHaveLength(25);
+    expect(files).toHaveLength(27);
     // P8-42b: the four routes answering with a membership view carry a linked card's fee date (a
     // date derived from a ledger row, the same for every viewer) and are numeric-only. P8-42e2c: so is the
     // stay-charge route, which answers with a ledger row's date, amount and account name.

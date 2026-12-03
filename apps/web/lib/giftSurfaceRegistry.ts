@@ -108,6 +108,10 @@ export const ROUTES: Surface[] = [
   // row's text: numeric-only, and identical for every viewer.
   { file: 'app/api/v1/loyalty/stays/[id]/charge/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/loyalty/stays/route.ts', classes: ['no-transaction-data'] },
+  // P8-42f: the typed transfer and the transfer actions write loyalty_transfers alone and answer
+  // program and membership ids, point amounts and dates; no ledger row is read.
+  { file: 'app/api/v1/loyalty/transfers/route.ts', classes: ['no-transaction-data'] },
+  { file: 'app/api/v1/loyalty/transfers/[id]/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/overview/route.ts', classes: ['text-bearing'], scenario: 'X1' },
   { file: 'app/api/v1/plaid/create-link-token/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/plaid/exchange-token/route.ts', classes: ['no-transaction-data'] },
