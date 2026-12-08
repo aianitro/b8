@@ -104,7 +104,7 @@ function board(): (p: Record<string, unknown>) => ReturnType<typeof boardModule.
   expect(typeof (boardModule as Record<string, unknown>).default, 'TravelBoard has a default export').toBe('function');
   return boardModule.default as unknown as (p: Record<string, unknown>) => ReturnType<typeof boardModule.default>;
 }
-const render = (props: Record<string, unknown>) => renderToStaticMarkup(createElement(board(), props)).replace(/<!-- -->/g, '');
+const render = (props: Record<string, unknown>) => renderToStaticMarkup(createElement(board(), { tab: 'trips', ...props })).replace(/<!-- -->/g, '');
 
 /** One section's markup: its heading up to the end of its section element. */
 const sectionOf = (html: string, heading: string) => {

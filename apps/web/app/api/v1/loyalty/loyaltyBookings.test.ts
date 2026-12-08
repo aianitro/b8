@@ -396,7 +396,7 @@ describe('hotel stays on /travel (P8-42e1)', () => {
     await held(h, { code: CODES[3], suffix: '7K9X', reason: 'forwarder_conflict' });
     const year = await pgYear();
     const lastYear = (await pgDay(-1)).slice(0, 4) !== String(year);
-    const page = async () => renderToStaticMarkup(createElement(TravelBoard, { overview: await loadOverview(), bookings: await loadBookings() })).replace(/<!-- -->/g, '');
+    const page = async () => renderToStaticMarkup(createElement(TravelBoard, { overview: await loadOverview(), bookings: await loadBookings(), tab: 'trips' })).replace(/<!-- -->/g, '');
     const occurrences = (html: string, s: string) => html.split(s).length - 1;
 
     const html = await page();

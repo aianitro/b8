@@ -89,8 +89,8 @@ const FLIGHTS = {
 };
 type Flights = typeof FLIGHTS;
 
-const render = (props: { overview: LoyaltyOverview; bookings?: LoyaltyBookings; flights?: Flights }) =>
-  renderToStaticMarkup(createElement(TravelBoard as (p: typeof props) => ReturnType<typeof TravelBoard>, props)).replace(/<!-- -->/g, '');
+const render = (props: { overview: LoyaltyOverview; bookings?: LoyaltyBookings; flights?: Flights }, tab = 'trips') =>
+  renderToStaticMarkup(createElement(TravelBoard as (p: typeof props & { tab: string }) => ReturnType<typeof TravelBoard>, { ...props, tab })).replace(/<!-- -->/g, '');
 
 /** The `Hotel stays` section's markup: its heading up to the next section. */
 const staysOf = (html: string) => {
@@ -131,10 +131,11 @@ describe('the Flights section (P8-42e1b)', () => {
   });
 
   it('T42e1b-U14: the board renders without flights, shows the section after Hotel stays only with something in it, and never the code', () => {
+    // P8-42i: the flights live on the Trips tab; the certificates and the screenshot control on their own tabs.
     const plain = render({ overview: OVERVIEW });
     expect(standaloneFlights(plain)).toBe(0);
-    expect(plain).toContain('Certificates &amp; credits');
-    expect(plain).toContain('Update from screenshot');
+    expect(render({ overview: OVERVIEW }, 'certificates')).toContain('Certificates &amp; credits');
+    expect(render({ overview: OVERVIEW }, 'balances')).toContain('Update from screenshot');
     const stays = render({ overview: OVERVIEW, bookings: BOOKINGS });
     expect(standaloneFlights(stays)).toBe(0);
     expect(occurrences(stays, 'Hotel stays')).toBe(1);
@@ -142,7 +143,8 @@ describe('the Flights section (P8-42e1b)', () => {
     const html = render({ overview: OVERVIEW, bookings: BOOKINGS, flights: FLIGHTS });
     expect(occurrences(html, '>Flights<')).toBe(1);
     expect(html.indexOf('Hotel stays')).toBeLessThan(html.indexOf('>Flights<'));
-    expect(html.indexOf('>Flights<')).toBeLessThan(html.indexOf('Certificates &amp; credits'));
+    expect(html).not.toContain('Certificates &amp; credits');
+    expect(standaloneFlights(render({ overview: OVERVIEW, bookings: BOOKINGS, flights: FLIGHTS }, 'certificates'))).toBe(0);
     expect(occurrences(html, 'Upcoming flights')).toBe(1);
     expect(occurrences(html, 'Recent flights')).toBe(1);
     expect(html).toContain('••••UPC1');
@@ -153,7 +155,7 @@ describe('the Flights section (P8-42e1b)', () => {
     // The stays section is exactly as it was rendered without flights.
     expect(staysOf(html)).not.toBe('');
     expect(staysOf(html)).toBe(staysOf(stays));
-    expect(html).toContain('Update from screenshot');
+    expect(render({ overview: OVERVIEW, bookings: BOOKINGS, flights: FLIGHTS }, 'balances')).toContain('Update from screenshot');
 
     const empty = render({ overview: OVERVIEW, flights: { airlineMembershipIds: [6], upcoming: [], recent: [], queue: [] } });
     expect(empty).toContain('No flights to show');
@@ -162,7 +164,7 @@ describe('the Flights section (P8-42e1b)', () => {
 
     const page = read('app/travel/page.tsx');
     expect(page).toMatch(/import \{ loadFlights \} from '@\/lib\/loyaltyFlightStore';/);
-    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} elite=\{elite\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} \/>/);
+    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} tab=\{params\.tab\} filter=\{params\.filter\} \/>/);
     expect(page).not.toMatch(/@\/lib\/db|raw_mail/);
     const board = read('components/TravelBoard.tsx');
     expect(board).toMatch(/flights\?: LoyaltyFlights/);

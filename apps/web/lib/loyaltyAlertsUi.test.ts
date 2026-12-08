@@ -19,7 +19,7 @@ import type { z } from 'zod';
 import * as loyalty from '@b8/contracts/loyalty';
 import type { LoyaltyExpiry, LoyaltyFinding, LoyaltyOverview } from '@b8/contracts/loyalty';
 import TravelBoard from '@/components/TravelBoard';
-import LoyaltyExpirySection from '@/components/LoyaltyExpirySection';
+// P8-42i: the expiry section component is gone; the Balances table renders each finding on its row.
 import LoyaltyFindingsCard from '@/components/LoyaltyFindingsCard';
 import * as client from '@/lib/loyaltyAlertClient';
 
@@ -29,14 +29,12 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }))
 const WEB = fileURLToPath(new URL('../', import.meta.url));
 const read = (f: string) => (existsSync(join(WEB, f)) ? readFileSync(join(WEB, f), 'utf8') : '');
 const occurrences = (text: string, s: string) => text.split(s).length - 1;
-const SECTION_FILE = 'components/LoyaltyExpirySection.tsx';
+const SECTION_FILE = 'components/LoyaltyInactivityRule.tsx';
 const CARD_FILE = 'components/LoyaltyFindingsCard.tsx';
 const CLIENT_FILE = 'lib/loyaltyAlertClient.ts';
 
-const PHRASES = [
-  'Expiry watch', 'Nothing is close to expiring', 'Inactivity rules', 'Months without activity', 'No inactivity rule',
-  'Save rule', 'Clear rule', 'Last activity', 'Showing the soonest findings only.',
-];
+// P8-42i: the section is gone; its rule form lives in each row's expansion, in its own file.
+const PHRASES = ['Months without activity', 'No inactivity rule', 'Save rule', 'Clear rule'];
 const FORBIDDEN_SECTION = ['member_number', 'process.env', 'innerHTML', '.length}', 'Needs attention', 'Not mine', 'Ignore', 'fetch', 'balance', 'toFixed', 'toLocale', 'Intl'];
 const FORBIDDEN_CARD = ['member_number', 'process.env', 'innerHTML', 'fetch', 'Needs attention'];
 
@@ -103,8 +101,9 @@ const OVERVIEW = {
 } as unknown as LoyaltyOverview;
 
 const EMPTY: LoyaltyExpiry = { findings: [], hasMore: false, rules: [] };
-const board = (expiry?: LoyaltyExpiry) => renderToStaticMarkup(createElement(TravelBoard, { overview: OVERVIEW, ...(expiry ? { expiry } : {}) }));
-const section = (expiry: LoyaltyExpiry) => renderToStaticMarkup(createElement(LoyaltyExpirySection, { expiry, overview: OVERVIEW }));
+const board = (expiry?: LoyaltyExpiry) => renderToStaticMarkup(createElement(TravelBoard, { overview: OVERVIEW, today: '2026-05-01', ...(expiry ? { expiry } : {}) }));
+/** One membership row's markup: from its row element up to the next row (or the end). */
+const rowOf = (html: string, id: number) => { const at = html.indexOf(`data-membership-id="${id}"`); const next = html.indexOf('data-membership-id=', at + 1); return at < 0 ? '' : html.slice(at, next < 0 ? undefined : next); };
 const cardHtml = (findings: LoyaltyFinding[], overview: LoyaltyOverview | null = OVERVIEW) =>
   renderToStaticMarkup(createElement(LoyaltyFindingsCard, { findings, overview }));
 /** A full list of fifty findings, ids made up. */
@@ -181,46 +180,44 @@ describe('P8-42g contract, section, card, client and wiring', () => {
     }
   });
 
-  it('T42g-U4: the section, the card, the client and the wiring', async () => {
-    // An empty list: the heading once, the empty line, the rule form, no finding phrase.
+  it('T42g-U4: each finding on its own row, the rule form in the row expansions, the card, the client and the wiring', async () => {
+    // P8-42i: no section any more. With no finding: no phrase, no expiry mark, no heading, and the rule form in
+    // every row's expansion (three programs held, one row each).
     const empty = board(EMPTY);
-    expect(occurrences(empty, 'Expiry watch')).toBe(1);
-    expect(empty).toContain('Nothing is close to expiring');
-    expect(empty).toContain('Inactivity rules');
-    expect(empty).not.toContain('expires ');
-    expect(empty).not.toContain('lapses');
-    expect(empty).not.toContain('has not arrived');
+    for (const gone of ['Expiry watch', 'Nothing is close to expiring', 'Inactivity rules', 'expires ', 'lapses', 'has not arrived']) expect(empty, gone).not.toContain(gone);
+    expect(empty).not.toContain('data-attention="expiry"');
     expect(empty).not.toContain('Showing the soonest findings only.');
-    // Placed after "Needs a screenshot" and before the add panel; absent without its payload.
-    expect(board()).not.toContain('Expiry watch');
+    expect(occurrences(empty, '>Save rule<')).toBe(3);
+    // Absent without its payload: no rule form, and nothing guessed.
+    expect(board()).not.toContain('Save rule');
+    expect(board()).not.toContain('data-attention="expiry"');
 
-    // Findings: each phrase for its kind, the canary only beside the instrument, last activity only once.
-    const html = section({ findings: [INSTRUMENT, LAPSE, MISSING], hasMore: false, rules: [{ programId: 2, months: 24 }] });
-    expect(html).toContain('a certificate or credit expires in 1 day');
-    expect(html).toContain('membership lapses in 30 days without activity');
-    expect(html).toContain('the annual certificate has not arrived');
-    expect(html).not.toContain('Nothing is close to expiring');
+    // Findings: each phrase for its kind on its own membership's row, the details in that row's expansion.
+    const html = board({ findings: [INSTRUMENT, LAPSE, MISSING], hasMore: false, rules: [{ programId: 2, months: 24 }] });
+    expect(occurrences(html, 'data-attention="expiry"')).toBe(3);
+    expect(rowOf(html, 30)).toContain('a certificate or credit expires in 1 day');
+    expect(rowOf(html, 20)).toContain('membership lapses in 30 days without activity');
+    expect(rowOf(html, 10)).toContain('the annual certificate has not arrived');
+    expect(rowOf(html, 10)).toContain('Expected by 2026-01-15');
+    expect(rowOf(html, 30)).toContain('Due 2026-05-02');
     expect(occurrences(html, 'Last activity')).toBe(1);
-    expect(html).toContain('Last activity 2024-12-01');
+    expect(rowOf(html, 20)).toContain('Last activity 2024-12-01');
     expect(occurrences(html, CANARY)).toBe(1);
-    expect(html).toContain('ZQ42G Hotels · ZQ42G Ana');
-    expect(html).toContain('ZQ42G Air · ZQ42G Ben');
+    expect(occurrences(rowOf(html, 30), CANARY)).toBe(1);
     expect(html).not.toMatch(/\$/);
     expect(html).not.toContain('Showing the soonest findings only.');
-    expect(html).not.toContain('Needs attention');
-    // Rules: the saved months for the ruled program, the absent-rule words for the others, both buttons per program.
-    expect(html).toContain('24 months without activity');
+    // Rules: the saved months on the ruled program's row, the absent-rule words on the others, both buttons per row.
+    expect(rowOf(html, 20)).toContain('24 months without activity');
     expect(occurrences(html, 'No inactivity rule')).toBe(2);
     expect(occurrences(html, '>Save rule<')).toBe(3);
     expect(occurrences(html, 'Clear rule')).toBe(3);
-    // A program nobody holds is listed only while it has a rule (so it can be cleared).
+    // A program nobody holds has no row, so neither its rule nor its name is drawn (SPEC.md A0.6).
     expect(html).not.toContain('ZQ42G Unheld');
-    expect(section({ ...EMPTY, rules: [{ programId: 4, months: 12 }] })).toContain('ZQ42G Unheld');
-    // An unknown membership shows no guessed name.
-    const unknown = section({ findings: [{ ...INSTRUMENT, membershipId: 99, programId: 99 }], hasMore: false, rules: [] });
-    expect(unknown).not.toContain(' · ');
-    expect(occurrences(section({ findings: fifty, hasMore: true, rules: [] }), 'Showing the soonest findings only.')).toBe(1);
-    expect(section({ findings: fifty, hasMore: false, rules: [] })).not.toContain('Showing the soonest findings only.');
+    expect(board({ ...EMPTY, rules: [{ programId: 4, months: 12 }] })).not.toContain('ZQ42G Unheld');
+    // A finding for an unknown membership marks no row.
+    expect(board({ findings: [{ ...INSTRUMENT, membershipId: 99, programId: 99 }], hasMore: false, rules: [] })).not.toContain('data-attention="expiry"');
+    expect(occurrences(board({ findings: fifty, hasMore: true, rules: [] }), 'Showing the soonest findings only.')).toBe(1);
+    expect(board({ findings: fifty, hasMore: false, rules: [] })).not.toContain('Showing the soonest findings only.');
 
     // The card.
     expect(cardHtml([])).toBe('');
@@ -235,7 +232,12 @@ describe('P8-42g contract, section, card, client and wiring', () => {
 
     // Source scans.
     const src = read(SECTION_FILE);
+    // P8-42i: the rule form's phrases once each in its own file, a finding's details once in the row's
+    // expansion, the cap sentence once in the table; the old section's file is gone; nothing forbidden.
     for (const p of PHRASES) expect(occurrences(src, p), p).toBe(1);
+    expect(occurrences(read('components/LoyaltyRowExpansion.tsx'), 'Last activity')).toBe(1);
+    expect(occurrences(read('components/TravelBalancesTable.tsx'), 'Showing the soonest findings only.')).toBe(1);
+    expect(existsSync(join(WEB, 'components/LoyaltyExpirySection.tsx'))).toBe(false);
     for (const s of FORBIDDEN_SECTION) expect(src, s).not.toContain(s);
     expect(src).not.toMatch(/(total|count|miles|credits)\s*[:=]/);
     const cardSrc = read(CARD_FILE);

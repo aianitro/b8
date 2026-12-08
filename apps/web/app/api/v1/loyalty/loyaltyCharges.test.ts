@@ -202,7 +202,7 @@ const unlink = (s: number, who: Who = owner) => act(s, { action: 'unlink' }, who
 
 /** The /travel page as rendered on the server, its comments stripped. */
 async function travel(): Promise<string> {
-  const page = await (TravelPage as unknown as () => Promise<ReactElement>)();
+  const page = await (TravelPage as unknown as (p: { searchParams: Promise<Record<string, string>> }) => Promise<ReactElement>)({ searchParams: Promise.resolve({ tab: 'trips' }) });
   const html = renderToStaticMarkup(createElement(() => page)).replace(/<!-- -->/g, '');
   heard.push(html);
   return html;

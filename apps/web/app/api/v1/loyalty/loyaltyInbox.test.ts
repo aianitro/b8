@@ -678,7 +678,7 @@ describe('loyalty inbox (P8-42c1)', () => {
       }
     }
     const inbox = await inboxOf(owner);
-    const html = renderToStaticMarkup(createElement(TravelBoard, { overview: (await api.overview(owner)).body.data as LoyaltyOverview })).replace(/<!-- -->/g, '');
+    const html = renderToStaticMarkup(createElement(TravelBoard, { overview: (await api.overview(owner)).body.data as LoyaltyOverview, tab: 'inbox' })).replace(/<!-- -->/g, '');
     for (const [i, h] of C.health.entries()) {
       const f = inbox.forwarding.find((x) => x.memberId === ids[i]);
       expect(f?.state, h.name).toBe(h.expect.state);
@@ -749,7 +749,7 @@ describe('loyalty inbox (P8-42c1)', () => {
     take(await api.poll(readTok));
     take(await api.poll(null));
     const overview = take(await api.overview(owner)).body.data as LoyaltyOverview;
-    const html = renderToStaticMarkup(createElement(TravelBoard, { overview }));
+    const html = renderToStaticMarkup(createElement(TravelBoard, { overview, tab: 'inbox' }));
     expect(html.includes('Loyalty inbox')).toBe(true);
     for (const t of [...texts, html, ...lines, ...bodies]) {
       for (const s of SECRETS) expect(t.toLowerCase().includes(s.toLowerCase()), `${s} in ${t.slice(0, 100)}`).toBe(false);

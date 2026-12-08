@@ -810,7 +810,7 @@ describe('reading the loyalty inbox (P8-42c2)', () => {
     said.push((await api.resolve(owner, 2147483000, { action: 'ignore' })).text);
     for (const who of [owner, two]) said.push((await api.overview(who)).text);
     const overview = (await api.overview(owner)).body.data as LoyaltyOverview;
-    const page = renderToStaticMarkup(createElement(TravelBoard, { overview }));
+    const page = renderToStaticMarkup(createElement(TravelBoard, { overview, tab: 'inbox' }));
     said.push(page);
     said.push((await api.resolve(owner, item.id, { action: 'ignore' })).text, (await api.resolve(owner, item.id, { action: 'ignore' })).text);
 

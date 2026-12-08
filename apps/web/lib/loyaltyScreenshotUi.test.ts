@@ -15,7 +15,7 @@ const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
 const occurrences = (text: string, s: string) => text.split(s).length - 1;
 
 const CAPTURE = 'components/LoyaltyScreenshotCapture.tsx';
-const DUE = 'components/LoyaltyScreenshotDue.tsx';
+const DUE = 'components/LoyaltyRowExpansion.tsx';
 const CLIENT = 'lib/loyaltyScreenshotClient.ts';
 
 describe('the screenshot UI (P8-42d)', () => {
@@ -74,13 +74,14 @@ describe('the screenshot UI (P8-42d)', () => {
     expect(capture).toMatch(/setAsOf\(result\.read\.asOf \?\? localIsoDate\(\)\)/);
   });
 
-  it('T42d-U13: "Needs a screenshot" is its own section, shown only for a non-empty list, and the queue keeps its wording', () => {
+  it('T42d-U13: the due list is a dot on the listed row and the reason sentence in that row\'s expansion, and the queue keeps its wording', () => {
+    // P8-42i: the section is gone. The list is read as the server sent it, into a set of ids; the dot and the
+    // sentence are each drawn only for a listed row, and the sentence once, in the row's expansion.
     const due = read(DUE);
-    expect(occurrences(due, 'Needs a screenshot')).toBe(1);
     expect(occurrences(due, 'The inbox is not bringing balances for this program.')).toBe(1);
-    expect(due).toMatch(/const due = overview\.inboxRead\.screenshotDue;\s*if \(due\.length === 0\) return null;/);
-    expect(due).toMatch(/<LoyaltyScreenshotCapture membershipId=\{m\.id\}/);
-    expect(read('components/TravelBoard.tsx')).toMatch(/<LoyaltyScreenshotDue overview=\{overview\} \/>/);
+    expect(due).toMatch(/\{row\.due && \(\s*<p[^>]*>\s*The inbox is not bringing balances for this program\./);
+    expect(read('lib/loyaltyBalancesView.ts')).toMatch(/const due = new Set\(overview\.inboxRead\.screenshotDue\);/);
+    expect(read('components/LoyaltyMembershipLine.tsx')).toMatch(/\{row\.due && \(\s*<span data-attention="screenshot"/);
     const panel = read('components/LoyaltyInboxReadPanel.tsx');
     expect(occurrences(panel, 'Needs attention: ')).toBe(1);
     expect(occurrences(panel, 'Nothing needs attention')).toBe(1);

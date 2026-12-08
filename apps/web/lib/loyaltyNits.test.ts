@@ -23,7 +23,7 @@ import { describe, expect, it } from 'vitest';
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const rel = (f: string) => relative(WEB, f).split('\\').join('/');
 const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
-const LINE_FILE = 'components/LoyaltyMembershipLine.tsx';
+const LINE_FILE = 'components/LoyaltyMembershipDetails.tsx';
 
 function parseText(file: string, text: string): ts.SourceFile {
   return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);

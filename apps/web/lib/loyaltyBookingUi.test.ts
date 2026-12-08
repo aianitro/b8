@@ -63,8 +63,8 @@ const BOOKINGS: LoyaltyBookings = {
   queue: [],
 };
 
-const render = (props: { overview: LoyaltyOverview; bookings?: LoyaltyBookings }) =>
-  renderToStaticMarkup(createElement(TravelBoard, props)).replace(/<!-- -->/g, '');
+const render = (props: { overview: LoyaltyOverview; bookings?: LoyaltyBookings }, tab = 'trips') =>
+  renderToStaticMarkup(createElement(TravelBoard, { ...props, tab })).replace(/<!-- -->/g, '');
 
 describe('the Hotel stays section (P8-42e1)', () => {
   it('T42e1-U14: every pinned phrase once, a dash and words for nothing counted, a gated submit, and a body with no source or nights', () => {
@@ -92,10 +92,11 @@ describe('the Hotel stays section (P8-42e1)', () => {
   });
 
   it('T42e1-U15: the board renders without bookings and shows the section only with them, the masked code and never the code', () => {
+    // P8-42i: the stays live on the Trips tab; the certificates and the screenshot control on their own tabs.
     const without = render({ overview: OVERVIEW });
     expect(without).not.toContain('Hotel stays');
-    expect(without).toContain('Certificates &amp; credits');
-    expect(without).toContain('Update from screenshot');
+    expect(render({ overview: OVERVIEW }, 'certificates')).toContain('Certificates &amp; credits');
+    expect(render({ overview: OVERVIEW }, 'balances')).toContain('Update from screenshot');
 
     const html = render({ overview: OVERVIEW, bookings: BOOKINGS });
     expect(occurrences(html, 'Hotel stays')).toBe(1);
@@ -104,8 +105,9 @@ describe('the Hotel stays section (P8-42e1)', () => {
     expect(html).toContain(MASKED);
     expect(html).toContain('Property not stated');
     expect(html).not.toContain(CODE_CANARY);
-    expect(html).toContain('Certificates &amp; credits');
-    expect(html.indexOf('Hotel stays')).toBeLessThan(html.indexOf('Certificates &amp; credits'));
+    // The stays and the certificates live on two different tabs, each only on its own.
+    expect(html).not.toContain('Certificates &amp; credits');
+    expect(render({ overview: OVERVIEW, bookings: BOOKINGS }, 'certificates')).not.toContain('Hotel stays');
     // An empty payload draws nothing; a membership with nothing counted draws the dash.
     expect(render({ overview: OVERVIEW, bookings: { year: 2026, nights: [], upcoming: [], completed: [], queue: [] } })).not.toContain('Hotel stays');
     const dash = render({ overview: OVERVIEW, bookings: { ...BOOKINGS, nights: [{ membershipId: 2, nightsThisYear: null }], completed: [] } });
@@ -114,7 +116,7 @@ describe('the Hotel stays section (P8-42e1)', () => {
 
     const page = read('app/travel/page.tsx');
     expect(page).toMatch(/import \{ loadBookings \} from '@\/lib\/loyaltyBookingStore';/);
-    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} elite=\{elite\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} \/>/);
+    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} tab=\{params\.tab\} filter=\{params\.filter\} \/>/);
     expect(page).not.toMatch(/@\/lib\/db|raw_mail/);
     expect(read('components/TravelBoard.tsx')).toMatch(/bookings\?: LoyaltyBookings/);
   });

@@ -4,7 +4,7 @@ import TravelBoard from '@/components/TravelBoard';
 import { loadOverview } from '@/lib/loyaltyStore';
 import { loadBookings } from '@/lib/loyaltyBookingStore';
 import { loadFlights } from '@/lib/loyaltyFlightStore';
-import { loadElite, loadRedemptions } from '@/lib/loyaltyRedemptionStore';
+import { loadRedemptions } from '@/lib/loyaltyRedemptionStore';
 import { loadStayCharges } from '@/lib/loyaltyChargeStore';
 import { loadTransfers } from '@/lib/loyaltyTransferStore';
 import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';
@@ -33,9 +33,10 @@ import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';
 // `Promise.all`. It carries flight legs (dates, airport, carrier and flight codes, MASKED confirmation
 // codes) and held flight bookings, read from the loyalty tables alone; it counts nothing.
 //
-// P8-42e2: the redemptions and the elite progress payloads are loaded the same way, by their own
-// loaders, in the same `Promise.all`. They carry masked codes, cash prices as decimal text, instrument
-// ids and counts of nights, read from the loyalty tables alone; no ledger row.
+// P8-42e2: the redemptions payload is loaded the same way, by its own loader, in the same
+// `Promise.all`. It carries masked codes, cash prices as decimal text and instrument ids, read from the
+// loyalty tables alone; no ledger row. (P8-42i removed elite progress from the page, so its loader is
+// no longer called here; the loader, its route and the stored yearly target are untouched.)
 //
 // P8-42e2c: the `Stay charges` payload is loaded the same way, by its own loader, in the same
 // `Promise.all`. It is the first payload of this page that carries ledger rows one by one: a row's id,
@@ -47,15 +48,25 @@ import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';
 // `Promise.all`. It carries program and membership ids, point amounts as stored digit text and dates,
 // read from the loyalty tables alone; no ledger row, reference, evidence key or member name.
 //
-// P8-42g: the `Expiry watch` payload is loaded the same way, by its own loader, in the same
+// P8-42g: the expiry payload (findings and rules) is loaded the same way, by its own loader, in the same
 // `Promise.all`. It carries program, membership and instrument ids, day counts, dates, an instrument's
 // own description and the typed rules. Its one ledger-derived fact is the fee watch's `overdue` state,
 // read by the overview's own fee watch (gift-held rows excluded for everyone), so the page stays
 // `numeric-only` and both users see the same section. This page still reads no ledger table itself.
-export default async function TravelPage() {
-  const [overview, bookings, flights, redemptions, elite, charges, transfers, expiry] = await Promise.all([
-    loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadElite(), loadStayCharges(), loadTransfers(),
+//
+// P8-42i: four tabs (Balances, Trips, Certificates, Inbox), and the open one is the URL's `tab`, with
+// the Balances filter in `filter`. `searchParams` is a promise in this Next version and is awaited
+// here; the raw values (a string, an array when a key is repeated, or absent) are handed to the board,
+// which accepts only an exact known value and falls back to Balances and to all rows otherwise. The
+// page also renders when called with no props at all, as Balances. Every payload is still loaded
+// whatever the tab, so a tab switch is a plain navigation and no loader a tab needs can be skipped.
+type PageProps = { searchParams?: Promise<Record<string, string | string[] | undefined>> };
+
+export default async function TravelPage({ searchParams }: PageProps = {}) {
+  const params = (await searchParams) ?? {};
+  const [overview, bookings, flights, redemptions, charges, transfers, expiry] = await Promise.all([
+    loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadStayCharges(), loadTransfers(),
     loadLoyaltyExpiry(),
   ]);
-  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} elite={elite} charges={charges} transfers={transfers} expiry={expiry} />;
+  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} charges={charges} transfers={transfers} expiry={expiry} tab={params.tab} filter={params.filter} />;
 }

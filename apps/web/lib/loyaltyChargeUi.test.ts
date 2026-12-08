@@ -119,7 +119,7 @@ const ELITE = { progress: [{ membershipId: 2, targetNights: 40, nightsThisYear: 
 
 type Props = { overview: LoyaltyOverview; bookings?: LoyaltyBookings; flights?: loyalty.LoyaltyFlights; redemptions?: unknown; elite?: unknown; charges?: unknown };
 const render = (props: Props) =>
-  renderToStaticMarkup(createElement(TravelBoard as unknown as (p: Props) => ReturnType<typeof TravelBoard>, props)).replace(/<!-- -->/g, '');
+  renderToStaticMarkup(createElement(TravelBoard as unknown as (p: Props & { tab: string }) => ReturnType<typeof TravelBoard>, { ...props, tab: 'trips' })).replace(/<!-- -->/g, '');
 
 /** A section's markup: its heading up to the end of its section element. */
 const sectionOf = (html: string, heading: string) => {
@@ -242,7 +242,7 @@ describe('stay charges (P8-42e2c)', () => {
     expect(html).not.toContain(TEXT_CANARY);
     expect(html).not.toContain(CAP_LINE);
     // The section is its own: not inside any sibling section, and after the redemptions.
-    for (const inner of ['Hotel stays', 'Redemptions', 'Elite progress']) {
+    for (const inner of ['Hotel stays', 'Redemptions']) {
       const s = sectionOf(html, inner);
       expect(s, inner).not.toBe('');
       expect(s, inner).not.toContain(`>${HEADING}<`);
@@ -299,12 +299,11 @@ describe('stay charges (P8-42e2c)', () => {
       expect(text, `${CHARGES_FILE} holds ${banned}`).not.toContain(banned);
     }
     expect(text).not.toMatch(/\b(total|count|miles|credits)\s*[:=]/i);
-    // The four sibling sections keep their pinned phrases, once each, in their own files.
+    // The sibling sections (elite progress left the page in P8-42i) keep their pinned phrases, once each, in their own files.
     const stays = read('components/LoyaltyStaysSection.tsx');
     for (const s of ['Add a stay', 'Save stay', 'Stays that need a membership', 'Add to this membership', 'Not mine', 'Ignore', 'Cancelled stays are not counted.']) expect(occurrences(stays, s), s).toBe(1);
     const flights = read('components/LoyaltyFlightsSection.tsx');
     for (const s of ['Add a flight', 'Save flight', 'Flights that need a membership', 'Add to this membership', 'Not mine', 'Ignore', 'Cancelled flights are not shown.']) expect(occurrences(flights, s), s).toBe(1);
     expect(standalone(read('components/LoyaltyRedemptionsSection.tsx'), 'Redemptions')).toBe(1);
-    expect(standalone(read('components/LoyaltyEliteSection.tsx'), 'Elite progress')).toBe(1);
   });
 });

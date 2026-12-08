@@ -1,169 +1,131 @@
 'use client';
 
-// Loyalty (P8-42a) — one membership on a program card: who holds it, the current balance with its
-// unit and as-of date, where that reading came from, the tier, and the member number masked with a
-// copy action. Every field edits in place; the balance "edit" records a new reading.
+// Loyalty (P8-42a; a table row since P8-42i) — one membership on /travel: one row of the Balances
+// table, with its expansion inside the row element.
+//
+// ONE GRID, TWO SHAPES. From the `sm` width up the row is a table line: Program (avatar letter, name
+// and kind, on the group's first visible row only), Member, Balance, Updated, Tier, Expires, Card, the
+// screenshot button and the expand toggle. Below it the same cells are placed in two lines: the
+// program's name beside the balance, then member · tier · age, an attention note under them, with the
+// two buttons on the right. Every mark and the screenshot control exist once per row whatever the
+// width; the phone line two is the desktop cells re-placed (its wrapper is `display: contents` from
+// `sm` up), never a second copy.
+//
+// THE PROGRAM NAME ON THE PHONE IS ON EVERY ROW (P8-42i A2, owner decision D4): a phone row has no
+// column to its left, so a later row of a group would otherwise not say which program it is. It is
+// its own small cell, hidden from `sm` up, where the Program column names the program once per group
+// (`data-cell="program"`, on the group-first row only).
 //
 // A MEMBERSHIP WITH NO READING SHOWS "—", never 0. `formatBalance` returns the dash for a null
 // balance, and the branch below states it once more where the balance is drawn, so a refactor that
-// dropped the helper could not quietly start printing a zero.
+// dropped the helper could not quietly start printing a zero. A zero balance is a reading and prints.
 //
-// AN EMPTY SAVE ON THE MEMBER NUMBER CHANGES NOTHING (P8-42a2). That editor starts empty, because the
-// page holds only the mask, so a Save with nothing typed is almost always "I tapped it by accident",
-// not "erase the number" — and an erased number is not restored by a re-import, which never updates
-// an existing membership. The guard lives in the `onSave` callback itself, not in a disabled button,
-// because the Enter key submits the form without touching the button. Removing a number is a
-// separate "Remove number" control with a confirming second tap; its Confirm handler is the only
-// place on the page that sends `memberNumber` as null.
+// THE MARKS ARE THE SERVER'S (see `lib/loyaltyBalancesView.ts`): the amber dot is `screenshotDue`, the
+// Expires words are `findingPhrase`'s verbatim, the tag is the transfer's `overdue` flag. The age in
+// the Updated cell is a display of two dates and decides nothing.
 //
-// THE CARD (P8-42b) sits on its own row under the fields, in `LoyaltyCardLink`: the linked credit
-// card, its link and unlink controls, the benefit, and the fee watch.
-//
-// "UPDATE FROM SCREENSHOT" (P8-42d) is on every membership, under everything else, in
-// `LoyaltyScreenshotCapture`: typed entry stays the balance button above, and the screenshot path is
-// the no-typing alternative beside it, not a replacement.
+// "UPDATE FROM SCREENSHOT" (P8-42d) is the row's camera button: `LoyaltyScreenshotCapture` unchanged,
+// its text label shrunk to nothing visually (it stays the button's accessible name) under a camera
+// glyph. When it opens its form, its cell spans the whole row below the cells.
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import type { LoyaltyCardAccount, LoyaltyMembership, LoyaltyObservationSource, LoyaltyReadFromMail, LoyaltyUnit } from '@b8/contracts/loyalty';
+import { useId, useState } from 'react';
+import type { LoyaltyCardAccount, LoyaltyProgram, LoyaltyReadFromMail } from '@b8/contracts/loyalty';
 import { formatBalance } from '@/lib/domain/loyalty';
-import LoyaltyInlineText from './LoyaltyInlineText';
-import LoyaltyBalanceEditor from './LoyaltyBalanceEditor';
-import LoyaltyCopyNumber from './LoyaltyCopyNumber';
-import LoyaltyCardLink from './LoyaltyCardLink';
-import LoyaltyFromMailLine from './LoyaltyFromMailLine';
+import { findingPhrase } from '@/lib/domain/loyaltyAlerts';
+import { updatedText } from '@/lib/domain/loyaltyBalances';
+import type { BalanceRow } from '@/lib/loyaltyBalancesView';
 import LoyaltyScreenshotCapture from './LoyaltyScreenshotCapture';
-import { send } from './LoyaltyRequest';
+import LoyaltyRowExpansion from './LoyaltyRowExpansion';
+import { KIND_LABEL } from './LoyaltyProgramEdit';
 
-const SOURCE_BADGE: Record<LoyaltyObservationSource, { label: string; cls: string }> = {
-  typed: { label: 'typed', cls: 'bg-gray-100 text-gray-600' },
-  import: { label: 'imported', cls: 'bg-blue-50 text-blue-700' },
-  email: { label: 'email', cls: 'bg-gray-100 text-gray-600' },
-  screenshot: { label: 'screenshot', cls: 'bg-gray-100 text-gray-600' },
-};
+/** The table's columns from `sm` up; the header row in `TravelBalancesTable` uses the same template. */
+export const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.3fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_minmax(0,0.9fr)_2rem_2rem] gap-x-3';
+/** A middle dot before every phone-line item but the first visible one; none from `sm` up. */
+const SEP = "before:mr-1 before:content-['·'] sm:before:mr-0 sm:before:content-none";
 
-export default function LoyaltyMembershipLine({
-  m, defaultUnit, cardChoices, fromMail,
-}: {
-  m: LoyaltyMembership; defaultUnit: LoyaltyUnit; cardChoices: LoyaltyCardAccount[];
-  /** What the newest settled mail said about this membership's expiries and instruments (P8-42c2); absent when nothing. */
+export default function LoyaltyMembershipLine({ row, first, today, program, cardChoices, fromMail, ruleMonths }: {
+  row: BalanceRow;
+  /** The first visible row of its program's group: the only one that names the program. */
+  first: boolean;
+  /** `YYYY-MM-DD`, or null before the device's day is known (the as-of date stands in). */
+  today: string | null;
+  program: LoyaltyProgram | undefined;
+  cardChoices: LoyaltyCardAccount[];
   fromMail?: LoyaltyReadFromMail;
+  ruleMonths: number | null | undefined;
 }) {
-  const router = useRouter();
-  const [entering, setEntering] = useState(false);
-  // The "Remove number" control's two steps: a first tap only asks; Confirm sends.
-  const [confirmingRemove, setConfirmingRemove] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
-
-  /** A PATCH, then a server re-read; the refusal message for the inline editor otherwise. */
-  async function patch(path: string, body: unknown): Promise<string | null> {
-    const result = await send('PATCH', path, body);
-    if (!result.ok) return result.message;
-    router.refresh();
-    return null;
-  }
-
-  const blankIsNull = (text: string) => (text.trim() === '' ? null : text);
-
-  /**
-   * The confirmed removal — the ONLY sender of a null member number. Attached to Confirm, never to
-   * "Remove number" itself, so one tap cannot erase anything. The confirmation is closed on success
-   * explicitly: `router.refresh()` keeps client state, and the control disappears with the number.
-   */
-  async function removeNumber() {
-    setRemoving(true);
-    setRemoveError(null);
-    const message = await patch(`/api/v1/loyalty/memberships/${m.id}`, { memberNumber: null });
-    setRemoving(false);
-    if (message === null) setConfirmingRemove(false);
-    else setRemoveError(message);
-  }
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const { m } = row;
+  const marked = row.findings.length > 0 || row.lateTransfer;
+  // Which phone-line items show below `sm` (member, tier, age), so the dots go between visible items
+  // only. The attention note is not among them: below `sm` it takes a line of its own, as a phrase is
+  // too long to share one.
+  const phoneItems = [true, m.tier !== null, true];
+  const sepAt = (i: number) => (phoneItems.slice(0, i).some(Boolean) ? SEP : '');
+  const member = <span className="min-w-0 break-words">{m.memberDisplayName}</span>;
 
   return (
-    <li className="py-3 border-b border-gray-100 last:border-0">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
-        <div className="min-w-0 text-sm font-medium text-gray-900">
-          <LoyaltyInlineText
-            value={m.memberDisplayName}
-            placeholder="Name"
-            label="member name"
-            onSave={(t) => patch(`/api/v1/loyalty/members/${m.memberId}`, { displayName: t })}
-          />
-        </div>
-        <button
-          type="button"
-          onClick={() => setEntering(true)}
-          aria-label="Enter a new balance"
-          className="text-right min-h-8 rounded px-1 -mx-1 hover:bg-gray-100"
-        >
+    <div data-membership-id={m.id} data-group-first={first ? 'true' : undefined} className={`border-b border-gray-100 ${first ? 'mt-1' : ''}`}>
+      <div className={`${ROW_GRID} items-center py-2 text-sm`}>
+        {first && (
+          <div data-cell="program" className="hidden min-w-0 items-center gap-2 sm:col-start-1 sm:row-start-1 sm:flex">
+            <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-gray-100 text-xs font-semibold text-gray-600">{row.programName.slice(0, 1)}</span>
+            <span className="min-w-0">
+              <span className="block font-medium text-gray-900 break-words">{row.programName}</span>
+              <span className="block text-xs text-gray-400">{KIND_LABEL[row.programKind]}</span>
+            </span>
+          </div>
+        )}
+        <div data-cell="phone-program" className="col-start-1 row-start-1 min-w-0 font-medium text-gray-900 break-words sm:hidden">{row.programName}</div>
+        <div className="col-start-2 row-start-1 text-right sm:col-start-3 sm:row-start-1">
           {m.balance === null
             ? <span className="font-mono text-gray-400">—</span>
-            : <span className="font-mono text-sm font-semibold text-gray-900">{formatBalance(m.balance, m.unit)}</span>}
+            : <span className="font-mono font-semibold text-gray-900 whitespace-nowrap">{formatBalance(m.balance, m.unit)}</span>}
+        </div>
+        <div className="col-start-1 col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-gray-500 sm:contents sm:text-sm">
+          <div className="min-w-0 sm:col-start-2 sm:row-start-1 sm:text-gray-700">{member}</div>
+          <div className={`${m.tier === null ? 'hidden sm:block' : ''} min-w-0 break-words sm:col-start-5 sm:row-start-1 ${sepAt(1)}`}>
+            {m.tier ?? <span className="text-gray-400">—</span>}
+          </div>
+          <div className={`min-w-0 sm:col-start-4 sm:row-start-1 ${sepAt(2)}`}>
+            <span className={m.asOf === null ? 'text-gray-400' : ''}>{updatedText(m.asOf, m.source, today)}</span>
+            {row.due && (
+              <span data-attention="screenshot" role="img" aria-label="Balance needs a screenshot" title="Balance needs a screenshot"
+                className="ml-1 inline-block size-2 shrink-0 rounded-full bg-amber-500 align-middle" />
+            )}
+          </div>
+          <div className={`${marked ? '' : 'hidden sm:block'} min-w-0 basis-full sm:col-start-6 sm:row-start-1`}>
+            {row.findings.map((f, i) => (
+              <span key={i} data-attention="expiry" className="block text-amber-700 break-words">{findingPhrase(f)}</span>
+            ))}
+            {row.lateTransfer && (
+              <span data-attention="transfer" className="inline-block rounded-full bg-amber-50 px-2 text-xs font-medium text-amber-700">Transfer past its usual delay</span>
+            )}
+            {!marked && <span className="text-gray-400">—</span>}
+          </div>
+        </div>
+        <div className="hidden sm:block min-w-0 break-words text-gray-700 sm:col-start-7 sm:row-start-1">
+          {m.cardAccountName ?? <span className="text-gray-400">—</span>}
+        </div>
+        <div className="relative col-start-3 row-start-1 row-span-2 self-center sm:col-start-8 sm:row-start-1 sm:row-span-1 [&>div]:mt-0 [&>div>button]:mx-0 [&>div>button]:size-8 [&>div>button]:p-0 [&>div>button]:text-[0px] [&:has(form)>svg]:hidden has-[form]:col-span-full has-[form]:row-span-1 has-[form]:row-start-3 sm:has-[form]:row-start-2">
+          <LoyaltyScreenshotCapture membershipId={m.id} currentAsOf={m.asOf} currentUnit={m.unit} defaultUnit={row.defaultUnit} />
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+            className="pointer-events-none absolute left-0 top-0 size-8 p-[7px] text-gray-500">
+            <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+            <circle cx="12" cy="13" r="3.5" />
+          </svg>
+        </div>
+        <button type="button" aria-expanded={open} aria-controls={detailsId} aria-label="Details" onClick={() => setOpen(!open)}
+          className="col-start-4 row-start-1 row-span-2 self-center grid size-8 place-items-center rounded text-gray-500 hover:bg-gray-100 sm:col-start-9 sm:row-start-1 sm:row-span-1">
+          <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className={`size-4 transition-transform ${open ? 'rotate-180' : ''}`}>
+            <path fillRule="evenodd" d="M5.2 7.2a.75.75 0 0 1 1.06 0L10 10.94l3.74-3.74a.75.75 0 1 1 1.06 1.06l-4.27 4.27a.75.75 0 0 1-1.06 0L5.2 8.26a.75.75 0 0 1 0-1.06z" clipRule="evenodd" />
+          </svg>
         </button>
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400">
-        {m.source !== null && (
-          <span className={`px-2 py-0.5 rounded-full font-medium ${SOURCE_BADGE[m.source].cls}`}>{SOURCE_BADGE[m.source].label}</span>
-        )}
-        {m.asOf !== null && <span>as of {m.asOf}</span>}
-        <span className="text-gray-500">
-          <LoyaltyInlineText
-            value={m.tier}
-            placeholder="No tier"
-            label="tier"
-            onSave={(t) => patch(`/api/v1/loyalty/memberships/${m.id}`, { tier: blankIsNull(t) })}
-          />
-        </span>
-        <span className="inline-flex items-center gap-1 text-gray-500">
-          <LoyaltyInlineText
-            value={m.memberNumberMasked}
-            placeholder="No number"
-            label="member number"
-            startEmpty
-            mono
-            onSave={(t) => (t.trim() === '' ? Promise.resolve(null) : patch(`/api/v1/loyalty/memberships/${m.id}`, { memberNumber: t }))}
-          />
-          {m.memberNumberMasked !== null && <LoyaltyCopyNumber membershipId={m.id} />}
-        </span>
-        {m.memberNumberMasked !== null && (confirmingRemove ? (
-          <span className="inline-flex flex-wrap items-center gap-1 text-gray-500">
-            <span>Remove this number?</span>
-            <button
-              type="button"
-              onClick={removeNumber}
-              disabled={removing}
-              aria-label="Confirm removing the member number"
-              className="min-h-8 px-2 rounded font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-            >
-              {removing ? 'Removing…' : 'Confirm'}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setConfirmingRemove(false); setRemoveError(null); }}
-              disabled={removing}
-              className="min-h-8 px-2 rounded hover:bg-gray-100 disabled:opacity-50"
-            >
-              Keep
-            </button>
-            {removeError && <span className="basis-full text-red-500 text-sm">{removeError}</span>}
-          </span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirmingRemove(true)}
-            className="min-h-8 px-2 rounded text-red-400 hover:text-red-600 hover:bg-gray-100"
-          >
-            Remove number
-          </button>
-        ))}
+      <div id={detailsId} hidden={!open}>
+        <LoyaltyRowExpansion row={row} program={program} cardChoices={cardChoices} fromMail={fromMail} ruleMonths={ruleMonths} />
       </div>
-      <LoyaltyCardLink m={m} cardChoices={cardChoices} />
-      {fromMail && <LoyaltyFromMailLine fromMail={fromMail} />}
-      {entering && (
-        <LoyaltyBalanceEditor membershipId={m.id} unit={m.unit ?? defaultUnit} onClose={() => setEntering(false)} />
-      )}
-      <LoyaltyScreenshotCapture membershipId={m.id} currentAsOf={m.asOf} currentUnit={m.unit} defaultUnit={defaultUnit} />
-    </li>
+    </div>
   );
 }

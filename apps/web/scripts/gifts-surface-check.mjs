@@ -44,6 +44,12 @@
 // unknown program, a typed rule shown on /travel and cleared by the other person, an instrument expiring
 // soon shown as its phrase, and no member number in any response), so the final line is now
 // `OK H1-H22`.
+// P8-42i made /travel four tabs (Balances by default, then `?tab=trips`, `?tab=certificates`,
+// `?tab=inbox`) with the balances as one table, so each step reads the tab its content moved to: H14
+// and H15 the inbox tab, H17 to H21 the trips tab. H16 counts the amber dots (`data-attention=
+// "screenshot"`) against the due list instead of a section heading, H19 no longer looks for elite
+// progress on the page (its route is still checked), and H22 finds the finding's phrase on the row of
+// the Balances table and no section heading.
 //
 // THE MAILBOX VARIABLES. The dev server never inherits a `LOYALTY_IMAP_` variable from the shell that
 // runs this script: every one is removed from its environment, and five are then set to fabricated
@@ -703,7 +709,7 @@ try {
     'ZQ42C Surface Quiet: forwarding quiet for 46 days', 'Last mail seen: ', 'Raw mail is kept 30 days, then deleted.',
   ];
   for (const [who, token] of [['owner', w.owner], ['second user', w.two]]) {
-    const page = await get('/travel', token);
+    const page = await get('/travel?tab=inbox', token);
     check('H14', page.status === 200, `/travel answered ${page.status} for the ${who}`);
     for (const t of before) check('H14', hasText(uncommented(page.text), t), `/travel lacks "${t}" for the ${who}`);
     said.push(page.text);
@@ -711,7 +717,7 @@ try {
     check('H14', api.status === 200, `/api/v1/loyalty answered ${api.status} for the ${who}`);
     said.push(api.text);
   }
-  const sample = panelText((await get('/travel', w.owner)).text);
+  const sample = panelText((await get('/travel?tab=inbox', w.owner)).text);
   const from = sample.indexOf('Loyalty inbox');
   const poll = async (headers) => {
     const res = await fetch(`${ORIGIN}/api/v1/loyalty/inbox/poll`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' });
@@ -726,7 +732,7 @@ try {
   const result = JSON.parse(polled.text).data;
   check('H14', result?.outcome === 'error' && result?.errorCode === 'connect_failed', `the poll answered ${result?.outcome} ${result?.errorCode}`);
   for (const [who, token] of [['owner', w.owner], ['second user', w.two]]) {
-    const page = await get('/travel', token);
+    const page = await get('/travel?tab=inbox', token);
     for (const t of ['Last check: ', 'failed (connect_failed)']) check('H14', hasText(uncommented(page.text), t), `/travel after the poll lacks "${t}" for the ${who}`);
     said.push(page.text);
     said.push((await get('/api/v1/loyalty', token)).text);
@@ -808,8 +814,9 @@ try {
       return { status: res.status, json };
     };
     const owner = { cookie: `b8_session=${w.owner}` };
-    const travelOf = async (token) => {
-      const page = await get('/travel', token);
+    // The reading queue is on the inbox tab (P8-42i); the applied balance is on the Balances table.
+    const travelOf = async (token, path = '/travel?tab=inbox') => {
+      const page = await get(path, token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
     };
@@ -822,8 +829,11 @@ try {
     for (const [who, token] of [['owner', w.owner], ['second user', w.two]]) {
       const page = await travelOf(token);
       check('H15', page.status === 200, `/travel answered ${page.status} for the ${who}`);
-      for (const t of S.expectText) check('H15', hasText(page.html, t), `/travel lacks "${t}" for the ${who}`);
-      for (const t of S.expectAbsent) check('H15', !hasText(page.html, t), `/travel shows "${t}" for the ${who}`);
+      // What mail said about a membership is in its row's expansion on the Balances table (P8-42i), so
+      // the phrases are looked for over the inbox tab and the Balances tab together.
+      const both = page.html + (await travelOf(token, '/travel')).html;
+      for (const t of S.expectText) check('H15', hasText(both, t), `/travel lacks "${t}" for the ${who}`);
+      for (const t of S.expectAbsent) check('H15', !hasText(both, t), `/travel shows "${t}" for the ${who}`);
       const api = await apiOf(token);
       check('H15', api.status === 200 && api.data.inboxRead.readable === false, `/api/v1/loyalty answered ${api.status} for the ${who}`);
     }
@@ -853,7 +863,7 @@ try {
       && !after.data.inboxRead.needsAttention.some((i) => i.id === readOf.get(S.applyItem)), 'the applied item is still queued');
     const grouped = S.expectAfterApply.balance.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     const travelAfter = await travelOf(w.owner);
-    check('H15', hasText(travelAfter.html, grouped), 'the applied balance is not shown on /travel');
+    check('H15', hasText((await travelOf(w.owner, '/travel')).html, grouped), 'the applied balance is not shown on /travel');
     check('H15', hasText(travelAfter.html, `Needs attention: ${S.expectAfterApply.queueTotal}`), '/travel does not show the new queue total');
     const again = await post(itemPath(S.applyItem), owner, { action: 'apply' });
     check('H15', again.status === 409 && again.json?.error?.code === 'ITEM_RESOLVED', `a second apply answered ${again.status}`);
@@ -880,11 +890,12 @@ try {
   // One fabricated program with no sender domain and two memberships: one whose reading is 46 days old
   // (due) carrying a full member-number canary, and one read today (not due). Earlier steps' memberships
   // stay; whichever of them the panel lists as due are due too, so the step reads the list from the API
-  // rather than assuming it. The control is on every membership and on every due entry, so the page
-  // carries it exactly (memberships + due entries) times. The read route has no key, so it answers
-  // `disabled` and sends nothing; each due membership is then confirmed with today's date through the
-  // real confirm route until the list is empty, and the section must be gone. The canary must appear
-  // in no response.
+  // rather than assuming it. Since P8-42i the control is on every row of the Balances table, once, so
+  // the page carries it exactly once per membership, and each due membership carries one amber dot
+  // (`data-attention="screenshot"`), so the page carries exactly as many dots as the list has ids. The
+  // read route has no key, so it answers `disabled` and sends nothing; each due membership is then
+  // confirmed with today's date through the real confirm route until the list is empty, and no dot may
+  // remain. The canary must appear in no response.
   current = 'H16';
   {
     const S = READ.surface;
@@ -907,8 +918,8 @@ try {
       VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq42d read token', NOW() + interval '2 hours')`);
     const heard = [];
     const people = [['owner', w.owner], ['second user', w.two]];
-    const travelOf = async (token) => {
-      const page = await get('/travel', token);
+    const travelOf = async (token, path = '/travel') => {
+      const page = await get(path, token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
     };
@@ -942,11 +953,13 @@ try {
       const memberships = views(api.data).length;
       check('H16', due.includes(dueId) && !due.includes(freshId) && memberships > due.length, `the ${who}'s due list does not hold the due membership alone of the two`);
       const controls = occurrences(page.html, 'Update from screenshot');
-      check('H16', controls === memberships + due.length, `/travel shows the control ${controls} times for the ${who}, not ${memberships} + ${due.length}`);
-      check('H16', hasText(page.html, 'Needs a screenshot'), `/travel lacks the heading for the ${who}`);
-      for (const t of S.expectAbsent) check('H16', !hasText(page.html, t), `/travel shows "${t}" for the ${who}`);
+      check('H16', controls === memberships, `/travel shows the control ${controls} times for the ${who}, not ${memberships}`);
+      const dots = occurrences(page.html, 'data-attention="screenshot"');
+      check('H16', dots === due.length, `/travel shows ${dots} screenshot dots for the ${who}, not ${due.length}`);
+      const inbox = await travelOf(token, '/travel?tab=inbox');
+      for (const t of S.expectAbsent) check('H16', !hasText(page.html, t) && !hasText(inbox.html, t), `/travel shows "${t}" for the ${who}`);
       const stillTrue = S.expectText.filter((t) => !/^(Needs attention: |ZQ42C2 Surface Air · |Why: |Apply|Not mine|Ignore|Choose a membership)/.test(t));
-      for (const t of stillTrue) check('H16', hasText(page.html, t), `/travel lacks H15's "${t}" for the ${who}`);
+      for (const t of stillTrue) check('H16', hasText(page.html + inbox.html, t), `/travel lacks H15's "${t}" for the ${who}`);
       dueBefore.push(JSON.stringify(due));
     }
     check('H16', dueBefore[0] === dueBefore[1], 'the two users got different due lists');
@@ -976,7 +989,7 @@ try {
     check('H16', views(after.data).find((m) => m.id === dueId)?.source === 'screenshot', 'the API does not show the confirmed reading as current');
     check('H16', !after.data.inboxRead.screenshotDue.includes(dueId), 'the confirmed membership is still due');
 
-    // (b) Every other due membership, confirmed for today, until the list is empty; the heading goes.
+    // (b) Every other due membership, confirmed for today, until the list is empty; the dots go.
     const units = new Map(after.data.programs.map((p) => [p.id, p.defaultUnit]));
     let confirmed = 1;
     for (const id of after.data.inboxRead.screenshotDue) {
@@ -991,14 +1004,14 @@ try {
       check('H16', api.data.inboxRead.screenshotDue.length === 0, `the ${who}'s due list is not empty after the confirms`);
       dueAfter.push(JSON.stringify(api.data.inboxRead.screenshotDue));
       const page = await travelOf(token);
-      check('H16', !hasText(page.html, 'Needs a screenshot'), `/travel still shows the heading for the ${who}`);
+      check('H16', occurrences(page.html, 'data-attention="screenshot"') === 0, `/travel still shows a screenshot dot for the ${who}`);
       check('H16', occurrences(page.html, 'Update from screenshot') === views(api.data).length, `/travel's control count is not one per membership for the ${who}`);
     }
     check('H16', dueAfter[0] === dueAfter[1], 'the two users got different due lists after the confirms');
 
     // (e) The full member number reached no response of the step.
     for (const text of heard) check('H16', !holds(text, NUMBER), 'a response of the step holds the full member number');
-    pass('H16', `both users: /travel carries the control once per membership and once per due entry, with the heading while ${JSON.parse(dueBefore[0]).length} memberships are due; the read route is 401 with no credential, 403 for a read-scope token and 200 disabled with every field null for both people; the confirm route is 401, 403, then 201 with source screenshot, and ${confirmed} confirms for today empty the due list and remove the heading; both people get the same list before and after; H15's ${S.expectAbsent.length} absent phrases stay absent; ${heard.length} responses hold no full member number`);
+    pass('H16', `both users: /travel carries the control once per membership and one dot per due entry while ${JSON.parse(dueBefore[0]).length} memberships are due; the read route is 401 with no credential, 403 for a read-scope token and 200 disabled with every field null for both people; the confirm route is 401, 403, then 201 with source screenshot, and ${confirmed} confirms for today empty the due list and remove every dot; both people get the same list before and after; H15's ${S.expectAbsent.length} absent phrases stay absent; ${heard.length} responses hold no full member number`);
   }
 
   // ── H17 ── (P8-42e1) Hotel stays. One hotel program with one membership carrying a member-number
@@ -1044,8 +1057,9 @@ try {
       try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
       return { status: res.status, json };
     };
-    const travelOf = async (token) => {
-      const page = await get('/travel', token);
+    // The per-trip sections are on the trips tab (P8-42i); the screenshot controls on the Balances table.
+    const travelOf = async (token, path = '/travel?tab=trips') => {
+      const page = await get(path, token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
     };
@@ -1055,10 +1069,11 @@ try {
       return { status: api.status, data: JSON.parse(api.text).data };
     };
     const occurrences = (html, t) => html.split(t).length - 1;
-    /** The section's visible text: from its heading to the next section's, tags removed. */
+    /** The section's visible text: from its heading to the end of its section element, tags removed.
+     *  (Since P8-42i the certificates are on another tab, so the next section's heading is no end mark.) */
     const sectionText = (html) => {
       const start = html.indexOf('Hotel stays');
-      const end = html.indexOf('Certificates &amp; credits', start);
+      const end = html.indexOf('</section>', start);
       return start < 0 ? '' : html.slice(start, end < 0 ? undefined : end).replace(/<[^>]+>/g, '\n').split('\n').map((t) => t.trim()).filter(Boolean).join('|');
     };
     const asOwner = { cookie: `b8_session=${w.owner}` };
@@ -1131,8 +1146,8 @@ try {
       for (const t of READ.surface.expectAbsent) check('H17', !hasText(page.html, t), `/travel shows "${t}" for the ${who}`);
       const api = await apiOf(token);
       const memberships = api.data.cards.flatMap((c) => c.memberships).length;
-      const controls = occurrences(page.html, 'Update from screenshot');
-      check('H17', controls === memberships + api.data.inboxRead.screenshotDue.length, `/travel shows the screenshot control ${controls} times for the ${who}`);
+      const controls = occurrences((await travelOf(token, '/travel')).html, 'Update from screenshot');
+      check('H17', controls === memberships, `/travel shows the screenshot control ${controls} times for the ${who}`);
     }
     check('H17', psql(`SELECT state FROM loyalty_stays WHERE confirmation_code = '${DONE}'`) === 'cancelled', 'the cancelled stay is not stored as cancelled');
 
@@ -1177,8 +1192,9 @@ try {
       try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
       return { status: res.status, json };
     };
-    const travelOf = async (token) => {
-      const page = await get('/travel', token);
+    // The per-trip sections are on the trips tab (P8-42i); the screenshot controls on the Balances table.
+    const travelOf = async (token, path = '/travel?tab=trips') => {
+      const page = await get(path, token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
     };
@@ -1266,8 +1282,8 @@ try {
       for (const t of READ.surface.expectAbsent) check('H18', !hasText(page.html, t), `/travel shows "${t}" for the ${who}`);
       const api = await apiOf(token);
       const memberships = api.data.cards.flatMap((c) => c.memberships).length;
-      const controls = occurrences(page.html, 'Update from screenshot');
-      check('H18', controls === memberships + api.data.inboxRead.screenshotDue.length, `/travel shows the screenshot control ${controls} times for the ${who}`);
+      const controls = occurrences((await travelOf(token, '/travel')).html, 'Update from screenshot');
+      check('H18', controls === memberships, `/travel shows the screenshot control ${controls} times for the ${who}`);
       check('H18', /ZQ42E Surface Hotel · ZQ42E Surface Guest<\/span><span[^>]*>— · No stay counted yet</.test(page.html), `/travel lost the stays dash for the ${who}`);
     }
 
@@ -1287,7 +1303,7 @@ try {
 
   current = 'H19';
   {
-    // The "Redemptions" and "Elite progress" sections (P8-42e2): the four new routes over real HTTP
+    // The "Redemptions" section (P8-42e2): the four routes it added, elite target included, over real HTTP
     // for both people, with no API key in the server's environment. A code canary and a member-number
     // canary must appear in no response; only the masked code may. The price is a fabricated repeated
     // digit, built from its parts, and must be shown exactly as stored after a dollar sign.
@@ -1324,8 +1340,9 @@ try {
       try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
       return { status: res.status, json };
     };
+    // The redemptions are on the trips tab; elite progress left the page in P8-42i (its route stays).
     const travelOf = async (token) => {
-      const page = await get('/travel', token);
+      const page = await get('/travel?tab=trips', token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
     };
@@ -1391,20 +1408,20 @@ try {
     const target = await sendAs('PUT', elitePath, asOwner, { nights: 20 });
     check('H19', target.status === 200 && target.json?.data?.nights === 20 && target.json?.data?.membershipId === resortId, `the elite target answered ${target.status}`);
 
-    // (d) /travel for both people: each heading once, the price exactly as stored, the masked code,
-    // the target against a dash, and the same two sections for both.
+    // (d) /travel for both people: the heading once, the price exactly as stored, the masked code, no
+    // elite line anywhere, and the same section for both.
     const texts = [];
     for (const [who, token] of people) {
       const page = await travelOf(token);
       check('H19', page.status === 200, `/travel answered ${page.status} for the ${who}`);
-      check('H19', occurrences(page.html, '>Redemptions</h2>') === 1 && occurrences(page.html, '>Elite progress</h2>') === 1, `/travel does not show each new heading once for the ${who}`);
+      check('H19', occurrences(page.html, '>Redemptions</h2>') === 1, `/travel does not show the heading once for the ${who}`);
+      check('H19', !hasText(page.html, 'of 20 nights') && !hasText((await get('/travel', token)).text, 'of 20 nights'), `/travel shows an elite line for the ${who}`);
       const red = sectionText(page.html, 'Redemptions');
       check('H19', red.includes(`$${SHOT}`) && red.includes('from a screenshot') && red.includes('••••TAW1'), `/travel lacks the price, its source or the masked code for the ${who}`);
       check('H19', red.includes('Paid with ZQ42E Surface free night') && !red.includes('Showing the newest redemptions only.'), `/travel lacks the linked instrument for the ${who}`);
-      check('H19', sectionText(page.html, 'Elite progress').includes('— of 20 nights'), `/travel lacks the elite line for the ${who}`);
-      texts.push(red + '#' + sectionText(page.html, 'Elite progress'));
+      texts.push(red);
     }
-    check('H19', texts[0] !== '#' && texts[0] === texts[1], 'the two users see different section text');
+    check('H19', texts[0] !== '' && texts[0] === texts[1], 'the two users see different section text');
 
     // (e) No response of the step holds the full code or the member number.
     for (const text of heard) for (const canary of [NUMBER, CODE]) check('H19', !holds(text, canary), 'a response of the step holds a canary');
@@ -1418,7 +1435,7 @@ try {
       DELETE FROM loyalty_programs WHERE name = 'ZQ42E Surface Resorts';
       DELETE FROM household_members WHERE display_name = 'ZQ42E Surface Sleeper';`);
     check('H19', psql(`SELECT count(*) FROM loyalty_redemptions WHERE id = ${redemptionId}`) === '0', 'the step left its redemption behind');
-    pass('H19', `both users: the redemption route is 401 with no credential, 403 for a read-scope token, 400 for five refused bodies, 200 for a typed price and a tapped instrument (used today, never before the tap); the cash-rate read is 401, 403, then 200 disabled with nothing written; the confirm refuses a source and stores the screenshot price; the elite route is 401, 403, 400 for four refused bodies, 404 for an unknown membership and 200 for a target; /travel shows each new heading once, the price exactly as stored, the linked instrument and "— of 20 nights", the same for both people; ${heard.length} responses hold no full code or member number`);
+    pass('H19', `both users: the redemption route is 401 with no credential, 403 for a read-scope token, 400 for five refused bodies, 200 for a typed price and a tapped instrument (used today, never before the tap); the cash-rate read is 401, 403, then 200 disabled with nothing written; the confirm refuses a source and stores the screenshot price; the elite route is 401, 403, 400 for four refused bodies, 404 for an unknown membership and 200 for a target; /travel?tab=trips shows the heading once, the price exactly as stored and the linked instrument, the same for both people, and no elite line on any page; ${heard.length} responses hold no full code or member number`);
   }
 
   current = 'H20';
@@ -1502,7 +1519,7 @@ try {
     // (c) /travel for both people: the heading once, the one offer as stored, the same text for both.
     const texts = [];
     for (const [who, token] of people) {
-      const page = await get('/travel', token);
+      const page = await get('/travel?tab=trips', token);
       heard.push(page.text);
       const html = uncommented(page.text);
       check('H20', page.status === 200, `/travel answered ${page.status} for the ${who}`);
@@ -1518,7 +1535,7 @@ try {
     const confirmed = await sendAs(path, asOwner, { action: 'confirm', transactionId: good });
     check('H20', confirmed.status === 200 && confirmed.json?.data?.charge?.match === 'matched' && confirmed.json?.data?.charge?.source === 'confirmed'
       && confirmed.json?.data?.charge?.charge?.amount === AMOUNT, `the confirm answered ${confirmed.status}`);
-    const matchedPage = sectionText(uncommented((await get('/travel', w.two)).text), 'Stay charges');
+    const matchedPage = sectionText(uncommented((await get('/travel?tab=trips', w.two)).text), 'Stay charges');
     check('H20', matchedPage.includes('Matched by you') && matchedPage.includes(shown), '/travel does not show the confirmed link');
     const unlinked = await sendAs(path, asTwo, { action: 'unlink' });
     check('H20', unlinked.status === 200 && unlinked.json?.data?.charge === null, `the unlink answered ${unlinked.status}`);
@@ -1597,11 +1614,15 @@ try {
     const again = await sendAs('/api/v1/loyalty/transfers', asTwo, create);
     check('H21', again.status === 400, `a duplicate typed create answered ${again.status}`);
     for (const token of [w.owner, w.two]) {
-      const page = await get('/travel', token);
+      const page = await get('/travel?tab=trips', token);
       heard.push(page.text);
       const html = uncommented(page.text);
       check('H21', html.split('>Point transfers</h2>').length - 1 === 1, '/travel does not show the heading once');
-      check('H21', html.includes('Departure seen, credit not seen yet') && html.includes(`>${AMOUNT}<`) && !html.includes('$' + AMOUNT), '/travel lacks the open transfer as stored');
+      // The dollar test reads the markup outside <script> elements: the inlined flight data names its
+      // own chunks with a dollar sign before a sequence number, and since the P8-42i tabs one of those
+      // ids is the dollar sign followed by this amount's digits, which is not an amount anyone sees.
+      const markup = html.replace(/<script[\s\S]*?<\/script>/g, '');
+      check('H21', html.includes('Departure seen, credit not seen yet') && html.includes(`>${AMOUNT}<`) && !markup.includes('$' + AMOUNT), '/travel lacks the open transfer as stored');
     }
 
     // (c) The other person dismisses it; it is gone from the page and a second dismiss is 404.
@@ -1623,9 +1644,10 @@ try {
 
   current = 'H22';
   {
-    // The "Expiry watch" section (P8-42g): the rule route over real HTTP for both people. One household
-    // member holds a hotel membership with a certificate expiring in ten days; one person types an
-    // inactivity rule, both see it on /travel, and the other clears it. No balance is involved.
+    // The expiry watch (P8-42g; on the Balances table's rows since P8-42i): the rule route over real
+    // HTTP for both people. One household member holds a hotel membership with a certificate expiring
+    // in ten days; one person types an inactivity rule, both see it in the row's expansion on /travel
+    // with the finding's phrase on the row, and the other clears it. No balance is involved.
     const NUMBER = 'ZQ42GSURFACEHOTEL5R8T';
     psql(`
       INSERT INTO loyalty_programs (name, kind, default_unit) VALUES ('ZQ42G Surface Hotels', 'hotel', 'points');
@@ -1670,8 +1692,9 @@ try {
       const page = await get('/travel', token);
       heard.push(page.text);
       const html = uncommented(page.text);
-      check('H22', html.split('>Expiry watch</h2>').length - 1 === 1, '/travel does not show the heading once');
-      check('H22', html.includes('a certificate or credit expires in 10 days'), '/travel lacks the instrument finding');
+      check('H22', !html.includes('Expiry watch'), '/travel still shows the old section heading');
+      check('H22', /data-attention="expiry"[^>]*>a certificate or credit expires in 10 days</.test(html), '/travel lacks the instrument finding on its row');
+      check('H22', html.includes('24 months without activity'), '/travel lacks the typed rule in the row');
     }
 
     // (c) The other person clears it; a second clear is still 200.
@@ -1687,7 +1710,7 @@ try {
       DELETE FROM loyalty_memberships WHERE program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42G Surface%');
       DELETE FROM loyalty_programs WHERE name LIKE 'ZQ42G Surface%';
       DELETE FROM household_members WHERE display_name = 'ZQ42G Surface Sleeper';`);
-    pass('H22', `both users: the rule route is 401 with no credential, 403 for a read-scope token, 400 for three malformed bodies and 404 for an unknown program; a typed rule is 200, /travel shows "Expiry watch" once with the instrument's phrase for both people, the other person clears it and a second clear is 200; ${heard.length} responses hold no member number`);
+    pass('H22', `both users: the rule route is 401 with no credential, 403 for a read-scope token, 400 for three malformed bodies and 404 for an unknown program; a typed rule is 200, /travel shows the rule and the instrument's phrase on its row for both people, with no section heading, the other person clears it and a second clear is 200; ${heard.length} responses hold no member number`);
   }
 
   console.log('OK H1-H22');

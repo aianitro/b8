@@ -112,7 +112,7 @@ const SINGLES = overviewWith([
 
 const payload = (transfers: LoyaltyTransfer[], hasMore = false): LoyaltyTransfers => ({ transfers, hasMore });
 const board = (overview: LoyaltyOverview, transfers?: LoyaltyTransfers) =>
-  renderToStaticMarkup(createElement(TravelBoard, { overview, ...(transfers ? { transfers } : {}) }));
+  renderToStaticMarkup(createElement(TravelBoard, { overview, tab: 'trips', ...(transfers ? { transfers } : {}) }));
 const section = (transfers: LoyaltyTransfers, overview = OVERVIEW) => renderToStaticMarkup(createElement(LoyaltyTransfersSection, { transfers, overview }));
 /** The text of the select that follows `Not placed on a membership`, as its option labels. */
 const placeOptions = (html: string) => {

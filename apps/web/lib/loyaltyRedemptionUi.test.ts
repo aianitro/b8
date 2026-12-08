@@ -29,7 +29,6 @@ const WEB = fileURLToPath(new URL('../', import.meta.url));
 const read = (f: string) => (existsSync(join(WEB, f)) ? readFileSync(join(WEB, f), 'utf8') : '');
 const occurrences = (text: string, s: string) => text.split(s).length - 1;
 const REDEMPTIONS_FILE = 'components/LoyaltyRedemptionsSection.tsx';
-const ELITE_FILE = 'components/LoyaltyEliteSection.tsx';
 
 /** A heading as text of its own: JSX text or a string literal holding exactly it (as the flights test counts). */
 const standalone = (text: string, heading: string) => (text.match(new RegExp(`[>'"\`]${heading}[<'"\`]`, 'g')) ?? []).length;
@@ -106,11 +105,11 @@ const FLIGHTS = {
   recent: [],
   queue: [],
 } as unknown as loyalty.LoyaltyFlights;
-const ELITE = { progress: [{ membershipId: 2, targetNights: 40, nightsThisYear: 12 }, { membershipId: 7, targetNights: 30, nightsThisYear: null }] };
 
-type Props = { overview: LoyaltyOverview; bookings?: LoyaltyBookings; flights?: loyalty.LoyaltyFlights; redemptions?: unknown; elite?: unknown };
+// P8-42i: the per-trip sections live on the Trips tab, and elite progress left the page.
+type Props = { overview: LoyaltyOverview; bookings?: LoyaltyBookings; flights?: loyalty.LoyaltyFlights; redemptions?: unknown };
 const render = (props: Props) =>
-  renderToStaticMarkup(createElement(TravelBoard as unknown as (p: Props) => ReturnType<typeof TravelBoard>, props)).replace(/<!-- -->/g, '');
+  renderToStaticMarkup(createElement(TravelBoard as unknown as (p: Props & { tab: string }) => ReturnType<typeof TravelBoard>, { ...props, tab: 'trips' })).replace(/<!-- -->/g, '');
 
 /** A section's markup: its heading up to the end of its section element. */
 const sectionOf = (html: string, heading: string) => {
@@ -210,7 +209,7 @@ describe('redemptions and elite progress (P8-42e2)', () => {
     }
   });
 
-  it('T42e2-U2: each section once, only with something to show; prices printed verbatim or a dash; one tap per eligible instrument; masked codes; the proposal and the elite lines', () => {
+  it('T42e2-U2: each section once, only with something to show; prices printed verbatim or a dash; one tap per eligible instrument; masked codes; the proposal; no elite line', () => {
     expect(typeof redemptionsSection.default, 'the redemptions section is exported').toBe('function');
     const proposal = (redemptionsSection as Record<string, unknown>).CashRateProposal as ((p: Record<string, unknown>) => ReturnType<typeof TravelBoard>) | undefined;
     expect(typeof proposal, 'CashRateProposal is exported').toBe('function');
@@ -224,18 +223,16 @@ describe('redemptions and elite progress (P8-42e2)', () => {
       ],
       hasMore: false,
     };
-    const html = render({ overview: OVERVIEW, bookings: BOOKINGS, flights: FLIGHTS as never, redemptions, elite: ELITE });
+    const html = render({ overview: OVERVIEW, bookings: BOOKINGS, flights: FLIGHTS as never, redemptions });
     expect(standalone(html, 'Redemptions')).toBe(1);
-    expect(standalone(html, 'Elite progress')).toBe(1);
     expect(html).not.toContain(CODE_CANARY);
     expect(html).not.toContain('Showing the newest redemptions only.');
-    // Neither new section sits inside the stays or flights sections, and both come after flights.
+    // The section sits inside neither the stays nor the flights section, and comes after flights.
     for (const inner of [sectionOf(html, 'Hotel stays'), sectionOf(html, 'Flights')]) {
       expect(inner).not.toBe('');
-      expect(inner).not.toMatch(/>Redemptions<|>Elite progress</);
+      expect(inner).not.toMatch(/>Redemptions</);
     }
     expect(html.indexOf('>Flights</h2>')).toBeLessThan(html.indexOf('>Redemptions</h2>'));
-    expect(html.indexOf('>Redemptions</h2>')).toBeLessThan(html.indexOf('>Elite progress</h2>'));
 
     const [unpriced, linked, typedPrice] = itemsOf(sectionOf(html, 'Redemptions'));
     // No price: a dash, never a zero, and one control per eligible instrument only.
@@ -281,19 +278,8 @@ describe('redemptions and elite progress (P8-42e2)', () => {
       expect(v, r.outcome).not.toContain('<button');
     }
 
-    // Elite progress: N of T, a dash of T, only a set control with no target, nothing without a hotel membership.
-    const elite = itemsOf(sectionOf(html, 'Elite progress'));
-    expect(elite).toHaveLength(3);
-    expect(textOf(elite[0])).toContain('12 of 40 nights');
-    expect(textOf(elite[1])).toContain('— of 30 nights');
-    expect(textOf(elite[2])).toContain('Set a target for this year');
-    expect(textOf(elite[2])).not.toMatch(/ of |—|(^|\s)0(\s|$)/);
-    for (const line of elite) expect(textOf(line)).not.toMatch(/%|remaining|tier/i);
-    expect(standalone(render({ overview: OVERVIEW, bookings: { ...BOOKINGS, nights: [] }, elite: ELITE }), 'Elite progress')).toBe(0);
-    expect(standalone(render({ overview: OVERVIEW, elite: ELITE }), 'Elite progress')).toBe(0);
-
     // Source scans: each heading once in its file and in no other component; nothing forbidden.
-    const files = { [REDEMPTIONS_FILE]: 'Redemptions', [ELITE_FILE]: 'Elite progress' };
+    const files = { [REDEMPTIONS_FILE]: 'Redemptions' };
     const components = readdirSync(join(WEB, 'components')).filter((f) => f.endsWith('.tsx')).map((f) => `components/${f}`);
     for (const [file, heading] of Object.entries(files)) {
       const text = read(file);

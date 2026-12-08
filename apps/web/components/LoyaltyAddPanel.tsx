@@ -1,8 +1,12 @@
 'use client';
 
 // Loyalty (P8-42a) — adding things on /travel: a household member, a program the catalog lacks, a
-// membership, a certificate or credit. One small form at a time, chosen by a row of buttons, so the
-// phone layout never stacks four forms above the cards.
+// membership, a certificate or credit. One small form at a time.
+//
+// P8-42i: the row of four add buttons left the top of the page. One "Add" control beside the title
+// opens a small menu of the same four choices, and a choice opens the same form as before, with the
+// same POST path and body keys, in a panel under the control. Nothing is drawn above the table but the
+// one button until it is tapped.
 //
 // A member number typed here is sent once and never shown again unmasked; a refusal shows the
 // server's message, which never repeats it.
@@ -19,6 +23,7 @@ const field = 'mt-1 block w-full border border-gray-200 rounded px-2 py-1.5 text
 
 export default function LoyaltyAddPanel({ overview }: { overview: LoyaltyOverview }) {
   const router = useRouter();
+  const [menu, setMenu] = useState(false);
   const [mode, setMode] = useState<Mode | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,17 +56,24 @@ export default function LoyaltyAddPanel({ overview }: { overview: LoyaltyOvervie
   const memberships = overview.cards.flatMap((c) => c.memberships.map((m) => ({ id: m.id, label: `${c.programName} · ${m.memberDisplayName}` })));
 
   return (
-    <div className="mb-8">
-      <div className="flex flex-wrap gap-2">
-        {(Object.keys(TITLE) as Mode[]).map((m) => (
-          <button key={m} type="button" onClick={() => { setMode(mode === m ? null : m); setError(null); }}
-            className={`px-3 py-2 rounded text-sm ${mode === m ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-            + {TITLE[m]}
-          </button>
-        ))}
-      </div>
+    <div className="relative">
+      <button type="button" aria-expanded={menu || mode !== null} aria-haspopup="menu"
+        onClick={() => { setMenu(!(menu || mode !== null)); setMode(null); setError(null); }}
+        className="min-h-8 px-3 py-1.5 rounded text-sm bg-gray-900 text-white hover:bg-gray-700">
+        Add
+      </button>
+      {menu && (
+        <div role="menu" className="absolute right-0 z-20 mt-2 grid w-44 rounded-xl border border-gray-200 bg-white p-1 shadow-lg">
+          {(Object.keys(TITLE) as Mode[]).map((m) => (
+            <button key={m} type="button" role="menuitem" onClick={() => { setMode(m); setMenu(false); setError(null); }}
+              className="min-h-8 rounded px-3 py-1.5 text-left text-sm text-gray-700 hover:bg-gray-100">
+              {TITLE[m]}
+            </button>
+          ))}
+        </div>
+      )}
       {mode !== null && (
-        <form key={mode} onSubmit={submit} className="mt-3 grid gap-3 sm:grid-cols-2 border border-gray-200 rounded-xl p-4 bg-white">
+        <form key={mode} onSubmit={submit} className="absolute right-0 z-20 mt-2 grid w-[min(32rem,calc(100vw-2rem))] gap-3 sm:grid-cols-2 border border-gray-200 rounded-xl p-4 bg-white shadow-lg">
           {mode === 'member' && <label className="text-xs text-gray-400 sm:col-span-2">Name<input name="displayName" required className={field} /></label>}
           {mode === 'program' && <>
             <label className="text-xs text-gray-400 sm:col-span-2">Program name<input name="name" required className={field} /></label>
@@ -84,6 +96,9 @@ export default function LoyaltyAddPanel({ overview }: { overview: LoyaltyOvervie
           <div className="sm:col-span-2 flex items-center gap-3">
             <button type="submit" disabled={saving} className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm disabled:opacity-50">
               {saving ? 'Saving…' : `Add ${TITLE[mode].toLowerCase()}`}
+            </button>
+            <button type="button" onClick={() => { setMode(null); setError(null); }} className="px-3 py-2 text-sm text-gray-500">
+              Cancel
             </button>
             {error && <p className="text-red-500 text-sm">{error}</p>}
           </div>

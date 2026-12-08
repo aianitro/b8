@@ -431,7 +431,7 @@ describe('flights on /travel (P8-42e1b)', () => {
     await db.query(`INSERT INTO loyalty_stays (membership_id, program_id, confirmation_code, check_in, check_out, state, source)
                     VALUES ($1, $2, 'ZQ42ESTAY01', CURRENT_DATE - 3, CURRENT_DATE - 1, 'booked', 'typed')`, [mH, h]);
     const render = async (withFlights: boolean) => renderToStaticMarkup(createElement(TravelBoard, {
-      overview: await loadOverview(), bookings: await loadBookings(), flights: withFlights ? await loadFlights() : undefined,
+      overview: await loadOverview(), bookings: await loadBookings(), flights: withFlights ? await loadFlights() : undefined, tab: 'trips',
     })).replace(/<!-- -->/g, '');
     const occurrences = (html: string, s: string) => html.split(s).length - 1;
     const sectionOf = (html: string, heading: string) => {
