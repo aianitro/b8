@@ -5,8 +5,7 @@
 //
 // ONE GRID, TWO SHAPES. From the `sm` width up the row is a table line: Program (avatar letter, name
 // and kind, on the group's first visible row only), Member, Balance, Updated, Tier, Expires, then the
-// actions: the card icon (only when a card is linked; P8-42i3), the screenshot button and the expand
-// toggle. Below it the same cells are placed in two lines: the
+// actions: the card icon (on every row since P8-42i4), the screenshot button and the expand toggle. Below it the same cells are placed in two lines: the
 // program's name beside the balance, then member · tier · age, an attention note under them, with the
 // two buttons on the right. Every mark and the screenshot control exist once per row whatever the
 // width; the phone line two is the desktop cells re-placed (its wrapper is `display: contents` from
@@ -52,21 +51,12 @@ import { KIND_LABEL } from './LoyaltyProgramEdit';
  * longest age (`13 months ago`, or the as-of date before the device's day is known) and the dot. Both
  * cells are also `nowrap`, so the gap between them is always the grid's column gap.
  *
- * NO CARD COLUMN (P8-42i3, owner decision D1). Few memberships have a linked card, so its column became
- * an icon slot in the actions (2rem, empty when there is no card, so the actions stay aligned) and the
- * width it held went to Program, so a two-word program name fits on one line at a laptop width.
+ * NO CARD COLUMN (P8-42i3, owner decision D1). The card is an icon in the actions instead, and the width
+ * the column held went to Program, so a two-word program name fits on one line at a laptop width.
+ * Since P8-42i4 every row has the icon (highlighted when a card is linked), so every row, phone
+ * included, uses this one template and the actions line up without a per-row variant.
  */
-const DESKTOP_GRID = 'sm:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_2rem_2rem_2rem] gap-x-3';
-export const ROW_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem] ${DESKTOP_GRID}`;
-/**
- * A ROW WITH NO LINKED CARD HAS NO ICON SLOT ON THE PHONE (P8-42i3 amendment A1, superseding D2's
- * empty slot below `sm`). A phone row has no column for the slot to align with, and line one needs the
- * width more: the program name and the balance share it. So below `sm` an unlinked row's grid has one
- * column fewer, and its camera and chevron move one column left; they stay the row's last two columns,
- * so they still line up with every other row's. From `sm` up every row keeps the empty 2rem slot,
- * because there the rows' columns must line up under one header.
- */
-const UNLINKED_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem] ${DESKTOP_GRID}`;
+export const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem] sm:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_2rem_2rem_2rem] gap-x-3';
 /** A middle dot before every phone-line item but the first visible one; none from `sm` up. */
 const SEP = "before:mr-1 before:content-['·'] sm:before:mr-0 sm:before:content-none";
 
@@ -84,7 +74,6 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const { m } = row;
-  const linked = m.cardAccountId !== null;
   const marked = row.findings.length > 0 || row.lateTransfer;
   // Which phone-line items show below `sm` (member, tier, age), so the dots go between visible items
   // only. The attention note is not among them: below `sm` it takes a line of its own, as a phrase is
@@ -95,7 +84,7 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
 
   return (
     <div data-membership-id={m.id} data-group-first={first ? 'true' : undefined} className={`border-b border-gray-100 ${first ? 'mt-1' : ''}`}>
-      <div className={`${linked ? ROW_GRID : UNLINKED_GRID} items-center py-2 text-sm`}>
+      <div className={`${ROW_GRID} items-center py-2 text-sm`}>
         {first && (
           <div data-cell="program" className="hidden min-w-0 items-center gap-2 sm:col-start-1 sm:row-start-1 sm:flex">
             <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-gray-100 text-xs font-semibold text-gray-600">{row.programName.slice(0, 1)}</span>
@@ -133,10 +122,10 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
             {!marked && <span className="text-gray-400">—</span>}
           </div>
         </div>
-        <div data-cell="card" className={`${linked ? 'col-start-3' : 'hidden sm:block'} row-start-1 row-span-2 self-center sm:col-start-7 sm:row-start-1 sm:row-span-1`}>
-          {m.cardAccountId !== null && <LoyaltyCardPopup m={m} cardChoices={cardChoices} />}
+        <div data-cell="card" className="col-start-3 row-start-1 row-span-2 self-center sm:col-start-7 sm:row-start-1 sm:row-span-1">
+          <LoyaltyCardPopup m={m} cardChoices={cardChoices} />
         </div>
-        <div className={`relative ${linked ? 'col-start-4' : 'col-start-3'} row-start-1 row-span-2 self-center sm:col-start-8 sm:row-start-1 sm:row-span-1 [&>div]:mt-0 [&>div>button]:mx-0 [&>div>button]:size-8 [&>div>button]:p-0 [&>div>button]:text-[0px] [&:has(form)>svg]:hidden has-[form]:col-span-full has-[form]:row-span-1 has-[form]:row-start-3 sm:has-[form]:row-start-2`}>
+        <div className={`relative col-start-4 row-start-1 row-span-2 self-center sm:col-start-8 sm:row-start-1 sm:row-span-1 [&>div]:mt-0 [&>div>button]:mx-0 [&>div>button]:size-8 [&>div>button]:p-0 [&>div>button]:text-[0px] [&:has(form)>svg]:hidden has-[form]:col-span-full has-[form]:row-span-1 has-[form]:row-start-3 sm:has-[form]:row-start-2`}>
           <LoyaltyScreenshotCapture membershipId={m.id} currentAsOf={m.asOf} currentUnit={m.unit} defaultUnit={row.defaultUnit} />
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
             className="pointer-events-none absolute left-0 top-0 size-8 p-[7px] text-gray-500">
@@ -145,14 +134,14 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
           </svg>
         </div>
         <button type="button" aria-expanded={open} aria-controls={detailsId} aria-label="Details" onClick={() => setOpen(!open)}
-          className={`${linked ? 'col-start-5' : 'col-start-4'} row-start-1 row-span-2 self-center grid size-8 place-items-center rounded text-gray-500 hover:bg-gray-100 sm:col-start-9 sm:row-start-1 sm:row-span-1`}>
+          className={`col-start-5 row-start-1 row-span-2 self-center grid size-8 place-items-center rounded text-gray-500 hover:bg-gray-100 sm:col-start-9 sm:row-start-1 sm:row-span-1`}>
           <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className={`size-4 transition-transform ${open ? 'rotate-180' : ''}`}>
             <path fillRule="evenodd" d="M5.2 7.2a.75.75 0 0 1 1.06 0L10 10.94l3.74-3.74a.75.75 0 1 1 1.06 1.06l-4.27 4.27a.75.75 0 0 1-1.06 0L5.2 8.26a.75.75 0 0 1 0-1.06z" clipRule="evenodd" />
           </svg>
         </button>
       </div>
       <div id={detailsId} hidden={!open}>
-        <LoyaltyRowExpansion row={row} program={program} cardChoices={cardChoices} fromMail={fromMail} ruleMonths={ruleMonths} />
+        <LoyaltyRowExpansion row={row} program={program} fromMail={fromMail} ruleMonths={ruleMonths} />
       </div>
     </div>
   );

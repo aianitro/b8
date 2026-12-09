@@ -383,44 +383,54 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(expansionOf(r.get(A)!)).toContain('Remove number');
     expect(expansionOf(r.get(B)!)).not.toContain('Remove number');
     expect(expansionOf(r.get(B)!)).toContain('No number');
-    // P8-42i3: no Card column. A linked card is one icon in its row's cells, named `Card: <name>`, and a
-    // closed <dialog> beside it holding the card's details and controls in the server markup (the gift
-    // surface script reads the fee-watch and earn text from /travel). The opened row holds no card block.
+    // P8-42i3/P8-42i4: no Card column. Every row has exactly one card icon in its cells, beside the
+    // camera: highlighted and named `Card: <name>` when a card is linked, muted and named `Link a card`
+    // otherwise, and the two differ in more than hue (a filled, ringed background or none). Each icon
+    // opens its own closed <dialog>, server-rendered (the gift surface script reads the fee-watch and earn
+    // text from /travel). No row's opened part says anything about a card.
     const header = html.slice(html.indexOf('>Program</span>'), html.indexOf('data-membership-id'));
     expect(header).toContain('>Expires</span>');
     expect(header).not.toContain('>Card</span>');
-    const icons = (row: string) => [...row.matchAll(/<button type="button" aria-label="Card: ([^"]*)" aria-haspopup="dialog"/g)].map((x) => x[1]);
-    expect(icons(r.get(A)!)).toEqual(['ZQ42I Travel Card']);
-    for (const id of [B, C, D, F, E]) expect(icons(r.get(id)!), String(id)).toEqual([]);
-    expect(occurrences(html, 'aria-haspopup="dialog"')).toBe(1);
-    // A1: below `sm` an unlinked row has no icon slot (its slot is `hidden sm:block`, and its phone grid
-    // has one column fewer, so line one gets the width); the linked row keeps its slot on the phone.
-    const slot = (row: string) => row.match(/<div data-cell="card" class="([^"]*)"/)?.[1] ?? '';
-    const phoneCols = (row: string) => row.match(/class="grid grid-cols-\[([^\]]*)\]/)?.[1] ?? '';
-    expect(slot(r.get(A)!).split(' ')).not.toContain('hidden');
-    expect(phoneCols(r.get(A)!)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
-    for (const id of [B, C, D, F, E]) {
-      expect(slot(r.get(id)!).split(' '), String(id)).toEqual(expect.arrayContaining(['hidden', 'sm:block']));
-      expect(phoneCols(r.get(id)!), String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem');
+    const iconsOf = (row: string) => [...cellsOf(row).matchAll(/<button type="button" aria-label="([^"]*)" aria-haspopup="dialog" title="[^"]*" data-card-state="([a-z]+)" class="([^"]*)"/g)]
+      .map((x) => ({ label: x[1], state: x[2], cls: x[3].split(' ') }));
+    const HIGHLIGHT = ['bg-blue-50', 'text-blue-700', 'ring-1', 'ring-blue-200'];
+    const MUTED = ['text-gray-400'];
+    for (const [id, row] of r) {
+      const icons = iconsOf(row);
+      expect(icons, String(id)).toHaveLength(1);
+      const [icon] = icons;
+      if (id === A) {
+        expect(icon.label).toBe('Card: ZQ42I Travel Card');
+        expect(icon.state).toBe('linked');
+        expect(icon.cls).toEqual(expect.arrayContaining(HIGHLIGHT));
+        expect(icon.cls).not.toContain('text-gray-400');
+      } else {
+        expect(icon.label, String(id)).toBe('Link a card');
+        expect(icon.state, String(id)).toBe('unlinked');
+        expect(icon.cls, String(id)).toEqual(expect.arrayContaining(MUTED));
+        for (const c of ['bg-blue-50', 'ring-1', 'text-blue-700']) expect(icon.cls, `${c} on ${id}`).not.toContain(c);
+      }
+      // One closed dialog per row, in the row's cells.
+      const dialogs = [...cellsOf(row).matchAll(/<dialog([^>]*)>([\s\S]*?)<\/dialog>/g)];
+      expect(dialogs, String(id)).toHaveLength(1);
+      expect(dialogs[0][1], String(id)).not.toMatch(/\bopen\b/);
+      expect(dialogs[0][2], String(id)).toContain('aria-label="Close"');
+      if (id === A) {
+        for (const s of ['ZQ42I Travel Card', 'ZQ42I Night Benefit', 'Annual fee posted 2026-01-05', 'No estimate for this unit', 'Unlink card', 'Set benefit']) expect(dialogs[0][2], s).toContain(s);
+        expect(dialogs[0][2]).not.toContain('<select aria-label="Link a card"');
+      } else {
+        for (const s of ['<select aria-label="Link a card"', 'ZQ42I Spare Card', 'Set benefit', 'Set earn rates']) expect(dialogs[0][2], `${s} in ${id}`).toContain(s);
+        expect(dialogs[0][2], String(id)).not.toContain('Unlink card');
+      }
+      // Nothing about a card in the opened row.
+      for (const s of ['Link a card', '<select aria-label="Link a card"', 'Set benefit', 'Set earn rates', 'Unlink', 'ZQ42I Travel Card', 'ZQ42I Spare Card', '<dialog']) {
+        expect(expansionOf(row), `${s} in ${id}'s expansion`).not.toContain(s);
+      }
     }
-    expect(occurrences(html, '<dialog')).toBe(1);
-    const popup = cellsOf(r.get(A)!).match(/<dialog([^>]*)>([\s\S]*?)<\/dialog>/);
-    expect(popup, 'the popup is in the server markup').not.toBeNull();
-    expect(popup![1]).not.toMatch(/\bopen\b/);
-    for (const s of ['ZQ42I Travel Card', 'ZQ42I Night Benefit', 'Annual fee posted 2026-01-05', 'No estimate for this unit', 'Unlink card', 'Set benefit', 'aria-label="Close"']) {
-      expect(popup![2], s).toContain(s);
-    }
-    for (const s of ['ZQ42I Travel Card', 'ZQ42I Night Benefit', 'Annual fee posted', 'No estimate for this unit', 'Unlink card', 'Set benefit', 'Link a card']) {
-      expect(expansionOf(r.get(A)!), s).not.toContain(s);
-    }
-    // An unlinked row's opened row: one compact `Link a card` control, and no picker or card controls
-    // until it is pressed.
-    for (const id of [B, C, D, F, E]) {
-      const more = expansionOf(r.get(id)!);
-      expect(more, String(id)).toMatch(/<button type="button" aria-expanded="false"[^>]*>Link a card<\/button>/);
-      expect(occurrences(more, 'Link a card'), String(id)).toBe(1);
-      for (const s of ['<select aria-label="Link a card"', 'ZQ42I Spare Card', 'Set benefit', 'Set earn rates']) expect(more, `${s} in ${id}`).not.toContain(s);
-    }
+    expect(occurrences(html, 'aria-haspopup="dialog"')).toBe(6);
+    expect(occurrences(html, '<dialog')).toBe(6);
+    // Every row uses one grid, phone included (P8-42i4 D4 retires the per-row phone variant).
+    for (const [id, row] of r) expect(row.match(/class="grid grid-cols-\[([^\]]*)\]/)?.[1], String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
     expect(expansionOf(r.get(E)!)).toContain('From mail: ');
     expect(occurrences(html, 'From mail: ')).toBe(1);
     // The rule form is reachable from both rows of the two-member program, with its saved months.

@@ -8,28 +8,26 @@
 //   - the details of each expiry finding the row's Expires cell names: an instrument's own
 //     description, the due date and, for a lapse, the activity date it was counted from (what 42g's
 //     section showed beside each phrase);
-//   - for a membership with no linked card, one `Link a card` control that reveals the picker and the
-//     benefit and earn-rate controls (`LoyaltyLinkCard`). A linked card is not here: since P8-42i3 it
-//     is the icon in the row and its popup (`LoyaltyCardPopup`);
 //   - what mail said (P8-42c2), when the inbox read something for this membership;
 //   - the program's inactivity rule form, when the page passed the expiry payload;
 //   - the program edit panel (name, kind, unit, aliases).
 //
+// NOTHING ABOUT A CARD (P8-42i4, owner decision D1). Linking, the card's details, the benefit and the
+// earn rates all live behind the card icon in the row (`LoyaltyCardPopup`), for every membership.
+//
 // It is rendered on the server inside the row element whether or not the row is open, and hidden by
 // the `hidden` attribute while collapsed (the row decides), so a static render can see what a row holds.
 
-import type { LoyaltyCardAccount, LoyaltyProgram, LoyaltyReadFromMail } from '@b8/contracts/loyalty';
+import type { LoyaltyProgram, LoyaltyReadFromMail } from '@b8/contracts/loyalty';
 import type { BalanceRow } from '@/lib/loyaltyBalancesView';
 import LoyaltyMembershipDetails from './LoyaltyMembershipDetails';
-import LoyaltyLinkCard from './LoyaltyLinkCard';
 import LoyaltyFromMailLine from './LoyaltyFromMailLine';
 import LoyaltyInactivityRule from './LoyaltyInactivityRule';
 import LoyaltyProgramEdit from './LoyaltyProgramEdit';
 
-export default function LoyaltyRowExpansion({ row, program, cardChoices, fromMail, ruleMonths }: {
+export default function LoyaltyRowExpansion({ row, program, fromMail, ruleMonths }: {
   row: BalanceRow;
   program: LoyaltyProgram | undefined;
-  cardChoices: LoyaltyCardAccount[];
   fromMail?: LoyaltyReadFromMail;
   /** The program's rule months, null for no rule; undefined when the page passed no expiry payload. */
   ruleMonths: number | null | undefined;
@@ -54,7 +52,6 @@ export default function LoyaltyRowExpansion({ row, program, cardChoices, fromMai
           ))}
         </ul>
       )}
-      {m.cardAccountId === null && <LoyaltyLinkCard m={m} cardChoices={cardChoices} />}
       {fromMail && <LoyaltyFromMailLine fromMail={fromMail} />}
       {ruleMonths !== undefined && <LoyaltyInactivityRule programId={row.programId} months={ruleMonths} />}
       {program && <LoyaltyProgramEdit program={program} />}
