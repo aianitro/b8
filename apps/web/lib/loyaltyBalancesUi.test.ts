@@ -59,7 +59,8 @@ const CARDS = [
       feeWatch: { feeDate: '2026-01-05', expectedBy: '2026-03-06', state: 'awaiting' },
       earn: { baseRate: '1.0000', rules: [] },
     }),
-    membership(B, 1, 'ZQ42I Ben', reading('7', 'points', '2025-05-06', 'typed')), // 400 days old, not listed
+    // 400 days old, not listed; a long count (seven digits, fabricated) read from a screenshot.
+    membership(B, 1, 'ZQ42I Ben', reading('1234567', 'points', '2025-05-06', 'screenshot')),
   ] },
   { programId: 2, programName: 'ZQ42I Wings', programKind: 'airline', memberships: [
     membership(C, 2, 'ZQ42I Cleo'), // no reading, not listed
@@ -145,10 +146,10 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     // (a) A is listed and read today: one dot, named exactly.
     expect(occurrences(r.get(A)!, 'data-attention="screenshot"')).toBe(1);
     expect(r.get(A)!).toMatch(/<span data-attention="screenshot" role="img" aria-label="Balance needs a screenshot"/);
-    expect(textOf(cellsOf(r.get(A)!))).toContain('today · email');
+    expect(textOf(cellsOf(r.get(A)!))).toContain('today');
     // (b) B is 400 days old and not listed: no dot, whatever the age words say.
     expect(r.get(B)!).not.toContain('data-attention');
-    expect(textOf(cellsOf(r.get(B)!))).toContain('13 months ago · typed');
+    expect(textOf(cellsOf(r.get(B)!))).toContain('13 months ago');
     // (c) C has no reading and is not listed: no dot, a dash for Balance and Updated, never a zero.
     expect(r.get(C)!).not.toContain('data-attention');
     expect(occurrences(textOf(cellsOf(r.get(C)!)), '—')).toBeGreaterThanOrEqual(2);
@@ -316,8 +317,25 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     // (f) The Balance and Updated cells, with a zero reading printed as a reading.
     expect(textOf(cellsOf(r.get(A)!))).toContain('5 points');
     expect(textOf(cellsOf(r.get(E)!))).toContain('0 points');
-    expect(textOf(cellsOf(r.get(E)!))).toContain('12 days ago · typed');
-    expect(textOf(cellsOf(r.get(F)!))).toContain('yesterday · imported');
+    expect(textOf(cellsOf(r.get(E)!))).toContain('12 days ago');
+    expect(textOf(cellsOf(r.get(F)!))).toContain('yesterday');
+    // P8-42i2 D1: no source word in any row's cells (the desktop cells and the phone line two are the
+    // same elements). The four rows with a reading carry all four sources: A email, B screenshot, E
+    // typed, F import. The camera button's own label is the one legitimate `screenshot` in the cells.
+    for (const [id, row] of r) {
+      const cells = textOf(cellsOf(row)).replace('Update from screenshot', '');
+      expect(cells, String(id)).not.toMatch(/\b(typed|email|screenshot|imported)\b/);
+      const updated = row.match(/<div data-cell="updated"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '';
+      expect(updated, String(id)).not.toBe('');
+      expect(textOf(updated), String(id)).not.toMatch(/·|typed|email|screenshot|imported/);
+    }
+    expect(textOf(cellsOf(r.get(F)!))).not.toContain('yesterday ·');
+    // P8-42i2 D2: a long balance prints whole, on one line, and the Balance and Updated cells cannot
+    // wrap or share a column (a string render cannot measure; the browser run in EVIDENCE.md does).
+    expect(textOf(cellsOf(r.get(B)!))).toContain('1,234,567 points');
+    expect(r.get(B)!).toMatch(/<div data-cell="balance" class="[^"]*\bwhitespace-nowrap\b/);
+    expect(r.get(B)!).toMatch(/<div data-cell="updated" class="[^"]*\bsm:whitespace-nowrap\b/);
+    expect(r.get(B)!).toMatch(/sm:grid-cols-\[minmax\(0,1\.4fr\)_minmax\(0,1fr\)_minmax\(9\.5rem,[^_]*\)_minmax\(7\.5rem,/);
     expect(textOf(cellsOf(r.get(A)!))).toContain('ZQ42I Gold');
     expect(textOf(cellsOf(r.get(A)!))).toContain('ZQ42I Travel Card');
     expect(textOf(cellsOf(r.get(B)!))).toMatch(/ZQ42I Ben .*—/); // no tier, no card: dashes

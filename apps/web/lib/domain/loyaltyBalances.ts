@@ -17,16 +17,12 @@
 // by one. The day-number formula is the proleptic Gregorian one (eras of 400 years, March-based years
 // so the leap day is the last day of its year), which makes the leap day and the year boundary
 // ordinary subtraction.
-
-import type { LoyaltyObservationSource } from '@b8/contracts/loyalty';
-
-/** The source words, the same as the old per-membership source badge. */
-export const SOURCE_WORD: Record<LoyaltyObservationSource, string> = {
-  typed: 'typed',
-  import: 'imported',
-  email: 'email',
-  screenshot: 'screenshot',
-};
+//
+// ─── THE AGE ALONE (P8-42i2, owner decision D1) ───────────────────────────────────────────────
+//
+// The cell used to say where the reading came from as well (`12 days ago · email`). The owner removed
+// that: the row says how old the balance is, and nothing about how it arrived. The stored `source` is
+// unchanged and still travels in the payload; this file simply no longer reads it.
 
 /** Days since 1970-01-01 of a `YYYY-MM-DD` calendar date, by civil arithmetic alone. */
 function dayNumber(iso: string): number {
@@ -59,11 +55,11 @@ export function relativeAge(asOf: string, today: string): string {
 }
 
 /**
- * The Updated cell's text: `<age> · <source>` for a reading, and the dash for a membership with no
- * reading (never a zero, never an empty cell). With no `today` known yet — the server's render, before
- * the device's day is read (see `TravelBalancesTable`) — the as-of date itself stands in for the age.
+ * The Updated cell's text: the age words for a reading, and the dash for a membership with no reading
+ * (never a zero, never an empty cell). With no `today` known yet — the server's render, before the
+ * device's day is read (see `TravelBalancesTable`) — the as-of date itself stands in for the age.
  */
-export function updatedText(asOf: string | null, source: LoyaltyObservationSource | null, today: string | null): string {
-  if (asOf === null || source === null) return '—';
-  return `${today === null ? asOf : relativeAge(asOf, today)} · ${SOURCE_WORD[source]}`;
+export function updatedText(asOf: string | null, today: string | null): string {
+  if (asOf === null) return '—';
+  return today === null ? asOf : relativeAge(asOf, today);
 }

@@ -6,3 +6,4 @@
 - **N4** Add control uses ARIA menu roles without menu keyboard behaviour; switch to a disclosure (`aria-expanded` buttons) or add arrows/Escape/outside-click.
 - **N5** Stale comment in `components/LoyaltyListEditor.tsx` names the deleted `LoyaltyProgramCard`.
 - **N6** ~~Phone: a non-first member of a program shows its member name, not the program, on line 1.~~ FIXED by A2 (owner decision D4, 2026-12-07): every phone row names its program.
+- **H-42e2-ts** (found 2026-12-09, not this task) `app/api/v1/loyalty/loyaltyRedemptions.test.ts` `logsClean` fails when a log line's ISO timestamp happens to contain a fabricated price string such as `22.22`; strip the `"time"` field before scanning.

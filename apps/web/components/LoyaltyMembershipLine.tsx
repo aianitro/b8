@@ -38,8 +38,19 @@ import LoyaltyScreenshotCapture from './LoyaltyScreenshotCapture';
 import LoyaltyRowExpansion from './LoyaltyRowExpansion';
 import { KIND_LABEL } from './LoyaltyProgramEdit';
 
-/** The table's columns from `sm` up; the header row in `TravelBalancesTable` uses the same template. */
-export const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.3fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_minmax(0,0.9fr)_2rem_2rem] gap-x-3';
+/**
+ * The table's columns from `sm` up; the header row in `TravelBalancesTable` uses the same template.
+ *
+ * BALANCE AND UPDATED HAVE A FLOOR, NOT JUST A SHARE (P8-42i2, owner decision D2). Every row is its own
+ * grid, so a column cannot size to its widest content across rows (`auto` would misalign the rows);
+ * each share is a fixed template instead. With a zero floor, a long balance (a seven-digit count with
+ * its unit) overflowed its share into the Updated column at a laptop width with the sidebar open, and
+ * the age wrapped. Balance now never goes below 9.5rem, room for a seven-digit count with separators
+ * and the longest unit word in the bold monospace face, and Updated never below 7.5rem, room for the
+ * longest age (`13 months ago`, or the as-of date before the device's day is known) and the dot. Both
+ * cells are also `nowrap`, so the gap between them is always the grid's column gap.
+ */
+export const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_minmax(0,0.9fr)_2rem_2rem] gap-x-3';
 /** A middle dot before every phone-line item but the first visible one; none from `sm` up. */
 const SEP = "before:mr-1 before:content-['·'] sm:before:mr-0 sm:before:content-none";
 
@@ -78,7 +89,7 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
           </div>
         )}
         <div data-cell="phone-program" className="col-start-1 row-start-1 min-w-0 font-medium text-gray-900 break-words sm:hidden">{row.programName}</div>
-        <div className="col-start-2 row-start-1 text-right sm:col-start-3 sm:row-start-1">
+        <div data-cell="balance" className="col-start-2 row-start-1 whitespace-nowrap text-right sm:col-start-3 sm:row-start-1">
           {m.balance === null
             ? <span className="font-mono text-gray-400">—</span>
             : <span className="font-mono font-semibold text-gray-900 whitespace-nowrap">{formatBalance(m.balance, m.unit)}</span>}
@@ -88,8 +99,8 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
           <div className={`${m.tier === null ? 'hidden sm:block' : ''} min-w-0 break-words sm:col-start-5 sm:row-start-1 ${sepAt(1)}`}>
             {m.tier ?? <span className="text-gray-400">—</span>}
           </div>
-          <div className={`min-w-0 sm:col-start-4 sm:row-start-1 ${sepAt(2)}`}>
-            <span className={m.asOf === null ? 'text-gray-400' : ''}>{updatedText(m.asOf, m.source, today)}</span>
+          <div data-cell="updated" className={`min-w-0 sm:col-start-4 sm:row-start-1 sm:whitespace-nowrap ${sepAt(2)}`}>
+            <span className={m.asOf === null ? 'text-gray-400' : ''}>{updatedText(m.asOf, today)}</span>
             {row.due && (
               <span data-attention="screenshot" role="img" aria-label="Balance needs a screenshot" title="Balance needs a screenshot"
                 className="ml-1 inline-block size-2 shrink-0 rounded-full bg-amber-500 align-middle" />

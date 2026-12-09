@@ -222,11 +222,13 @@ describe('the /travel balances table on the real loaders (P8-42i)', () => {
     const html = strip(renderToStaticMarkup(createElement(TravelBoard, { overview: await loadOverview(), today })));
     const r = rows(html);
     const cell = (id: number) => textOf(cellsOf(r.get(id)!));
-    expect(cell(ids.d0)).toContain('today · typed');
-    expect(cell(ids.d1)).toContain('yesterday · typed');
-    expect(cell(ids.d12)).toContain('12 days ago · typed');
-    expect(cell(ids.d100)).toContain('3 months ago · typed');
-    expect(cell(ids.ahead)).toContain('today · typed');
+    expect(cell(ids.d0)).toContain('today');
+    expect(cell(ids.d1)).toContain('yesterday');
+    expect(cell(ids.d12)).toContain('12 days ago');
+    expect(cell(ids.d100)).toContain('3 months ago');
+    expect(cell(ids.ahead)).toContain('today');
+    // P8-42i2 D1: the age alone; the readings are typed, and no row says so.
+    for (const k of Object.keys(ids)) expect(cell(ids[k]).replace('Update from screenshot', ''), k).not.toMatch(/\b(typed|email|screenshot|imported)\b|ago ·|today ·|yesterday ·/);
     expect(cell(ids.ahead)).not.toContain('-1');
     for (const k of Object.keys(ids)) expect(cell(ids[k]), k).toContain('3 points');
     // No observation: the dash for the balance and for Updated, never a zero.

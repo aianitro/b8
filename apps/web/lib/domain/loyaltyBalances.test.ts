@@ -29,13 +29,13 @@ describe('the Updated cell (P8-42i)', () => {
     expect(relativeAge('2026-03-13', today)).toBe('2 months ago');
     expect(relativeAge('2023-06-12', today)).toBe('2 years ago');
 
-    // The cell: age and source word joined by a middle dot; the dash with no reading; the as-of date
-    // standing in for the age before the device's day is known.
-    expect(updatedText('2026-05-29', 'email', today)).toBe('12 days ago · email');
-    expect(updatedText('2026-06-10', 'import', today)).toBe('today · imported');
-    expect(updatedText('2026-06-09', 'typed', today)).toBe('yesterday · typed');
-    expect(updatedText('2026-06-09', 'screenshot', today)).toBe('yesterday · screenshot');
-    expect(updatedText(null, null, today)).toBe('—');
-    expect(updatedText('2026-05-29', 'email', null)).toBe('2026-05-29 · email');
+    // The cell: the age alone, with no source word (P8-42i2 D1); the dash with no reading; the as-of
+    // date standing in for the age before the device's day is known.
+    expect(updatedText('2026-05-29', today)).toBe('12 days ago');
+    expect(updatedText('2026-06-10', today)).toBe('today');
+    expect(updatedText('2026-06-09', today)).toBe('yesterday');
+    expect(updatedText('2025-05-06', today)).toBe('13 months ago');
+    expect(updatedText(null, today)).toBe('—');
+    expect(updatedText('2026-05-29', null)).toBe('2026-05-29');
   });
 });
