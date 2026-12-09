@@ -335,7 +335,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(textOf(cellsOf(r.get(B)!))).toContain('1,234,567 points');
     expect(r.get(B)!).toMatch(/<div data-cell="balance" class="[^"]*\bwhitespace-nowrap\b/);
     expect(r.get(B)!).toMatch(/<div data-cell="updated" class="[^"]*\bsm:whitespace-nowrap\b/);
-    expect(r.get(B)!).toMatch(/sm:grid-cols-\[minmax\(0,1\.4fr\)_minmax\(0,1fr\)_minmax\(9\.5rem,[^_]*\)_minmax\(7\.5rem,/);
+    expect(r.get(B)!).toMatch(/sm:grid-cols-\[minmax\(0,[0-9.]+fr\)_minmax\(0,1fr\)_minmax\(9\.5rem,[^_]*\)_minmax\(7\.5rem,/);
     expect(textOf(cellsOf(r.get(A)!))).toContain('ZQ42I Gold');
     expect(textOf(cellsOf(r.get(A)!))).toContain('ZQ42I Travel Card');
     expect(textOf(cellsOf(r.get(B)!))).toMatch(/ZQ42I Ben .*—/); // no tier, no card: dashes
@@ -383,11 +383,44 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(expansionOf(r.get(A)!)).toContain('Remove number');
     expect(expansionOf(r.get(B)!)).not.toContain('Remove number');
     expect(expansionOf(r.get(B)!)).toContain('No number');
-    // The linked card with benefit, fee watch and earn line; what mail said; the rule saved or absent.
-    expect(expansionOf(r.get(A)!)).toContain('ZQ42I Night Benefit');
-    expect(expansionOf(r.get(A)!)).toContain('Annual fee posted 2026-01-05');
-    expect(expansionOf(r.get(A)!)).toContain('No estimate for this unit');
-    expect(expansionOf(r.get(B)!)).toContain('Link a card');
+    // P8-42i3: no Card column. A linked card is one icon in its row's cells, named `Card: <name>`, and a
+    // closed <dialog> beside it holding the card's details and controls in the server markup (the gift
+    // surface script reads the fee-watch and earn text from /travel). The opened row holds no card block.
+    const header = html.slice(html.indexOf('>Program</span>'), html.indexOf('data-membership-id'));
+    expect(header).toContain('>Expires</span>');
+    expect(header).not.toContain('>Card</span>');
+    const icons = (row: string) => [...row.matchAll(/<button type="button" aria-label="Card: ([^"]*)" aria-haspopup="dialog"/g)].map((x) => x[1]);
+    expect(icons(r.get(A)!)).toEqual(['ZQ42I Travel Card']);
+    for (const id of [B, C, D, F, E]) expect(icons(r.get(id)!), String(id)).toEqual([]);
+    expect(occurrences(html, 'aria-haspopup="dialog"')).toBe(1);
+    // A1: below `sm` an unlinked row has no icon slot (its slot is `hidden sm:block`, and its phone grid
+    // has one column fewer, so line one gets the width); the linked row keeps its slot on the phone.
+    const slot = (row: string) => row.match(/<div data-cell="card" class="([^"]*)"/)?.[1] ?? '';
+    const phoneCols = (row: string) => row.match(/class="grid grid-cols-\[([^\]]*)\]/)?.[1] ?? '';
+    expect(slot(r.get(A)!).split(' ')).not.toContain('hidden');
+    expect(phoneCols(r.get(A)!)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
+    for (const id of [B, C, D, F, E]) {
+      expect(slot(r.get(id)!).split(' '), String(id)).toEqual(expect.arrayContaining(['hidden', 'sm:block']));
+      expect(phoneCols(r.get(id)!), String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem');
+    }
+    expect(occurrences(html, '<dialog')).toBe(1);
+    const popup = cellsOf(r.get(A)!).match(/<dialog([^>]*)>([\s\S]*?)<\/dialog>/);
+    expect(popup, 'the popup is in the server markup').not.toBeNull();
+    expect(popup![1]).not.toMatch(/\bopen\b/);
+    for (const s of ['ZQ42I Travel Card', 'ZQ42I Night Benefit', 'Annual fee posted 2026-01-05', 'No estimate for this unit', 'Unlink card', 'Set benefit', 'aria-label="Close"']) {
+      expect(popup![2], s).toContain(s);
+    }
+    for (const s of ['ZQ42I Travel Card', 'ZQ42I Night Benefit', 'Annual fee posted', 'No estimate for this unit', 'Unlink card', 'Set benefit', 'Link a card']) {
+      expect(expansionOf(r.get(A)!), s).not.toContain(s);
+    }
+    // An unlinked row's opened row: one compact `Link a card` control, and no picker or card controls
+    // until it is pressed.
+    for (const id of [B, C, D, F, E]) {
+      const more = expansionOf(r.get(id)!);
+      expect(more, String(id)).toMatch(/<button type="button" aria-expanded="false"[^>]*>Link a card<\/button>/);
+      expect(occurrences(more, 'Link a card'), String(id)).toBe(1);
+      for (const s of ['<select aria-label="Link a card"', 'ZQ42I Spare Card', 'Set benefit', 'Set earn rates']) expect(more, `${s} in ${id}`).not.toContain(s);
+    }
     expect(expansionOf(r.get(E)!)).toContain('From mail: ');
     expect(occurrences(html, 'From mail: ')).toBe(1);
     // The rule form is reachable from both rows of the two-member program, with its saved months.

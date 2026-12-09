@@ -102,6 +102,7 @@ the item that justified it.
 | P8-42h-loyalty-agent-tool | 42h ([ITEM.md](tasks/P8-42h-loyalty-agent-tool/ITEM.md)) | **G4** 2026-12-03 (G0 ✅ G1 n/a G2 ✅ G3 ACCEPT_WITH_NITS → A2, cycle 1: G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅, amendments A0–A2) |
 | P8-42i-travel-balances-table | 42i ([ITEM.md](tasks/P8-42i-travel-balances-table/ITEM.md)) | **MERGED** 2026-12-07 `b587837` (G0 ✅ G1 n/a G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅, amendments A0–A2; nits N1–N6; owner decisions D1–D3) — /travel gets four tabs; Balances is one table with row marks, a Needs-attention chip and expandable rows; other sections relocated unchanged; elite progress dropped (owner decisions D1–D3) | P8-42h (merged) | none expected |
 | P8-42i2-travel-table-polish | 42i (follow-up, [ITEM.md](tasks/P8-42i2-travel-table-polish/ITEM.md)) | **G4** 2026-12-09 (owner request after using the live table: Updated shows the age only, no source word; balance and age never wrap at desktop widths) | P8-42i (merged) | none |
+| P8-42i3-travel-card-icon | 42i (follow-up, [ITEM.md](tasks/P8-42i3-travel-card-icon/ITEM.md)) | **G4** 2026-12-09 (owner request: no Card column; a card icon on linked rows opens a popup with the card's details; one Link a card control in an unlinked row; A1 no empty icon slot on phone) | P8-42i2 (merged) | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

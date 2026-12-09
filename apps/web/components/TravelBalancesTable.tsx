@@ -74,7 +74,7 @@ export default function TravelBalancesTable({ overview, expiry, transfers, filte
         <div className="border-t border-gray-200">
           <div aria-hidden="true" className={`${ROW_GRID} hidden sm:grid border-b border-gray-200 py-2 text-xs font-medium text-gray-400`}>
             <span>Program</span><span>Member</span><span className="text-right">Balance</span><span>Updated</span>
-            <span>Tier</span><span>Expires</span><span>Card</span>
+            <span>Tier</span><span>Expires</span>
           </div>
           {groups.map((group) => group.map((row, i) => (
             <LoyaltyMembershipLine key={row.m.id} row={row} first={i === 0} today={day} program={programOf.get(row.programId)}

@@ -8,7 +8,9 @@
 //   - the details of each expiry finding the row's Expires cell names: an instrument's own
 //     description, the due date and, for a lapse, the activity date it was counted from (what 42g's
 //     section showed beside each phrase);
-//   - the linked card with its benefit, fee watch and earn line (`LoyaltyCardLink`, unchanged);
+//   - for a membership with no linked card, one `Link a card` control that reveals the picker and the
+//     benefit and earn-rate controls (`LoyaltyLinkCard`). A linked card is not here: since P8-42i3 it
+//     is the icon in the row and its popup (`LoyaltyCardPopup`);
 //   - what mail said (P8-42c2), when the inbox read something for this membership;
 //   - the program's inactivity rule form, when the page passed the expiry payload;
 //   - the program edit panel (name, kind, unit, aliases).
@@ -19,7 +21,7 @@
 import type { LoyaltyCardAccount, LoyaltyProgram, LoyaltyReadFromMail } from '@b8/contracts/loyalty';
 import type { BalanceRow } from '@/lib/loyaltyBalancesView';
 import LoyaltyMembershipDetails from './LoyaltyMembershipDetails';
-import LoyaltyCardLink from './LoyaltyCardLink';
+import LoyaltyLinkCard from './LoyaltyLinkCard';
 import LoyaltyFromMailLine from './LoyaltyFromMailLine';
 import LoyaltyInactivityRule from './LoyaltyInactivityRule';
 import LoyaltyProgramEdit from './LoyaltyProgramEdit';
@@ -52,7 +54,7 @@ export default function LoyaltyRowExpansion({ row, program, cardChoices, fromMai
           ))}
         </ul>
       )}
-      <LoyaltyCardLink m={m} cardChoices={cardChoices} />
+      {m.cardAccountId === null && <LoyaltyLinkCard m={m} cardChoices={cardChoices} />}
       {fromMail && <LoyaltyFromMailLine fromMail={fromMail} />}
       {ruleMonths !== undefined && <LoyaltyInactivityRule programId={row.programId} months={ruleMonths} />}
       {program && <LoyaltyProgramEdit program={program} />}
