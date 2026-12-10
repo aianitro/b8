@@ -150,9 +150,21 @@ const tabLinks = (html: string) => [...html.matchAll(/<a ([^>]*data-tab="([a-z]+
 /** The markup of the cells (everything before the row's expansion). */
 const cellsOf = (row: string) => row.slice(0, row.indexOf(' hidden=""'));
 /** The desktop Program column's cells (drawn on a group's first visible row only), joined. */
+/** The class naming the lucide icon of the first svg in some markup (e.g. `lucide-hotel`). */
+const row0Svg = (markup: string) => markup.match(/<svg [^>]*class="[^"]*\b(lucide-(?!icon\b)[a-z-]+)/)?.[1] ?? null;
 const programCells = (html: string) => [...html.matchAll(/<div data-cell="program"[^>]*>([\s\S]*?)<\/div><div data-cell="phone-program"/g)].map((m) => m[1]).join('|');
 /** A row's phone line-one program name (A2: on every row below the table breakpoint). */
-const phoneProgram = (row: string) => row.match(/<div data-cell="phone-program" title="[^"]*" class="[^"]*\bsm:hidden\b[^"]*">([^<]*)<\/div>/)?.[1] ?? null;
+// (P8-42i10: the name is the last span, after the kind's icon and its hidden word.)
+const phoneProgram = (row: string) => row.match(/<div data-cell="phone-program" title="[^"]*" class="[^"]*\bsm:hidden\b[^"]*">[\s\S]*?<span class="min-w-0 truncate">([^<]*)<\/span><\/div>/)?.[1] ?? null;
+/**
+ * The kind icon and hidden word in front of a program name (P8-42i10): the `data-kind` of the leading
+ * svg (null when the cell does not start with one) and the sr-only word that follows it.
+ */
+function kindLead(cell: string): { kind: string; hidden: boolean; word: string; name: string } | null {
+  const m = cell.match(/^<svg [^>]*?aria-hidden="true"[^>]*?class="([^"]*)"[^>]*?data-kind="([a-z_]+)"[^>]*>[\s\S]*?<\/svg><span class="sr-only">([^<]*)<\/span><span class="min-w-0 truncate">([^<]*)<\/span>$/)
+    ?? cell.match(/^<svg [^>]*?class="([^"]*)"[^>]*?aria-hidden="true"[^>]*?data-kind="([a-z_]+)"[^>]*>[\s\S]*?<\/svg><span class="sr-only">([^<]*)<\/span><span class="min-w-0 truncate">([^<]*)<\/span>$/);
+  return m ? { kind: m[2], hidden: m[1].split(' ').includes('text-gray-400') && m[1].split(' ').includes('shrink-0'), word: m[3], name: m[4] } : null;
+}
 /** The markup of the row's expansion. */
 const expansionOf = (row: string) => row.slice(row.indexOf(' hidden=""'));
 
@@ -345,7 +357,22 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     // is the name alone, truncated by CSS, with the full name in its `title`.
     expect(cellsOf(r.get(A)!)).not.toContain('>hotel<');
     expect(cellsOf(r.get(A)!)).not.toContain('rounded-full bg-gray-100');
-    expect(cellsOf(r.get(A)!)).toContain('<div data-cell="program" title="ZQ42I Harbour Hotels" class="hidden min-w-0 truncate font-medium text-gray-900 sm:col-start-1 sm:row-start-1 sm:block">ZQ42I Harbour Hotels</div>');
+    expect(cellsOf(r.get(A)!)).toMatch(/<div data-cell="program" title="ZQ42I Harbour Hotels" class="hidden min-w-0 items-center gap-1\.5 font-medium text-gray-900 sm:col-start-1 sm:row-start-1 sm:flex"><svg [\s\S]*?<\/svg><span class="sr-only">Hotel<\/span><span class="min-w-0 truncate">ZQ42I Harbour Hotels<\/span><\/div>/);
+    // P8-42i10: the kind icon (the chips' mapping), muted and aria-hidden, then the hidden kind word,
+    // before the name: on every desktop group-first Program cell and every phone line-one name; a later
+    // row of a group has no Program cell at all.
+    const KIND_OF: Record<number, [string, string]> = { [A]: ['hotel', 'Hotel'], [B]: ['hotel', 'Hotel'], [C]: ['airline', 'Airline'], [D]: ['airline', 'Airline'], [E]: ['card_currency', 'Card points'], [F]: ['card_currency', 'Card points'] };
+    for (const [id, row] of r) {
+      const phone = row.match(/<div data-cell="phone-program"[^>]*>([\s\S]*?)<\/div>/)![1];
+      expect(kindLead(phone), `phone ${id}`).toEqual({ kind: KIND_OF[id][0], hidden: true, word: KIND_OF[id][1], name: phoneProgram(row) });
+      const desk = row.match(/<div data-cell="program"[^>]*>([\s\S]*?)<\/div>/);
+      if ([A, C, F].includes(id)) expect(kindLead(desk![1]), `desktop ${id}`).toEqual({ kind: KIND_OF[id][0], hidden: true, word: KIND_OF[id][1], name: phoneProgram(row) });
+      else expect(desk, `desktop ${id}`).toBeNull();
+    }
+    // The chips draw the same icons from the same mapping (P8-42i9 markup unchanged).
+    expect(chip(all, 'hotel')!.inner).toMatch(/^<svg [^>]*lucide-hotel/);
+    expect(phoneProgram(r.get(A)!)).toBe('ZQ42I Harbour Hotels');
+    expect(row0Svg(r.get(A)!)).toBe(row0Svg(chip(all, 'hotel')!.inner));
 
     // (e) Exactly one row element per membership.
     expect(rowIds(all)).toEqual([A, B, C, D, F, E]);

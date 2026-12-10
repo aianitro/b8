@@ -15,7 +15,9 @@
 // THE PROGRAM NAME ON THE PHONE IS ON EVERY ROW (P8-42i A2, owner decision D4): a phone row has no
 // column to its left, so a later row of a group would otherwise not say which program it is. It is
 // its own small cell, hidden from `sm` up, where the Program column names the program once per group
-// (`data-cell="program"`, on the group-first row only).
+// (`data-cell="program"`, on the group-first row only). Wherever the name is drawn, the program's kind
+// icon comes first (P8-42i10; `LoyaltyKindIcon`, the chips' mapping), muted and `aria-hidden`, with the
+// kind's word hidden for a screen reader; the icon never shrinks, the name truncates.
 //
 // A MEMBERSHIP WITH NO READING SHOWS "—", never 0. `formatBalance` returns the dash for a null
 // balance, and the branch below states it once more where the balance is drawn, so a refactor that
@@ -49,6 +51,7 @@ import LoyaltyScreenshotCapture from './LoyaltyScreenshotCapture';
 import LoyaltyRowExpansion from './LoyaltyRowExpansion';
 import LoyaltyCardPopup from './LoyaltyCardPopup';
 import LoyaltyCopyNumber from './LoyaltyCopyNumber';
+import LoyaltyKindIcon from './LoyaltyKindIcon';
 import LoyaltyInlineBalance from './LoyaltyInlineBalance';
 import LoyaltyCertificatePopup from './LoyaltyCertificatePopup';
 
@@ -124,9 +127,13 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
     <div data-membership-id={m.id} data-group-first={first ? 'true' : undefined} className={`border-b border-gray-100 ${first ? 'border-t border-t-gray-200' : ''}`}>
       <div className={`${certs ? CERT_GRID : ROW_GRID} items-center py-2 text-sm sm:py-1.5`}>
         {first && (
-          <div data-cell="program" title={row.programName} className="hidden min-w-0 truncate font-medium text-gray-900 sm:col-start-1 sm:row-start-1 sm:block">{row.programName}</div>
+          <div data-cell="program" title={row.programName} className="hidden min-w-0 items-center gap-1.5 font-medium text-gray-900 sm:col-start-1 sm:row-start-1 sm:flex">
+            <LoyaltyKindIcon kind={row.programKind} /><span className="min-w-0 truncate">{row.programName}</span>
+          </div>
         )}
-        <div data-cell="phone-program" title={row.programName} className="col-start-1 row-start-1 min-w-0 truncate font-medium text-gray-900 sm:hidden">{row.programName}</div>
+        <div data-cell="phone-program" title={row.programName} className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 font-medium text-gray-900 sm:hidden">
+          <LoyaltyKindIcon kind={row.programKind} /><span className="min-w-0 truncate">{row.programName}</span>
+        </div>
         <div data-cell="balance" className="col-start-2 row-start-1 whitespace-nowrap text-right sm:col-start-3 sm:row-start-1">
           <LoyaltyInlineBalance membershipId={m.id} balance={m.balance} unit={m.unit} defaultUnit={row.defaultUnit}
             display={m.balance === null ? null : formatBalance(m.balance, m.unit)} label={`${row.programName} · ${m.memberDisplayName}`} onError={setBalanceError}>

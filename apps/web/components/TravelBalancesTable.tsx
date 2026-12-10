@@ -17,7 +17,8 @@
 
 import { useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { Car, CreditCard, Hotel, Plane, Tag, Wallet, type LucideIcon } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { KIND_ICON } from './LoyaltyKindIcon';
 import type { LoyaltyExpiry, LoyaltyOverview, LoyaltyProgramKind, LoyaltyTransfers } from '@b8/contracts/loyalty';
 import { localIsoDate } from '@/lib/localDate';
 import { balanceRows, chipCounts, KIND_FILTERS, visibleGroups, type BalanceFilter } from '@/lib/loyaltyBalancesView';
@@ -29,14 +30,10 @@ const CHIP_LABEL: Record<LoyaltyProgramKind | 'attention', string> = {
 };
 const noSubscription = () => () => {};
 
-/**
- * The program kinds as icons in their filter chips (P8-42i9). The word stays in the chip as a visually
- * hidden label and as its `title`, so the chip's accessible name and text content are still
- * `<Label> <count>`; only the eye sees the icon. `All` and `Needs attention` keep their words.
- */
-const KIND_ICON: Record<LoyaltyProgramKind, LucideIcon> = {
-  hotel: Hotel, airline: Plane, card_currency: CreditCard, travel_cash: Wallet, car: Car, other: Tag,
-};
+// The program kinds as icons in their filter chips (P8-42i9; the mapping is `LoyaltyKindIcon.tsx`'s,
+// shared with the table since P8-42i10). The word stays in the chip as a visually hidden label and as
+// its `title`, so the chip's accessible name and text content are still `<Label> <count>`; only the
+// eye sees the icon. `All` and `Needs attention` keep their words.
 
 function Chip({ value, label, count, active, icon: Icon }: { value: string; label: string; count: number; active: boolean; icon?: LucideIcon }) {
   const href = value === 'all' ? '/travel?tab=balances' : `/travel?tab=balances&filter=${value}`;
