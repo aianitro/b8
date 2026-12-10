@@ -19,6 +19,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { LoyaltyExpiry, LoyaltyFinding, LoyaltyOverview, LoyaltyTransfer, LoyaltyTransfers } from '@b8/contracts/loyalty';
 import TravelBoard from '@/components/TravelBoard';
+import { inlineBalanceRequest, inlinePrefill, saveInlineBalance } from '@/components/LoyaltyInlineBalance';
 
 // The board's client components ask for a router; rendered to a string here, nothing navigates.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }));
@@ -384,7 +385,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(render({ overview: overviewWith([], []) })).toContain('No memberships yet');
   });
 
-  it('T42i-U4: each row\'s expansion holds its rarely needed parts, hidden while collapsed; one screenshot control per row; one Add control', () => {
+  it('T42i-U4: each row\'s expansion holds its rarely needed parts, hidden while collapsed; one screenshot control per row; one Add control', async () => {
     const html = html0();
     const r = rows(html);
     for (const [id, row] of r) {
@@ -571,6 +572,48 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(add).toMatch(/\['\/api\/v1\/loyalty\/memberships', \{\s*memberId: Number\(text\('memberId'\)\), programId: Number\(text\('programId'\)\),\s*memberNumber: optional\('memberNumber'\), tier: optional\('tier'\),\s*\}\]/);
     expect(add).toMatch(/\['\/api\/v1\/loyalty\/instruments', \{\s*membershipId: Number\(text\('membershipId'\)\), kind: text\('kind'\), description: text\('description'\),\s*issuedOn: optional\('issuedOn'\), expiresOn: optional\('expiresOn'\),\s*\}\]/);
     expect(add).toContain("const TITLE: Record<Mode, string> = { member: 'Person', program: 'Program', membership: 'Membership', instrument: 'Certificate' };");
+
+    // P8-42i8: the Balance cell is a button that opens an in-place editor. Its name says the balance (or
+    // that there is none); the row keeps the read-only null-balance branch as the button's content.
+    expect(cellsOf(r.get(A)!)).toMatch(/<div data-cell="balance"[^>]*><button type="button" aria-label="Edit balance: 5 points"[^>]*><span class="font-mono font-semibold[^"]*">5 points<\/span><\/button><\/div>/);
+    expect(cellsOf(r.get(C)!)).toMatch(/<div data-cell="balance"[^>]*><button type="button" aria-label="Enter a balance"[^>]*><span class="font-mono text-gray-400">—<\/span><\/button><\/div>/);
+    expect(occurrences(html, 'aria-label="Edit balance: ')).toBe(4);
+    expect(occurrences(html, 'aria-label="Enter a balance"')).toBe(2);
+    // The save: a typed reading for today, the membership's own unit, the text as typed; nothing for an
+    // empty or unchanged value; the server's refusal handed back. A fake sender records every request.
+    const sentLog: { method: string; path: string; body: unknown }[] = [];
+    const sender = (ok: boolean) => async (method: 'POST', path: string, body: unknown) => {
+      sentLog.push({ method, path, body });
+      return ok ? { ok: true as const } : { ok: false as const, message: 'ZQ42I refused.' };
+    };
+    const base = { membershipId: A, original: '5', unit: 'points' as const, defaultUnit: 'points' as const, today: TODAY };
+    expect(await saveInlineBalance(sender(true), { ...base, typed: ' 12 ' })).toEqual({ sent: true, error: null });
+    expect(sentLog).toEqual([{ method: 'POST', path: `/api/v1/loyalty/memberships/${A}/observations`, body: { asOf: TODAY, balance: '12', unit: 'points', source: 'typed' } }]);
+    for (const typed of ['', '   ', '5', ' 5 ']) expect(await saveInlineBalance(sender(true), { ...base, typed }), JSON.stringify(typed)).toEqual({ sent: false, error: null });
+    expect(sentLog).toHaveLength(1);
+    expect(await saveInlineBalance(sender(false), { ...base, typed: '1.5' })).toEqual({ sent: true, error: 'ZQ42I refused.' });
+    expect(sentLog[1].body).toEqual({ asOf: TODAY, balance: '1.5', unit: 'points', source: 'typed' });
+    // The membership's unit wins over the program default; the default only when there is none.
+    expect(inlineBalanceRequest({ ...base, typed: '7', unit: 'miles', defaultUnit: 'points' })?.body.unit).toBe('miles');
+    expect(inlineBalanceRequest({ ...base, typed: '7', original: null, unit: null, defaultUnit: 'nights' })?.body.unit).toBe('nights');
+    // The field opens with the stored text, never the grouped display: a large balance saved unchanged
+    // sends nothing, and a cash balance keeps its two decimals.
+    expect(inlinePrefill('1234567')).toBe('1234567');
+    expect(inlinePrefill('12.50')).toBe('12.50');
+    expect(inlinePrefill(null)).toBe('');
+    expect(inlineBalanceRequest({ ...base, original: '1234567', typed: inlinePrefill('1234567') })).toBeNull();
+    // Only Enter saves: Escape and blur call `cancel`, which sends nothing.
+    const inline = read('components/LoyaltyInlineBalance.tsx');
+    expect(inline).toMatch(/if \(e\.key === 'Enter'\) \{ e\.preventDefault\(\); void save\(\); \}/);
+    expect(inline).toMatch(/else if \(e\.key === 'Escape'\) \{ e\.preventDefault\(\); cancel\(\); \}/);
+    expect(inline).toContain('onBlur={cancel}');
+    const cancelBody = inline.slice(inline.indexOf('function cancel()'), inline.indexOf('async function save()'));
+    expect(cancelBody).not.toMatch(/send|save|fetch/);
+    expect(inline).toContain('await saveInlineBalance(send, { membershipId, typed, original: balance, unit, defaultUnit, today: localIsoDate() })');
+    expect(inline).toContain('setTyped(inlinePrefill(balance))');
+    // A refusal keeps the field open and gives it the focus back (disabling it while saving took it away).
+    expect(inline).toContain('if (error !== null) { onError(error); refocus.current = true; return; }');
+    expect(inline).toMatch(/if \(!refocus\.current \|\| saving\) return;\s*refocus\.current = false;\s*field\.current\?\.focus\(\);/);
   });
 });
 

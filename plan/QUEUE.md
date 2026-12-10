@@ -107,6 +107,7 @@ the item that justified it.
 | P8-42i5-travel-number-in-row | 42i (follow-up, [ITEM.md](tasks/P8-42i5-travel-number-in-row/ITEM.md)) | **G4** 2026-12-09 (owner request: masked member number and copy in the collapsed row; editing and removal stay in the opened row; A1 own line on phone) | P8-42i4 (merged) | none |
 | P8-42i6-travel-certificate-icon | 42i (follow-up, [ITEM.md](tasks/P8-42i6-travel-certificate-icon/ITEM.md)) | **G4** 2026-12-10 (owner request: a certificate icon on rows with unused certificates, count badge from two, read-only dialog soonest expiry first) | P8-42i5 (merged) | none |
 | P8-42i7-travel-compact-rows | 42i (follow-up, [ITEM.md](tasks/P8-42i7-travel-compact-rows/ITEM.md)) | **G4** 2026-12-10 (owner request: one-line desktop rows, number inline with icon copy, two-line phone rows; A1 wider page and smaller Expires text so warnings fit at 1470) | P8-42i6 (merged) | none |
+| P8-42i8-travel-inline-balance | 42i (follow-up, [ITEM.md](tasks/P8-42i8-travel-inline-balance/ITEM.md)) | **G4** 2026-12-10 (owner request: click a balance to type a new one in place; Enter saves a typed reading dated today, Escape or blur cancels) | P8-42i7 (merged) | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

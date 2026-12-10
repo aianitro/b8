@@ -32,6 +32,9 @@
 // membership with no number shows nothing here. Editing and the confirmed removal stay in the opened
 // row (`LoyaltyMembershipDetails`).
 //
+// THE BALANCE EDITS IN PLACE (P8-42i8): the Balance cell is a button that opens a small input there
+// (`LoyaltyInlineBalance`); Enter records a typed reading for today, and a refusal shows under the row.
+//
 // "UPDATE FROM SCREENSHOT" (P8-42d) is the row's camera button: `LoyaltyScreenshotCapture` unchanged,
 // its text label shrunk to nothing visually (it stays the button's accessible name) under a camera
 // glyph. When it opens its form, its cell spans the whole row below the cells.
@@ -46,6 +49,7 @@ import LoyaltyScreenshotCapture from './LoyaltyScreenshotCapture';
 import LoyaltyRowExpansion from './LoyaltyRowExpansion';
 import LoyaltyCardPopup from './LoyaltyCardPopup';
 import LoyaltyCopyNumber from './LoyaltyCopyNumber';
+import LoyaltyInlineBalance from './LoyaltyInlineBalance';
 import LoyaltyCertificatePopup from './LoyaltyCertificatePopup';
 
 /**
@@ -100,6 +104,8 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
   ruleMonths: number | null | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  // The inline balance editor's refusal (P8-42i8), shown under the row while its input stays open.
+  const [balanceError, setBalanceError] = useState<string | null>(null);
   const detailsId = useId();
   const { m } = row;
   // Phone action columns: certificate (only when there is one), card, camera, toggle, after the two
@@ -122,9 +128,12 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
         )}
         <div data-cell="phone-program" title={row.programName} className="col-start-1 row-start-1 min-w-0 truncate font-medium text-gray-900 sm:hidden">{row.programName}</div>
         <div data-cell="balance" className="col-start-2 row-start-1 whitespace-nowrap text-right sm:col-start-3 sm:row-start-1">
-          {m.balance === null
-            ? <span className="font-mono text-gray-400">—</span>
-            : <span className="font-mono font-semibold text-gray-900 whitespace-nowrap">{formatBalance(m.balance, m.unit)}</span>}
+          <LoyaltyInlineBalance membershipId={m.id} balance={m.balance} unit={m.unit} defaultUnit={row.defaultUnit}
+            display={m.balance === null ? null : formatBalance(m.balance, m.unit)} label={`${row.programName} · ${m.memberDisplayName}`} onError={setBalanceError}>
+            {m.balance === null
+              ? <span className="font-mono text-gray-400">—</span>
+              : <span className="font-mono font-semibold text-gray-900 whitespace-nowrap">{formatBalance(m.balance, m.unit)}</span>}
+          </LoyaltyInlineBalance>
         </div>
         <div className="col-start-1 col-span-2 row-start-2 flex min-w-0 flex-wrap items-center text-xs text-gray-500 sm:contents sm:text-sm">
           {/* Line two on the phone (P8-42i7 D2): one line, never wrapping. The tier gives way first:
@@ -187,6 +196,7 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
           </svg>
         </button>
       </div>
+      {balanceError !== null && <p role="alert" data-cell="balance-error" className="pb-2 text-right text-sm text-red-500">{balanceError}</p>}
       <div id={detailsId} hidden={!open}>
         <LoyaltyRowExpansion row={row} program={program} fromMail={fromMail} ruleMonths={ruleMonths} />
       </div>
