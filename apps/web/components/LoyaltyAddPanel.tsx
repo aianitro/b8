@@ -3,22 +3,33 @@
 // Loyalty (P8-42a) — adding things on /travel: a household member, a program the catalog lacks, a
 // membership, a certificate or credit. One small form at a time.
 //
-// P8-42i: the row of four add buttons left the top of the page. One "Add" control beside the title
-// opens a small menu of the same four choices, and a choice opens the same form as before, with the
-// same POST path and body keys, in a panel under the control. Nothing is drawn above the table but the
-// one button until it is tapped.
+// P8-42i: the row of four add buttons left the top of the page. One "Add" control opens a small menu
+// of the same four choices, and a choice opens the same form as before, with the same POST path and
+// body keys, in a panel under the control. Nothing is drawn above the table but the one button until it
+// is tapped.
+//
+// THE APP'S ADD STYLE (P8-42i13, owner decision): the control sits at the right end of the tab row
+// (`TravelBoard`) and its opener is the same outlined slate button as the add openers on /accounts and
+// /properties (`AddAccountForm`, `AddPropertyForm`): the class string is theirs verbatim, with a 14 px
+// `Plus` before the label. Below `sm` the four tab labels and a worded button do not fit on one 390 px
+// row (measured in the task's EVIDENCE.md), so there the label is visually hidden and the button is a
+// 36 px square icon; its accessible name is `Add` at every width. The menu and the form open under the
+// button, right-aligned to it, which is the right edge of the page's content, so they stay on screen.
 //
 // A member number typed here is sent once and never shown again unmasked; a refusal shows the
 // server's message, which never repeats it.
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Plus } from 'lucide-react';
 import type { LoyaltyOverview } from '@b8/contracts/loyalty';
 import { send } from './LoyaltyRequest';
 import { INSTRUMENT_KIND_LABEL } from './LoyaltyInstrumentList';
 
 type Mode = 'member' | 'program' | 'membership' | 'instrument';
 const TITLE: Record<Mode, string> = { member: 'Person', program: 'Program', membership: 'Membership', instrument: 'Certificate' };
+/** The add openers' style on /accounts and /properties (`AddAccountForm`, `AddPropertyForm`), verbatim. */
+export const ADD_STYLE = 'flex items-center gap-1 px-3 py-2 text-sm text-slate-500 hover:text-slate-700 border border-slate-200 hover:border-slate-300 rounded-lg transition-colors';
 const field = 'mt-1 block w-full border border-gray-200 rounded px-2 py-1.5 text-base sm:text-sm text-gray-900 bg-white';
 
 export default function LoyaltyAddPanel({ overview }: { overview: LoyaltyOverview }) {
@@ -57,10 +68,11 @@ export default function LoyaltyAddPanel({ overview }: { overview: LoyaltyOvervie
 
   return (
     <div className="relative">
-      <button type="button" aria-expanded={menu || mode !== null} aria-haspopup="menu"
+      <button type="button" aria-expanded={menu || mode !== null} aria-haspopup="menu" aria-label="Add"
         onClick={() => { setMenu(!(menu || mode !== null)); setMode(null); setError(null); }}
-        className="min-h-8 px-3 py-1.5 rounded text-sm bg-gray-900 text-white hover:bg-gray-700">
-        Add
+        className={`${ADD_STYLE} max-sm:size-9 max-sm:justify-center max-sm:p-0`}>
+        <Plus size={14} aria-hidden="true" />
+        <span className="max-sm:sr-only">Add</span>
       </button>
       {menu && (
         <div role="menu" className="absolute right-0 z-20 mt-2 grid w-44 rounded-xl border border-gray-200 bg-white p-1 shadow-lg">

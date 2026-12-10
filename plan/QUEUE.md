@@ -112,6 +112,7 @@ the item that justified it.
 | P8-42i10-travel-kind-icon-rows | 42i (follow-up, [ITEM.md](tasks/P8-42i10-travel-kind-icon-rows/ITEM.md)) | **G4** 2026-12-10 (owner request: the kind icon in front of each program name in the table; one shared icon mapping for chips and rows) | P8-42i9 (merged) | none |
 | P8-42i11-travel-no-filter-bar | 42i (follow-up, [ITEM.md](tasks/P8-42i11-travel-no-filter-bar/ITEM.md)) | **G4** 2026-12-10 (owner request: remove the Balances filter chips; the filter URL parameter is retired and old links show every row) | P8-42i10 (merged) | none |
 | P8-42i12-travel-no-row-expansion | 42i (follow-up, [ITEM.md](tasks/P8-42i12-travel-no-row-expansion/ITEM.md)) | **G4** 2026-12-10 (owner request: no expandable section per membership; owner chose to drop its controls; routes untouched) | P8-42i11 (merged) | none |
+| P8-42i13-travel-add-in-tab-row | 42i (follow-up, [ITEM.md](tasks/P8-42i13-travel-add-in-tab-row/ITEM.md)) | **G4** 2026-12-10 (owner request: Add on the tab row in the app's outlined Add style; icon-only on phone) | P8-42i12 (merged) | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

@@ -62,7 +62,7 @@ export default function TravelBoard({ overview, bookings, flights, redemptions, 
   );
   return (
     <div className="p-4 sm:p-8 max-w-7xl mx-auto">
-      <div className="mb-4 flex items-start justify-between gap-3">
+      <div className="mb-4">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold text-gray-900">Nights &amp; Miles</h1>
           <p className="text-xs text-gray-400 mt-1">
@@ -71,9 +71,15 @@ export default function TravelBoard({ overview, bookings, flights, redemptions, 
               : `${overview.cards.length} program${overview.cards.length === 1 ? '' : 's'} · ${holderOf.size} membership${holderOf.size === 1 ? '' : 's'}`}
           </p>
         </div>
-        <LoyaltyAddPanel overview={overview} />
       </div>
-      <TravelTabs tab={open} />
+      {/* The tab row (P8-42i13): the tabs on the left, the one Add control at the right end, centred on the
+          tab pill, on every tab. The title line above holds the title and the count only. */}
+      <div data-header="tabs" className="mb-4 flex items-center justify-between gap-2">
+        <TravelTabs tab={open} />
+        <div className="shrink-0">
+          <LoyaltyAddPanel overview={overview} />
+        </div>
+      </div>
       {open === 'balances' && (
         <TravelBalancesTable overview={overview} expiry={expiry} transfers={transfers} today={today} />
       )}

@@ -561,8 +561,30 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(render({ expiry: undefined })).not.toContain('Months without activity');
 
     // One Add control, collapsed: the four choices are behind it, not four buttons in a row.
-    expect(occurrences(html, '>Add</button>')).toBe(1);
-    expect(html).toMatch(/<button type="button" aria-expanded="false" aria-haspopup="menu"[^>]*>Add<\/button>/);
+    // P8-42i13 (owner decision): it sits at the right end of the tab row, after the tabs' nav, not in the
+    // title line; its opener has the app's add style (`AddAccountForm` / `AddPropertyForm`, verbatim) with
+    // a 14 px Plus before the label; below `sm` the label is visually hidden and the button is a 36 px
+    // square, named `Add` at every width.
+    expect(occurrences(html, '>Add</span></button>')).toBe(1);
+    const opener = html.match(/<button type="button" aria-expanded="false" aria-haspopup="menu" aria-label="Add" class="([^"]*)">(<svg[^>]*>[\s\S]*?<\/svg>)<span class="max-sm:sr-only">Add<\/span><\/button>/);
+    expect(opener, 'the Add opener').not.toBeNull();
+    const APP_ADD = 'flex items-center gap-1 px-3 py-2 text-sm text-slate-500 hover:text-slate-700 border border-slate-200 hover:border-slate-300 rounded-lg transition-colors';
+    expect(opener![1].startsWith(APP_ADD), opener![1]).toBe(true);
+    expect(opener![1].split(' ')).toEqual(expect.arrayContaining(['max-sm:size-9', 'max-sm:justify-center', 'max-sm:p-0']));
+    expect(opener![1]).not.toMatch(/bg-gray-900|text-white|hover:bg-gray-700/);
+    expect(opener![2]).toMatch(/class="lucide lucide-plus[^"]*"/);
+    expect(opener![2]).toMatch(/width="14" height="14"/);
+    expect(read('components/LoyaltyAddPanel.tsx')).toContain(`export const ADD_STYLE = '${APP_ADD}';`);
+    const above = html.slice(0, html.indexOf('data-membership-id'));
+    const title = above.match(/<h1[\s\S]*?<\/div><\/div>/)?.[0] ?? '';
+    expect(title, 'the title line').toContain('Nights &amp; Miles');
+    expect(title, 'nothing but the title and count in the title line').not.toContain('<button');
+    const tabRow = above.match(/<div data-header="tabs" class="([^"]*)"><nav aria-label="Nights and miles sections"[\s\S]*?<\/nav><div class="shrink-0"><div class="relative"><button type="button" aria-expanded="false" aria-haspopup="menu" aria-label="Add"/);
+    expect(tabRow, 'the Add control at the end of the tab row, after the tabs').not.toBeNull();
+    expect(tabRow![1].split(' ')).toEqual(expect.arrayContaining(['flex', 'items-center', 'justify-between']));
+    for (const t of ['trips', 'certificates', 'inbox']) {
+      expect(render({ tab: t }), t).toMatch(/<\/nav><div class="shrink-0"><div class="relative"><button type="button" aria-expanded="false" aria-haspopup="menu" aria-label="Add"/);
+    }
     for (const choice of ['role="menu"', 'role="menuitem"', '>Person<', '>Membership<', '>Certificate<', '+ Person']) expect(html, choice).not.toContain(choice);
     // The four forms keep their paths and body keys (command 10 counts the paths; the keys are read here).
     const add = read('components/LoyaltyAddPanel.tsx');
@@ -571,6 +593,10 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(add).toMatch(/\['\/api\/v1\/loyalty\/memberships', \{\s*memberId: Number\(text\('memberId'\)\), programId: Number\(text\('programId'\)\),\s*memberNumber: optional\('memberNumber'\), tier: optional\('tier'\),\s*\}\]/);
     expect(add).toMatch(/\['\/api\/v1\/loyalty\/instruments', \{\s*membershipId: Number\(text\('membershipId'\)\), kind: text\('kind'\), description: text\('description'\),\s*issuedOn: optional\('issuedOn'\), expiresOn: optional\('expiresOn'\),\s*\}\]/);
     expect(add).toContain("const TITLE: Record<Mode, string> = { member: 'Person', program: 'Program', membership: 'Membership', instrument: 'Certificate' };");
+    // The closed menu is not in the static markup, so its choices are read from the source: one menuitem
+    // per TITLE key, every key, in TITLE's order (P8-42i13 kept the menu as it was).
+    expect(add).toMatch(/<div role="menu"[^>]*>\s*\{\(Object\.keys\(TITLE\) as Mode\[\]\)\.map\(\(m\) => \(\s*<button key=\{m\} type="button" role="menuitem"/);
+    expect(occurrences(add, 'role="menuitem"')).toBe(1);
 
     // P8-42i8: the Balance cell is a button that opens an in-place editor. Its name says the balance (or
     // that there is none); the row keeps the read-only null-balance branch as the button's content.
