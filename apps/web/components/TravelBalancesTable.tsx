@@ -17,6 +17,7 @@
 
 import { useSyncExternalStore } from 'react';
 import Link from 'next/link';
+import { Car, CreditCard, Hotel, Plane, Tag, Wallet, type LucideIcon } from 'lucide-react';
 import type { LoyaltyExpiry, LoyaltyOverview, LoyaltyProgramKind, LoyaltyTransfers } from '@b8/contracts/loyalty';
 import { localIsoDate } from '@/lib/localDate';
 import { balanceRows, chipCounts, KIND_FILTERS, visibleGroups, type BalanceFilter } from '@/lib/loyaltyBalancesView';
@@ -28,12 +29,30 @@ const CHIP_LABEL: Record<LoyaltyProgramKind | 'attention', string> = {
 };
 const noSubscription = () => () => {};
 
-function Chip({ value, label, count, active }: { value: string; label: string; count: number; active: boolean }) {
+/**
+ * The program kinds as icons in their filter chips (P8-42i9). The word stays in the chip as a visually
+ * hidden label and as its `title`, so the chip's accessible name and text content are still
+ * `<Label> <count>`; only the eye sees the icon. `All` and `Needs attention` keep their words.
+ */
+const KIND_ICON: Record<LoyaltyProgramKind, LucideIcon> = {
+  hotel: Hotel, airline: Plane, card_currency: CreditCard, travel_cash: Wallet, car: Car, other: Tag,
+};
+
+function Chip({ value, label, count, active, icon: Icon }: { value: string; label: string; count: number; active: boolean; icon?: LucideIcon }) {
   const href = value === 'all' ? '/travel?tab=balances' : `/travel?tab=balances&filter=${value}`;
+  const look = `inline-flex min-h-8 items-center rounded-full px-3 text-xs font-medium whitespace-nowrap ${active ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`;
+  if (Icon === undefined) {
+    return (
+      <Link href={href} data-filter={value} aria-current={active ? 'true' : undefined} className={look}>
+        {`${label} ${count}`}
+      </Link>
+    );
+  }
   return (
-    <Link href={href} data-filter={value} aria-current={active ? 'true' : undefined}
-      className={`inline-flex min-h-8 items-center rounded-full px-3 text-xs font-medium whitespace-nowrap ${active ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-      {`${label} ${count}`}
+    <Link href={href} data-filter={value} aria-current={active ? 'true' : undefined} title={label} className={`${look} gap-1`}>
+      <Icon size={16} aria-hidden="true" className="shrink-0" />
+      <span className="sr-only">{label}</span>
+      <span>{` ${count}`}</span>
     </Link>
   );
 }
@@ -62,7 +81,7 @@ export default function TravelBalancesTable({ overview, expiry, transfers, filte
       <nav aria-label="Filter memberships" className="mb-3 flex flex-wrap gap-2">
         <Chip value="all" label="All" count={counts.all} active={filter === null} />
         {KIND_FILTERS.filter((k) => counts.kinds.has(k)).map((k) => (
-          <Chip key={k} value={k} label={CHIP_LABEL[k]} count={counts.kinds.get(k) ?? 0} active={filter === k} />
+          <Chip key={k} value={k} label={CHIP_LABEL[k]} count={counts.kinds.get(k) ?? 0} active={filter === k} icon={KIND_ICON[k]} />
         ))}
         <Chip value="attention" label={CHIP_LABEL.attention} count={counts.attention} active={filter === 'attention'} />
       </nav>

@@ -136,10 +136,15 @@ function rows(html: string): Map<number, string> {
 }
 const rowIds = (html: string) => [...html.matchAll(/data-membership-id="(\d+)"/g)].map((m) => Number(m[1]));
 /** A chip's text by its filter value, and whether it is the active one. */
-function chip(html: string, value: string): { text: string; href: string; active: boolean } | null {
-  const m = html.match(new RegExp(`<a ([^>]*data-filter="${value}"[^>]*)>([^<]*)</a>`));
+/**
+ * A chip's text content (what a screen reader and `textContent` give: tags removed, nothing added; since
+ * P8-42i9 a kind chip's word is a visually hidden span beside its icon), its href, whether it is active,
+ * and its attributes and inner markup.
+ */
+function chip(html: string, value: string): { text: string; href: string; active: boolean; attrs: string; inner: string } | null {
+  const m = html.match(new RegExp(`<a ([^>]*data-filter="${value}"[^>]*)>([\\s\\S]*?)</a>`));
   if (!m) return null;
-  return { text: m[2], href: m[1].match(/href="([^"]*)"/)?.[1] ?? '', active: /aria-current="true"/.test(m[1]) };
+  return { text: m[2].replace(/<[^>]+>/g, ''), href: m[1].match(/href="([^"]*)"/)?.[1] ?? '', active: /aria-current="true"/.test(m[1]), attrs: m[1], inner: m[2] };
 }
 const tabLinks = (html: string) => [...html.matchAll(/<a ([^>]*data-tab="([a-z]+)"[^>]*)>/g)].map((m) => ({ tab: m[2], attrs: m[1] }));
 /** The markup of the cells (everything before the row's expansion). */
@@ -201,6 +206,19 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(chip(html, 'card_currency')?.text).toBe('Card points 2');
     for (const absent of ['travel_cash', 'car', 'other']) expect(chip(html, absent), absent).toBeNull();
     expect(chip(html, 'attention')?.text).toBe('Needs attention 4');
+    // P8-42i9: a kind chip shows an icon and its count; the word is a visually hidden label and the
+    // chip's title, so its text content is still `<Label> <count>`. All and Needs attention keep words.
+    for (const [value, label, n] of [['hotel', 'Hotels', 2], ['airline', 'Airlines', 2], ['card_currency', 'Card points', 2]] as const) {
+      const c = chip(html, value)!;
+      expect(c.attrs, value).toContain(`title="${label}"`);
+      expect(c.inner, value).toMatch(/^<svg [^>]*aria-hidden="true"/);
+      expect(c.inner, value).toContain(`<span class="sr-only">${label}</span><span> ${n}</span>`);
+      expect(c.inner.replace(/<svg[\s\S]*?<\/svg>/, '').replace(/<span class="sr-only">[^<]*<\/span>/, '').replace(/<[^>]+>/g, '').trim(), `${value}: only the count is visible`).toBe(String(n));
+    }
+    for (const value of ['all', 'attention']) {
+      expect(chip(html, value)!.inner, value).not.toContain('<svg');
+      expect(chip(html, value)!.inner, value).not.toContain('sr-only');
+    }
     expect(html).not.toContain('Needs attention:');
     // No marks at all: the chip is still drawn, with 0; All still counts.
     const quiet = render({ overview: overviewWith([]), expiry: { findings: [], hasMore: false, rules: [] }, transfers: { transfers: [], hasMore: false } });
