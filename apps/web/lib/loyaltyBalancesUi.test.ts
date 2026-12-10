@@ -38,6 +38,7 @@ const REASON = 'The inbox is not bringing balances for this program.';
 // program's first row would land on F) and E's program has a second member.
 
 const A = 11, B = 12, C = 21, D = 22, E = 31, F = 32;
+const FULL_NUMBER_CANARY = 'ZQ42IFULLNUMBER0042';
 
 const membership = (id: number, programId: number, name: string, over: Record<string, unknown> = {}) => ({
   id, memberId: id + 100, memberDisplayName: name, programId, memberNumberMasked: null, tier: null, balance: null, unit: null,
@@ -54,6 +55,9 @@ const CARDS = [
   { programId: 1, programName: 'ZQ42I Harbour Hotels', programKind: 'hotel', memberships: [
     membership(A, 1, 'ZQ42I Ana', {
       ...reading('5', 'points', TODAY, 'email'), tier: 'ZQ42I Gold', memberNumberMasked: '••••0042',
+      // A full-number canary under a key no component reads (the overview never carries the full number);
+      // it must never reach the html.
+      memberNumber: FULL_NUMBER_CANARY,
       cardAccountId: 'zq42i-card', cardAccountName: 'ZQ42I Travel Card',
       benefit: { kind: 'free_night', description: 'ZQ42I Night Benefit', windowDays: 60 },
       feeWatch: { feeDate: '2026-01-05', expectedBy: '2026-03-06', state: 'awaiting' },
@@ -378,11 +382,46 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
       }
     }
     expect(occurrences(html, 'Update from screenshot')).toBe(6);
-    // The member number: masked, with its copy and remove controls, only where one is stored.
+    // The member number: editable, with the confirmed remove, in the opened row only where one is stored.
     expect(expansionOf(r.get(A)!)).toContain('••••0042');
     expect(expansionOf(r.get(A)!)).toContain('Remove number');
     expect(expansionOf(r.get(B)!)).not.toContain('Remove number');
     expect(expansionOf(r.get(B)!)).toContain('No number');
+    // P8-42i5: the masked number and its one copy control are in the row's cells, visible without opening
+    // it; the opened row has no copy control; a row with no number shows nothing; the full number is
+    // never in the page.
+    const COPY = 'aria-label="Copy the member number"';
+    expect(cellsOf(r.get(A)!)).toMatch(/<span data-cell="number"[^>]*><span class="font-mono[^"]*">••••0042<\/span><button[^>]*aria-label="Copy the member number"/);
+    expect(occurrences(cellsOf(r.get(A)!), COPY)).toBe(1);
+    // A1: below `sm` the number group is its own line under line two, which keeps member · tier · age.
+    // The Member cell is `display: contents` on the phone (its name leads line two's flex box), the group
+    // is a full-width flex item ordered after line two's items (`order-1 basis-full`), and the attention
+    // note comes after it (`order-2`); from `sm` up the cell is a block with the group under the name.
+    const classOf = (html: string, re: RegExp) => (html.match(re)?.[1] ?? '').split(' ');
+    const memberCell = classOf(cellsOf(r.get(A)!), /<div class="([^"]*)"><span class="min-w-0 break-words">ZQ42I Ana<\/span>/);
+    expect(memberCell).toEqual(expect.arrayContaining(['contents', 'sm:block', 'sm:col-start-2']));
+    const group = classOf(cellsOf(r.get(A)!), /<span data-cell="number" class="([^"]*)"/);
+    expect(group).toEqual(expect.arrayContaining(['order-1', 'basis-full', 'flex', 'sm:order-none']));
+    for (const id of [A, F, E]) {
+      const note = classOf(cellsOf(r.get(id)!), /<div class="([^"]*\bsm:col-start-6\b[^"]*)"/);
+      expect(note, `note of ${id}`).toEqual(expect.arrayContaining(['order-2', 'basis-full']));
+    }
+    // Line two's own items (tier, age) carry no order, so they stay ahead of the number line.
+    for (const cls of ['sm:col-start-5', 'sm:col-start-4']) {
+      const item = classOf(cellsOf(r.get(A)!), new RegExp(`<div[^>]*class="([^"]*\\b${cls}\\b[^"]*)"`));
+      expect(item, cls).toContain(cls);
+      expect(item.some((c) => /^order-/.test(c)), cls).toBe(false);
+    }
+    for (const [id, row] of r) {
+      expect(occurrences(expansionOf(row), COPY), `copy in ${id}'s expansion`).toBe(0);
+      if (id === A) continue;
+      expect(cellsOf(row), String(id)).not.toContain('data-cell="number"');
+      expect(cellsOf(row), String(id)).not.toContain(COPY);
+      expect(textOf(cellsOf(row)), String(id)).not.toContain('No number');
+    }
+    expect(occurrences(html, COPY)).toBe(1);
+    expect(html).not.toContain(FULL_NUMBER_CANARY);
+    expect(html).not.toContain('/member-number');
     // P8-42i3/P8-42i4: no Card column. Every row has exactly one card icon in its cells, beside the
     // camera: highlighted and named `Card: <name>` when a card is linked, muted and named `Link a card`
     // otherwise, and the two differ in more than hue (a filled, ringed background or none). Each icon

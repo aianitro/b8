@@ -1,8 +1,9 @@
 'use client';
 
 // Loyalty (P8-42a, moved by P8-42i) — the editable fields of one membership, inside its row's
-// expansion on /travel: who holds it, the tier, the member number masked with a copy action and a
-// confirmed removal, and the typed balance entry. The table row shows these read-only at a glance;
+// expansion on /travel: who holds it, the tier, the member number's editor and its confirmed removal,
+// and the typed balance entry. The masked number and its copy control are in the row itself since
+// P8-42i5, so they are not repeated here (one copy control per row). The table row shows these read-only at a glance;
 // editing them is rarely needed, so it lives one tap away.
 //
 // AN EMPTY SAVE ON THE MEMBER NUMBER CHANGES NOTHING (P8-42a2). That editor starts empty, because the
@@ -21,7 +22,6 @@ import { useRouter } from 'next/navigation';
 import type { LoyaltyMembership, LoyaltyUnit } from '@b8/contracts/loyalty';
 import LoyaltyInlineText from './LoyaltyInlineText';
 import LoyaltyBalanceEditor from './LoyaltyBalanceEditor';
-import LoyaltyCopyNumber from './LoyaltyCopyNumber';
 import { send } from './LoyaltyRequest';
 
 export default function LoyaltyMembershipDetails({ m, defaultUnit }: { m: LoyaltyMembership; defaultUnit: LoyaltyUnit }) {
@@ -84,7 +84,6 @@ export default function LoyaltyMembershipDetails({ m, defaultUnit }: { m: Loyalt
             mono
             onSave={(t) => (t.trim() === '' ? Promise.resolve(null) : patch(`/api/v1/loyalty/memberships/${m.id}`, { memberNumber: t }))}
           />
-          {m.memberNumberMasked !== null && <LoyaltyCopyNumber membershipId={m.id} />}
         </span>
         {m.memberNumberMasked !== null && (confirmingRemove ? (
           <span className="inline-flex flex-wrap items-center gap-1 text-gray-500">

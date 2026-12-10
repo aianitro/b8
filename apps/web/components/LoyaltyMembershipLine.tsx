@@ -24,6 +24,13 @@
 // Expires words are `findingPhrase`'s verbatim, the tag is the transfer's `overdue` flag. The age in
 // the Updated cell is a display of two dates and decides nothing.
 //
+// THE MEMBER NUMBER IS IN THE ROW, MASKED (P8-42i5, owner decision D1), with its one copy control, so it
+// can be read and copied without opening the row: under the member's name from `sm` up, and on a line of
+// its own under line two on the phone (amendment A1), so line two stays member · tier · age. Only the mask is ever in the page; the copy control fetches the full number on tap
+// (`LoyaltyCopyNumber`, the one file that names that route) and puts it straight on the clipboard. A
+// membership with no number shows nothing here. Editing and the confirmed removal stay in the opened
+// row (`LoyaltyMembershipDetails`).
+//
 // "UPDATE FROM SCREENSHOT" (P8-42d) is the row's camera button: `LoyaltyScreenshotCapture` unchanged,
 // its text label shrunk to nothing visually (it stays the button's accessible name) under a camera
 // glyph. When it opens its form, its cell spans the whole row below the cells.
@@ -37,6 +44,7 @@ import type { BalanceRow } from '@/lib/loyaltyBalancesView';
 import LoyaltyScreenshotCapture from './LoyaltyScreenshotCapture';
 import LoyaltyRowExpansion from './LoyaltyRowExpansion';
 import LoyaltyCardPopup from './LoyaltyCardPopup';
+import LoyaltyCopyNumber from './LoyaltyCopyNumber';
 import { KIND_LABEL } from './LoyaltyProgramEdit';
 
 /**
@@ -101,7 +109,19 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
             : <span className="font-mono font-semibold text-gray-900 whitespace-nowrap">{formatBalance(m.balance, m.unit)}</span>}
         </div>
         <div className="col-start-1 col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-gray-500 sm:contents sm:text-sm">
-          <div className="min-w-0 sm:col-start-2 sm:row-start-1 sm:text-gray-700">{member}</div>
+          {/* Below `sm` this cell is `display: contents`, so the name and the number group are items of
+              line two's flex box: the name leads line two, and the number group (`order-1 basis-full`)
+              takes its own line under it, before any attention note (`order-2`). From `sm` up it is
+              the Member cell, the number group a block under the name. (P8-42i5 amendment A1.) */}
+          <div className="contents sm:col-start-2 sm:row-start-1 sm:block sm:min-w-0 sm:text-gray-700">
+            {member}
+            {m.memberNumberMasked !== null && (
+              <span data-cell="number" className="order-1 flex basis-full items-center gap-0.5 sm:order-none">
+                <span className="font-mono text-xs text-gray-400">{m.memberNumberMasked}</span>
+                <LoyaltyCopyNumber membershipId={m.id} />
+              </span>
+            )}
+          </div>
           <div className={`${m.tier === null ? 'hidden sm:block' : ''} min-w-0 break-words sm:col-start-5 sm:row-start-1 ${sepAt(1)}`}>
             {m.tier ?? <span className="text-gray-400">—</span>}
           </div>
@@ -112,7 +132,7 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
                 className="ml-1 inline-block size-2 shrink-0 rounded-full bg-amber-500 align-middle" />
             )}
           </div>
-          <div className={`${marked ? '' : 'hidden sm:block'} min-w-0 basis-full sm:col-start-6 sm:row-start-1`}>
+          <div className={`${marked ? '' : 'hidden sm:block'} order-2 min-w-0 basis-full sm:order-none sm:col-start-6 sm:row-start-1`}>
             {row.findings.map((f, i) => (
               <span key={i} data-attention="expiry" className="block text-amber-700 break-words">{findingPhrase(f)}</span>
             ))}
