@@ -105,6 +105,7 @@ the item that justified it.
 | P8-42i3-travel-card-icon | 42i (follow-up, [ITEM.md](tasks/P8-42i3-travel-card-icon/ITEM.md)) | **G4** 2026-12-09 (owner request: no Card column; a card icon on linked rows opens a popup with the card's details; one Link a card control in an unlinked row; A1 no empty icon slot on phone) | P8-42i2 (merged) | none |
 | P8-42i4-travel-card-icon-everywhere | 42i (follow-up, [ITEM.md](tasks/P8-42i4-travel-card-icon-everywhere/ITEM.md)) | **G4** 2026-12-09 (owner request: no card content in the opened row; every row has the card icon, highlighted when linked; the same icon opens the details or the link picker) | P8-42i3 (merged) | none |
 | P8-42i5-travel-number-in-row | 42i (follow-up, [ITEM.md](tasks/P8-42i5-travel-number-in-row/ITEM.md)) | **G4** 2026-12-09 (owner request: masked member number and copy in the collapsed row; editing and removal stay in the opened row; A1 own line on phone) | P8-42i4 (merged) | none |
+| P8-42i6-travel-certificate-icon | 42i (follow-up, [ITEM.md](tasks/P8-42i6-travel-certificate-icon/ITEM.md)) | **G4** 2026-12-10 (owner request: a certificate icon on rows with unused certificates, count badge from two, read-only dialog soonest expiry first) | P8-42i5 (merged) | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

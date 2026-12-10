@@ -78,7 +78,16 @@ const CARDS = [
 const overviewWith = (screenshotDue: number[], cards: unknown[] = CARDS) => ({
   members: [], programs: PROGRAMS, cards,
   // A past-dated instrument on B that no finding names: it must mark nothing.
-  instruments: [{ id: 9, membershipId: B, kind: 'free_night', description: 'ZQ42I Old Night', issuedOn: null, expiresOn: '2025-01-01', usedOn: null, source: 'typed' }],
+  instruments: [
+    { id: 9, membershipId: B, kind: 'free_night', description: 'ZQ42I Old Night', issuedOn: null, expiresOn: '2025-01-01', usedOn: null, source: 'typed' },
+    // P8-42i6: A holds three unused (listed here out of order; 8 has the server's finding), C only a used
+    // one, F one unused. B's past-dated one above is unused too.
+    { id: 10, membershipId: A, kind: 'other', description: 'ZQ42I Lounge Pass', issuedOn: null, expiresOn: null, usedOn: null, source: 'typed' },
+    { id: 12, membershipId: A, kind: 'travel_credit', description: 'ZQ42I Dining Credit', issuedOn: null, expiresOn: '2026-07-01', usedOn: null, source: 'typed' },
+    { id: 8, membershipId: A, kind: 'travel_credit', description: 'ZQ42I Spa Credit', issuedOn: null, expiresOn: '2026-06-13', usedOn: null, source: 'typed' },
+    { id: 11, membershipId: C, kind: 'free_night', description: 'ZQ42I Spent Night', issuedOn: null, expiresOn: '2026-09-01', usedOn: '2026-05-01', source: 'typed' },
+    { id: 13, membershipId: F, kind: 'companion_fare', description: 'ZQ42I Companion Pass', issuedOn: null, expiresOn: '2026-08-01', usedOn: null, source: 'typed' },
+  ],
   cardAccounts: [{ id: 'zq42i-spare', name: 'ZQ42I Spare Card' }],
   inbox: {
     configured: false, problem: 'unset', missing: [], retentionDays: 30, silenceDays: 45, lastCheck: null,
@@ -450,7 +459,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
         for (const c of ['bg-blue-50', 'ring-1', 'text-blue-700']) expect(icon.cls, `${c} on ${id}`).not.toContain(c);
       }
       // One closed dialog per row, in the row's cells.
-      const dialogs = [...cellsOf(row).matchAll(/<dialog([^>]*)>([\s\S]*?)<\/dialog>/g)];
+      const dialogs = [...cellsOf(row).matchAll(/<dialog([^>]*)>([\s\S]*?)<\/dialog>/g)].filter((d) => d[1].includes('data-card-popup'));
       expect(dialogs, String(id)).toHaveLength(1);
       expect(dialogs[0][1], String(id)).not.toMatch(/\bopen\b/);
       expect(dialogs[0][2], String(id)).toContain('aria-label="Close"');
@@ -466,10 +475,54 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
         expect(expansionOf(row), `${s} in ${id}'s expansion`).not.toContain(s);
       }
     }
-    expect(occurrences(html, 'aria-haspopup="dialog"')).toBe(6);
-    expect(occurrences(html, '<dialog')).toBe(6);
-    // Every row uses one grid, phone included (P8-42i4 D4 retires the per-row phone variant).
-    for (const [id, row] of r) expect(row.match(/class="grid grid-cols-\[([^\]]*)\]/)?.[1], String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
+    // Six card icons and dialogs, plus three certificate ones (A, B, F).
+    expect(occurrences(html, 'aria-haspopup="dialog"')).toBe(9);
+    expect(occurrences(html, '<dialog')).toBe(9);
+
+    // P8-42i6: the certificate icon, only on a row with at least one UNUSED instrument, highlighted, named
+    // `Certificates: N unused`, with a count badge only from two; its read-only dialog lists exactly that
+    // membership's unused instruments, soonest expiry first and unknown last, with the server's finding
+    // phrase under its own instrument only, and links to the Certificates tab.
+    const certIcons = (row: string) => [...cellsOf(row).matchAll(/<button type="button" aria-label="(Certificates: \d+ unused)" aria-haspopup="dialog" title="[^"]*" data-certificates="(\d+)" class="([^"]*)">([\s\S]*?)<\/button>/g)];
+    const certDialog = (row: string) => [...cellsOf(row).matchAll(/<dialog aria-label="Certificates: \d+ unused"[^>]*>([\s\S]*?)<\/dialog>/g)].map((x) => x[1]);
+    const expected: Record<number, { n: number; ids: number[] } | null> = { [A]: { n: 3, ids: [8, 12, 10] }, [B]: { n: 1, ids: [9] }, [F]: { n: 1, ids: [13] }, [C]: null, [D]: null, [E]: null };
+    for (const [id, row] of r) {
+      const want = expected[id];
+      const slot = (row.match(/<div data-cell="certificates" class="([^"]*)"/)?.[1] ?? '').split(' ');
+      const phoneCols = row.match(/class="grid grid-cols-\[([^\]]*)\]/)?.[1];
+      if (want === null) {
+        expect(certIcons(row), String(id)).toHaveLength(0);
+        expect(certDialog(row), String(id)).toHaveLength(0);
+        expect(slot, String(id)).toEqual(expect.arrayContaining(['hidden', 'sm:block']));
+        expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
+        continue;
+      }
+      const icons = certIcons(row);
+      expect(icons, String(id)).toHaveLength(1);
+      expect(icons[0][1]).toBe(`Certificates: ${want.n} unused`);
+      expect(icons[0][3].split(' ')).toEqual(expect.arrayContaining(['bg-blue-50', 'text-blue-700', 'ring-1', 'ring-blue-200']));
+      const badge = icons[0][4].match(/<span aria-hidden="true" data-certificate-count="true"[^>]*>(\d+)<\/span>/);
+      if (want.n >= 2) expect(badge?.[1], String(id)).toBe(String(want.n));
+      else expect(badge, String(id)).toBeNull();
+      expect(slot, String(id)).not.toContain('hidden');
+      expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem_2rem');
+      const dialogs = certDialog(row);
+      expect(dialogs, String(id)).toHaveLength(1);
+      const items = [...dialogs[0].matchAll(/<li data-instrument-id="(\d+)"[^>]*>([\s\S]*?)<\/li>/g)];
+      expect(items.map((x) => Number(x[1])), String(id)).toEqual(want.ids);
+      expect(dialogs[0]).toMatch(/<a [^>]*href="\/travel\?tab=certificates"[^>]*>View all certificates<\/a>/);
+    }
+    const aItems = new Map([...certDialog(r.get(A)!)[0].matchAll(/<li data-instrument-id="(\d+)"[^>]*>([\s\S]*?)<\/li>/g)].map((x) => [Number(x[1]), textOf(x[2])]));
+    expect(aItems.get(8)).toBe('Travel credit · ZQ42I Spa Credit Expires 2026-06-13 a certificate or credit expires in 3 days');
+    expect(aItems.get(12)).toBe('Travel credit · ZQ42I Dining Credit Expires 2026-07-01');
+    expect(aItems.get(10)).toBe('Other · ZQ42I Lounge Pass Expiry unknown');
+    expect(certDialog(r.get(A)!)[0]).toMatch(/class="text-xs text-amber-700">a certificate or credit expires in 3 days</);
+    expect(certDialog(r.get(A)!)[0]).not.toContain('the annual certificate has not arrived');
+    expect(textOf(certDialog(r.get(B)!)[0])).toContain('Free night · ZQ42I Old Night Expires 2025-01-01');
+    expect(certDialog(r.get(B)!)[0]).not.toContain('amber');
+    // A used instrument appears nowhere on Balances; no membership's dialog holds another's.
+    expect(html).not.toContain('ZQ42I Spent Night');
+    for (const other of ['ZQ42I Old Night', 'ZQ42I Companion Pass']) expect(certDialog(r.get(A)!)[0], other).not.toContain(other);
     expect(expansionOf(r.get(E)!)).toContain('From mail: ');
     expect(occurrences(html, 'From mail: ')).toBe(1);
     // The rule form is reachable from both rows of the two-member program, with its saved months.

@@ -29,6 +29,7 @@
 import type {
   LoyaltyExpiry,
   LoyaltyFinding,
+  LoyaltyInstrument,
   LoyaltyMembership,
   LoyaltyOverview,
   LoyaltyProgramKind,
@@ -73,7 +74,22 @@ export type BalanceRow = {
   lateTransfer: boolean;
   /** At least one of the three marks. */
   attention: boolean;
+  /**
+   * The membership's unused certificates and credits (`usedOn` null; P8-42i6), soonest expiry first,
+   * unknown expiry last, then by id. A display list only: it marks nothing and counts toward no chip.
+   */
+  unused: LoyaltyInstrument[];
 };
+
+/** Soonest expiry first, unknown expiry last, then by id: `YYYY-MM-DD` text compares as dates. */
+export function bySoonestExpiry(a: LoyaltyInstrument, b: LoyaltyInstrument): number {
+  if (a.expiresOn !== b.expiresOn) {
+    if (a.expiresOn === null) return 1;
+    if (b.expiresOn === null) return -1;
+    return a.expiresOn < b.expiresOn ? -1 : 1;
+  }
+  return a.id - b.id;
+}
 
 /**
  * One row per membership, in the order of `overview.cards` and of each card's memberships. A card
@@ -85,6 +101,8 @@ export function balanceRows(overview: LoyaltyOverview, expiry?: LoyaltyExpiry, t
   const unitOf = new Map(overview.programs.map((p) => [p.id, p.defaultUnit]));
   const findingsOf = new Map<number, LoyaltyFinding[]>();
   for (const f of expiry?.findings ?? []) findingsOf.set(f.membershipId, [...(findingsOf.get(f.membershipId) ?? []), f]);
+  const unusedOf = new Map<number, LoyaltyInstrument[]>();
+  for (const i of overview.instruments) if (i.usedOn === null) unusedOf.set(i.membershipId, [...(unusedOf.get(i.membershipId) ?? []), i]);
   const late = new Set<number>();
   for (const t of transfers?.transfers ?? []) {
     if (!t.overdue) continue;
@@ -97,7 +115,8 @@ export function balanceRows(overview: LoyaltyOverview, expiry?: LoyaltyExpiry, t
       const findings = findingsOf.get(m.id) ?? [];
       const row = { m, programId: card.programId, programName: card.programName, programKind: card.programKind, defaultUnit };
       const marks = { due: due.has(m.id), findings, lateTransfer: late.has(m.id) };
-      return { ...row, ...marks, attention: marks.due || findings.length > 0 || marks.lateTransfer };
+      const unused = [...(unusedOf.get(m.id) ?? [])].sort(bySoonestExpiry);
+      return { ...row, ...marks, attention: marks.due || findings.length > 0 || marks.lateTransfer, unused };
     });
   });
 }
