@@ -6,9 +6,9 @@
 // Everything here arrives as server props with member numbers MASKED (`loadOverview`). Nothing is
 // fetched on render; each edit is a write in an event handler followed by `router.refresh()`.
 //
-// THE TAB AND THE FILTER ARE THE URL'S (`tab`, `filter`), passed through by the page as it read them,
-// so a reload and a `router.refresh()` after an edit land on the same view. An absent, empty,
-// repeated or unknown `tab` opens Balances; an unknown `filter` shows every row.
+// THE TAB IS THE URL'S (`tab`), passed through by the page as it read it, so a reload and a
+// `router.refresh()` after an edit land on the same tab. An absent, empty, repeated or unknown `tab`
+// opens Balances. (The Balances `filter` parameter was retired in P8-42i11; an old link shows every row.)
 //
 // BALANCES (the default) is one table with a row per membership (`TravelBalancesTable`). Nothing above
 // it is amber or counts anything beside the title (D3): the "needs a screenshot" box, the always-on
@@ -31,7 +31,7 @@ import type { LoyaltyRedemptions } from '@b8/contracts/loyalty';
 import type { LoyaltyStayCharges } from '@b8/contracts/loyalty';
 import type { LoyaltyTransfers } from '@b8/contracts/loyalty';
 import type { LoyaltyExpiry } from '@b8/contracts/loyalty';
-import { balanceFilter, travelTab, type QueryValue } from '@/lib/loyaltyBalancesView';
+import { travelTab, type QueryValue } from '@/lib/loyaltyBalancesView';
 import LoyaltyAddPanel from './LoyaltyAddPanel';
 import LoyaltyInstrumentList from './LoyaltyInstrumentList';
 import LoyaltyInboxPanel from './LoyaltyInboxPanel';
@@ -43,7 +43,7 @@ import LoyaltyTransfersSection from './LoyaltyTransfersSection';
 import TravelTabs from './TravelTabs';
 import TravelBalancesTable from './TravelBalancesTable';
 
-export default function TravelBoard({ overview, bookings, flights, redemptions, charges, transfers, expiry, tab, filter, today }: {
+export default function TravelBoard({ overview, bookings, flights, redemptions, charges, transfers, expiry, tab, today }: {
   overview: LoyaltyOverview;
   bookings?: LoyaltyBookings;
   flights?: LoyaltyFlights;
@@ -53,8 +53,6 @@ export default function TravelBoard({ overview, bookings, flights, redemptions, 
   expiry?: LoyaltyExpiry;
   /** The URL's `tab` as the page received it. */
   tab?: QueryValue;
-  /** The URL's `filter` as the page received it (Balances only). */
-  filter?: QueryValue;
   /** `YYYY-MM-DD`, for a test to fix the age words; the device's calendar day otherwise. */
   today?: string;
 }) {
@@ -77,7 +75,7 @@ export default function TravelBoard({ overview, bookings, flights, redemptions, 
       </div>
       <TravelTabs tab={open} />
       {open === 'balances' && (
-        <TravelBalancesTable overview={overview} expiry={expiry} transfers={transfers} filter={balanceFilter(filter)} today={today} />
+        <TravelBalancesTable overview={overview} expiry={expiry} transfers={transfers} today={today} />
       )}
       {open === 'trips' && (
         <div>

@@ -110,6 +110,7 @@ the item that justified it.
 | P8-42i8-travel-inline-balance | 42i (follow-up, [ITEM.md](tasks/P8-42i8-travel-inline-balance/ITEM.md)) | **G4** 2026-12-10 (owner request: click a balance to type a new one in place; Enter saves a typed reading dated today, Escape or blur cancels) | P8-42i7 (merged) | none |
 | P8-42i9-travel-kind-icons | 42i (follow-up, [ITEM.md](tasks/P8-42i9-travel-kind-icons/ITEM.md)) | **G4** 2026-12-10 (owner request: program-kind filter chips show an icon and count instead of the word; the word stays as a hidden label and tooltip) | P8-42i8 (merged) | none |
 | P8-42i10-travel-kind-icon-rows | 42i (follow-up, [ITEM.md](tasks/P8-42i10-travel-kind-icon-rows/ITEM.md)) | **G4** 2026-12-10 (owner request: the kind icon in front of each program name in the table; one shared icon mapping for chips and rows) | P8-42i9 (merged) | none |
+| P8-42i11-travel-no-filter-bar | 42i (follow-up, [ITEM.md](tasks/P8-42i11-travel-no-filter-bar/ITEM.md)) | **G4** 2026-12-10 (owner request: remove the Balances filter chips; the filter URL parameter is retired and old links show every row) | P8-42i10 (merged) | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

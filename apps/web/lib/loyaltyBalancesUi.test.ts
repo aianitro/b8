@@ -135,17 +135,6 @@ function rows(html: string): Map<number, string> {
   return new Map(at.map((m, i) => [Number(m[1]), html.slice(m.index, i + 1 < at.length ? at[i + 1].index : html.length)]));
 }
 const rowIds = (html: string) => [...html.matchAll(/data-membership-id="(\d+)"/g)].map((m) => Number(m[1]));
-/** A chip's text by its filter value, and whether it is the active one. */
-/**
- * A chip's text content (what a screen reader and `textContent` give: tags removed, nothing added; since
- * P8-42i9 a kind chip's word is a visually hidden span beside its icon), its href, whether it is active,
- * and its attributes and inner markup.
- */
-function chip(html: string, value: string): { text: string; href: string; active: boolean; attrs: string; inner: string } | null {
-  const m = html.match(new RegExp(`<a ([^>]*data-filter="${value}"[^>]*)>([\\s\\S]*?)</a>`));
-  if (!m) return null;
-  return { text: m[2].replace(/<[^>]+>/g, ''), href: m[1].match(/href="([^"]*)"/)?.[1] ?? '', active: /aria-current="true"/.test(m[1]), attrs: m[1], inner: m[2] };
-}
 const tabLinks = (html: string) => [...html.matchAll(/<a ([^>]*data-tab="([a-z]+)"[^>]*)>/g)].map((m) => ({ tab: m[2], attrs: m[1] }));
 /** The markup of the cells (everything before the row's expansion). */
 const cellsOf = (row: string) => row.slice(0, row.indexOf(' hidden=""'));
@@ -169,7 +158,7 @@ function kindLead(cell: string): { kind: string; hidden: boolean; word: string; 
 const expansionOf = (row: string) => row.slice(row.indexOf(' hidden=""'));
 
 describe('/travel as tabs and one balances table (P8-42i)', () => {
-  it('T42i-U2: the dot, the expiry words and the transfer tag come from the server alone; the chips count rows; nothing amber above the table', () => {
+  it('T42i-U2: the dot, the expiry words and the transfer tag come from the server alone; no filter bar; nothing amber above the table', () => {
     const html = render();
     const r = rows(html);
     expect([...r.keys()]).toEqual([A, B, C, D, F, E]);
@@ -211,35 +200,20 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     for (const word of ['overdue', 'received']) expect(html.slice(0, html.indexOf('data-membership-id')), word).not.toContain(word);
     expect(r.get(F)!).not.toMatch(/overdue|received/);
 
-    // (g) The chips: All, one per kind present, Needs attention counting marked ROWS (A, D, E, F; A has three marks).
-    expect(chip(html, 'all')?.text).toBe('All 6');
-    expect(chip(html, 'hotel')?.text).toBe('Hotels 2');
-    expect(chip(html, 'airline')?.text).toBe('Airlines 2');
-    expect(chip(html, 'card_currency')?.text).toBe('Card points 2');
-    for (const absent of ['travel_cash', 'car', 'other']) expect(chip(html, absent), absent).toBeNull();
-    expect(chip(html, 'attention')?.text).toBe('Needs attention 4');
-    // P8-42i9: a kind chip shows an icon and its count; the word is a visually hidden label and the
-    // chip's title, so its text content is still `<Label> <count>`. All and Needs attention keep words.
-    for (const [value, label, n] of [['hotel', 'Hotels', 2], ['airline', 'Airlines', 2], ['card_currency', 'Card points', 2]] as const) {
-      const c = chip(html, value)!;
-      expect(c.attrs, value).toContain(`title="${label}"`);
-      expect(c.inner, value).toMatch(/^<svg [^>]*aria-hidden="true"/);
-      expect(c.inner, value).toContain(`<span class="sr-only">${label}</span><span> ${n}</span>`);
-      expect(c.inner.replace(/<svg[\s\S]*?<\/svg>/, '').replace(/<span class="sr-only">[^<]*<\/span>/, '').replace(/<[^>]+>/g, '').trim(), `${value}: only the count is visible`).toBe(String(n));
-    }
-    for (const value of ['all', 'attention']) {
-      expect(chip(html, value)!.inner, value).not.toContain('<svg');
-      expect(chip(html, value)!.inner, value).not.toContain('sr-only');
-    }
-    expect(html).not.toContain('Needs attention:');
-    // No marks at all: the chip is still drawn, with 0; All still counts.
+    // (g) P8-42i11: no filter bar. No chip of any kind is drawn (removed: the All/kind/Needs attention
+    // text and counts, the P8-42i9 icon chips, the zero-count chip and the unchanged-count-on-another-day
+    // checks); the marks stay on the rows and feed no count.
+    expect(html).not.toContain('data-filter');
+    expect(html).not.toContain('Filter memberships');
+    expect(html).not.toContain('Needs attention');
+    expect(html).not.toMatch(/>All \d/);
     const quiet = render({ overview: overviewWith([]), expiry: { findings: [], hasMore: false, rules: [] }, transfers: { transfers: [], hasMore: false } });
-    expect(chip(quiet, 'attention')?.text).toBe('Needs attention 0');
-    expect(chip(quiet, 'all')?.text).toBe('All 6');
-    // A different day changes the age words and no count.
+    expect(quiet).not.toContain('data-filter');
+    expect(quiet).not.toContain('data-attention');
+    // A different day changes the age words and no mark.
     const later = render({ today: '2029-01-01' });
-    expect(chip(later, 'attention')?.text).toBe('Needs attention 4');
     expect(occurrences(later, 'data-attention="screenshot"')).toBe(2);
+    expect(occurrences(later, 'data-attention="expiry"')).toBe(occurrences(html, 'data-attention="expiry"'));
 
     // (h) Nothing amber, and no mark, before the first row.
     const top = html.slice(0, html.indexOf('data-membership-id'));
@@ -252,7 +226,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(occurrences(html, 'Showing the soonest findings only.')).toBe(0);
   });
 
-  it('T42i-U3: tabs and filter from the URL, the groups and their first rows, one row per membership, the cells', () => {
+  it('T42i-U3: the tab from the URL and a retired filter, the groups and their first rows, one row per membership, the cells', () => {
     // (a) Every unusable tab value opens Balances, with aria-current on its link alone.
     for (const tab of [undefined, '', 'elite', 'Trips', ['trips', 'inbox']]) {
       const html = render(tab === undefined ? {} : { tab });
@@ -304,35 +278,23 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
       }
     }
 
-    // (c) A filter shows its rows only; the chips keep their unfiltered counts; the first visible row is marked.
-    const hotels = render({ filter: 'hotel' });
-    expect(rowIds(hotels)).toEqual([A, B]);
-    expect(chip(hotels, 'all')?.text).toBe('All 6');
-    expect(chip(hotels, 'attention')?.text).toBe('Needs attention 4');
-    expect(chip(hotels, 'hotel')?.active).toBe(true);
-    expect(chip(hotels, 'all')?.active).toBe(false);
-    const attention = render({ filter: 'attention' });
-    expect(rowIds(attention)).toEqual([A, D, F, E]);
-    // D is the airline's second membership, and the first VISIBLE one: it carries the marker and the name.
-    expect(rows(attention).get(D)!).toMatch(/^<div data-membership-id="22" data-group-first="true"/);
-    expect(occurrences(programCells(attention), 'ZQ42I Wings')).toBe(1);
-    // A2: on the phone every row's line one names its program, the filtered group's first visible row
-    // (D) and a non-first member (E) included.
-    expect([A, D, F, E].map((id) => phoneProgram(rows(attention).get(id)!))).toEqual(['ZQ42I Harbour Hotels', 'ZQ42I Wings', 'ZQ42I Bank Points', 'ZQ42I Bank Points']);
-    expect(occurrences(attention, 'data-group-first="true"')).toBe(3);
-    expect(rows(attention).get(E)!).not.toContain('data-group-first');
-    // A filter with nothing to show: one sentence, no row, the chips still there.
+    // (c) P8-42i11: the `filter` parameter is retired. Every old filter value, a known kind, `attention`,
+    // an unknown or a repeated one, renders every row with no empty-state sentence and no chip (removed:
+    // the filtered row sets, the active-chip and unfiltered-count checks, the group-first-under-a-filter
+    // checks, `Nothing matches this filter.`, and the chip hrefs).
+    for (const filter of ['hotel', 'attention', 'card_currency', 'elite', 'Hotel', ['hotel', 'car']]) {
+      const h = render({ filter });
+      expect(rowIds(h), String(filter)).toEqual([A, B, C, D, F, E]);
+      expect(h, String(filter)).not.toContain('Nothing matches this filter.');
+      expect(h, String(filter)).not.toContain('data-filter');
+      expect(occurrences(h, 'data-group-first="true"'), String(filter)).toBe(3);
+    }
+    // A household whose only programs are not hotels: every row, still no empty-state sentence.
     const noHotel = render({ overview: overviewWith([], CARDS.slice(1)), filter: 'hotel' });
-    expect(rowIds(noHotel)).toEqual([]);
-    expect(noHotel).toContain('Nothing matches this filter.');
-    expect(chip(noHotel, 'all')?.text).toBe('All 4');
-    // An unknown or repeated filter shows every row.
-    for (const filter of ['elite', 'Hotel', ['hotel', 'car']]) expect(rowIds(render({ filter })), String(filter)).toEqual([A, B, C, D, F, E]);
-    // The chip and tab hrefs are the exact strings, and the filter never rides on a tab link.
-    expect(chip(html0(), 'all')?.href).toBe('/travel?tab=balances');
-    expect(chip(html0(), 'card_currency')?.href).toBe('/travel?tab=balances&amp;filter=card_currency');
-    expect(chip(html0(), 'attention')?.href).toBe('/travel?tab=balances&amp;filter=attention');
-    expect(tabLinks(hotels).some((t) => t.attrs.includes('filter'))).toBe(false);
+    expect(rowIds(noHotel)).toEqual([C, D, F, E]);
+    expect(noHotel).not.toContain('Nothing matches this filter.');
+    // The tab links carry no filter.
+    expect(tabLinks(html0()).some((t) => t.attrs.includes('filter'))).toBe(false);
 
     // (d) Grouping: each program's name once, on its group's first row, in the order of the cards.
     const all = html0();
@@ -369,10 +331,9 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
       if ([A, C, F].includes(id)) expect(kindLead(desk![1]), `desktop ${id}`).toEqual({ kind: KIND_OF[id][0], hidden: true, word: KIND_OF[id][1], name: phoneProgram(row) });
       else expect(desk, `desktop ${id}`).toBeNull();
     }
-    // The chips draw the same icons from the same mapping (P8-42i9 markup unchanged).
-    expect(chip(all, 'hotel')!.inner).toMatch(/^<svg [^>]*lucide-hotel/);
+    // The icons are the shared mapping's (the chips that also used it are gone since P8-42i11).
     expect(phoneProgram(r.get(A)!)).toBe('ZQ42I Harbour Hotels');
-    expect(row0Svg(r.get(A)!)).toBe(row0Svg(chip(all, 'hotel')!.inner));
+    expect([A, C, F].map((id) => row0Svg(cellsOf(r.get(id)!).slice(cellsOf(r.get(id)!).indexOf('data-cell="program"'))))).toEqual(['lucide-hotel', 'lucide-plane', 'lucide-credit-card']);
 
     // (e) Exactly one row element per membership.
     expect(rowIds(all)).toEqual([A, B, C, D, F, E]);
@@ -421,7 +382,8 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(page).not.toMatch(/^'use client'/);
     expect(page).toMatch(/export default async function TravelPage\(\{ searchParams \}: PageProps = \{\}\)/);
     expect(page).toMatch(/const params = \(await searchParams\) \?\? \{\};/);
-    expect(page).toMatch(/tab=\{params\.tab\} filter=\{params\.filter\}/);
+    expect(page).toMatch(/tab=\{params\.tab\} \/>/);
+    expect(page).not.toContain('params.filter');
     expect(page).not.toMatch(/loadElite/);
 
     // (i) The title and the subtitle are unchanged.

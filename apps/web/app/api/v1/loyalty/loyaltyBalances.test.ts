@@ -183,10 +183,12 @@ describe('the /travel balances table on the real loaders (P8-42i)', () => {
     expect(rows(html).get(lapse)!).toMatch(/membership lapses in \d+ days? without activity/);
     // The tag only on the eleven-day transfer's row.
     expect([...marks].filter(([, k]) => k.includes('transfer')).map(([id]) => id)).toEqual([inst]);
-    // The chip counts distinct marked rows.
+    // P8-42i11: no filter bar, so the marks feed no chip count (removed: the `Needs attention <n>` chip
+    // equal to the distinct marked rows); the marks themselves are asserted on the rows above.
     const marked = [...marks.values()].filter((k) => k.length > 0).length;
-    expect(html).toMatch(new RegExp(`data-filter="attention"[^>]*>Needs attention ${marked}</a>`));
     expect(marked).toBeGreaterThanOrEqual(3);
+    expect(html).not.toContain('data-filter');
+    expect(html).not.toContain('Needs attention');
 
     // The page with no props at all renders the same Balances table.
     const bare = await page();

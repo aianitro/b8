@@ -55,9 +55,10 @@ import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';
 // `numeric-only` and both users see the same section. This page still reads no ledger table itself.
 //
 // P8-42i: four tabs (Balances, Trips, Certificates, Inbox), and the open one is the URL's `tab`, with
-// the Balances filter in `filter`. `searchParams` is a promise in this Next version and is awaited
-// here; the raw values (a string, an array when a key is repeated, or absent) are handed to the board,
-// which accepts only an exact known value and falls back to Balances and to all rows otherwise. The
+// no other parameter (the Balances `filter` was retired in P8-42i11). `searchParams` is a promise in
+// this Next version and is awaited here; the raw `tab` value (a string, an array when the key is
+// repeated, or absent) is handed to the board, which accepts only an exact known value and falls back
+// to Balances otherwise. The
 // page also renders when called with no props at all, as Balances. Every payload is still loaded
 // whatever the tab, so a tab switch is a plain navigation and no loader a tab needs can be skipped.
 type PageProps = { searchParams?: Promise<Record<string, string | string[] | undefined>> };
@@ -68,5 +69,5 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
     loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadStayCharges(), loadTransfers(),
     loadLoyaltyExpiry(),
   ]);
-  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} charges={charges} transfers={transfers} expiry={expiry} tab={params.tab} filter={params.filter} />;
+  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} charges={charges} transfers={transfers} expiry={expiry} tab={params.tab} />;
 }

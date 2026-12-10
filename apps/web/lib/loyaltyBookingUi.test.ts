@@ -116,7 +116,7 @@ describe('the Hotel stays section (P8-42e1)', () => {
 
     const page = read('app/travel/page.tsx');
     expect(page).toMatch(/import \{ loadBookings \} from '@\/lib\/loyaltyBookingStore';/);
-    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} tab=\{params\.tab\} filter=\{params\.filter\} \/>/);
+    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} tab=\{params\.tab\} \/>/);
     expect(page).not.toMatch(/@\/lib\/db|raw_mail/);
     expect(read('components/TravelBoard.tsx')).toMatch(/bookings\?: LoyaltyBookings/);
   });

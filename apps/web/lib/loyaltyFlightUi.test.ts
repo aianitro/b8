@@ -164,7 +164,7 @@ describe('the Flights section (P8-42e1b)', () => {
 
     const page = read('app/travel/page.tsx');
     expect(page).toMatch(/import \{ loadFlights \} from '@\/lib\/loyaltyFlightStore';/);
-    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} tab=\{params\.tab\} filter=\{params\.filter\} \/>/);
+    expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} tab=\{params\.tab\} \/>/);
     expect(page).not.toMatch(/@\/lib\/db|raw_mail/);
     const board = read('components/TravelBoard.tsx');
     expect(board).toMatch(/flights\?: LoyaltyFlights/);
