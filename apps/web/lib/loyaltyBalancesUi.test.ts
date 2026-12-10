@@ -146,7 +146,7 @@ const cellsOf = (row: string) => row.slice(0, row.indexOf(' hidden=""'));
 /** The desktop Program column's cells (drawn on a group's first visible row only), joined. */
 const programCells = (html: string) => [...html.matchAll(/<div data-cell="program"[^>]*>([\s\S]*?)<\/div><div data-cell="phone-program"/g)].map((m) => m[1]).join('|');
 /** A row's phone line-one program name (A2: on every row below the table breakpoint). */
-const phoneProgram = (row: string) => row.match(/<div data-cell="phone-program" class="[^"]*\bsm:hidden\b[^"]*">([^<]*)<\/div>/)?.[1] ?? null;
+const phoneProgram = (row: string) => row.match(/<div data-cell="phone-program" title="[^"]*" class="[^"]*\bsm:hidden\b[^"]*">([^<]*)<\/div>/)?.[1] ?? null;
 /** The markup of the row's expansion. */
 const expansionOf = (row: string) => row.slice(row.indexOf(' hidden=""'));
 
@@ -322,7 +322,11 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect([A, C, F].map((id) => r.get(id)!.includes('data-group-first="true"'))).toEqual([true, true, true]);
     expect([B, D, E].map((id) => r.get(id)!.includes('data-group-first'))).toEqual([false, false, false]);
     expect(r.get(A)!.indexOf('ZQ42I Harbour Hotels')).toBeGreaterThan(-1);
-    expect(r.get(A)!).toContain('>hotel<');
+    // P8-42i7: no kind subtitle and no letter avatar in the row (the kind chips say it); the program cell
+    // is the name alone, truncated by CSS, with the full name in its `title`.
+    expect(cellsOf(r.get(A)!)).not.toContain('>hotel<');
+    expect(cellsOf(r.get(A)!)).not.toContain('rounded-full bg-gray-100');
+    expect(cellsOf(r.get(A)!)).toContain('<div data-cell="program" title="ZQ42I Harbour Hotels" class="hidden min-w-0 truncate font-medium text-gray-900 sm:col-start-1 sm:row-start-1 sm:block">ZQ42I Harbour Hotels</div>');
 
     // (e) Exactly one row element per membership.
     expect(rowIds(all)).toEqual([A, B, C, D, F, E]);
@@ -347,8 +351,14 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     // wrap or share a column (a string render cannot measure; the browser run in EVIDENCE.md does).
     expect(textOf(cellsOf(r.get(B)!))).toContain('1,234,567 points');
     expect(r.get(B)!).toMatch(/<div data-cell="balance" class="[^"]*\bwhitespace-nowrap\b/);
-    expect(r.get(B)!).toMatch(/<div data-cell="updated" class="[^"]*\bsm:whitespace-nowrap\b/);
-    expect(r.get(B)!).toMatch(/sm:grid-cols-\[minmax\(0,[0-9.]+fr\)_minmax\(0,1fr\)_minmax\(9\.5rem,[^_]*\)_minmax\(7\.5rem,/);
+    expect(r.get(B)!).toMatch(/<div data-cell="updated" class="[^"]*(?<![:\w-])whitespace-nowrap\b/);
+    expect(r.get(B)!).toMatch(/sm:grid-cols-\[minmax\(0,[0-9.]+fr\)_minmax\([0-9.]+rem,[0-9.]+fr\)_minmax\(9\.5rem,[^_]*\)_minmax\(7\.5rem,/);
+    // P8-42i7 A1: Expires has the largest share of the grid (2.2fr against Program's 1.4fr and Tier's
+    // 0.6fr), its text is `text-xs` from `sm` up, and the page container is `max-w-7xl`, so the longest
+    // finding phrase fits on one line at a laptop width (measured in EVIDENCE.md).
+    expect(r.get(B)!).toContain('sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem_2rem]');
+    expect(r.get(A)!).toMatch(/<div class="[^"]*\bsm:col-start-6\b[^"]*\bsm:text-xs\b[^"]*"><span data-attention="expiry"/);
+    expect(html0()).toMatch(/^<div class="p-4 sm:p-8 max-w-7xl mx-auto">/);
     expect(textOf(cellsOf(r.get(A)!))).toContain('ZQ42I Gold');
     expect(textOf(cellsOf(r.get(A)!))).toContain('ZQ42I Travel Card');
     expect(textOf(cellsOf(r.get(B)!))).toMatch(/ZQ42I Ben .*—/); // no tier, no card: dashes
@@ -402,25 +412,38 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     const COPY = 'aria-label="Copy the member number"';
     expect(cellsOf(r.get(A)!)).toMatch(/<span data-cell="number"[^>]*><span class="font-mono[^"]*">••••0042<\/span><button[^>]*aria-label="Copy the member number"/);
     expect(occurrences(cellsOf(r.get(A)!), COPY)).toBe(1);
-    // A1: below `sm` the number group is its own line under line two, which keeps member · tier · age.
-    // The Member cell is `display: contents` on the phone (its name leads line two's flex box), the group
-    // is a full-width flex item ordered after line two's items (`order-1 basis-full`), and the attention
-    // note comes after it (`order-2`); from `sm` up the cell is a block with the group under the name.
+    // P8-42i7 (superseding 42i5 A1): the number group is inside the Member cell, beside the name, at
+    // every width; on the phone the Member cell, the tier and the age make line two, one line that never
+    // wraps (`whitespace-nowrap overflow-hidden`), and an attention note is the only thing below it.
     const classOf = (html: string, re: RegExp) => (html.match(re)?.[1] ?? '').split(' ');
-    const memberCell = classOf(cellsOf(r.get(A)!), /<div class="([^"]*)"><span class="min-w-0 break-words">ZQ42I Ana<\/span>/);
-    expect(memberCell).toEqual(expect.arrayContaining(['contents', 'sm:block', 'sm:col-start-2']));
+    const memberCell = cellsOf(r.get(A)!).match(/<div data-cell="member" class="([^"]*)">([\s\S]*?)<\/div><div/);
+    expect(memberCell, 'the Member cell').not.toBeNull();
+    expect(memberCell![1].split(' ')).toEqual(expect.arrayContaining(['flex', 'min-w-0', 'sm:col-start-2']));
+    expect(memberCell![1]).not.toMatch(/\bshrink-/);
+    expect(memberCell![2]).toMatch(/^<span class="[^"]*\btruncate\b[^"]*" title="ZQ42I Ana">ZQ42I Ana<\/span><span data-cell="number"/);
     const group = classOf(cellsOf(r.get(A)!), /<span data-cell="number" class="([^"]*)"/);
-    expect(group).toEqual(expect.arrayContaining(['order-1', 'basis-full', 'flex', 'sm:order-none']));
-    for (const id of [A, F, E]) {
-      const note = classOf(cellsOf(r.get(id)!), /<div class="([^"]*\bsm:col-start-6\b[^"]*)"/);
-      expect(note, `note of ${id}`).toEqual(expect.arrayContaining(['order-2', 'basis-full']));
-    }
-    // Line two's own items (tier, age) carry no order, so they stay ahead of the number line.
-    for (const cls of ['sm:col-start-5', 'sm:col-start-4']) {
-      const item = classOf(cellsOf(r.get(A)!), new RegExp(`<div[^>]*class="([^"]*\\b${cls}\\b[^"]*)"`));
-      expect(item, cls).toContain(cls);
-      expect(item.some((c) => /^order-/.test(c)), cls).toBe(false);
-    }
+    expect(group).toContain('shrink-0');
+    for (const c of group) expect(c, 'the number group takes no line of its own').not.toMatch(/^(basis-full|order-|block$)/);
+    const lineTwo = cellsOf(r.get(A)!).match(/<div data-line="two" class="([^"]*)">([\s\S]*?)<\/div><\/div><div class="[^"]*sm:col-start-6/);
+    expect(lineTwo, 'line two holds member, tier and age, and the note follows it').not.toBeNull();
+    expect(lineTwo![1].split(' ')).toEqual(expect.arrayContaining(['whitespace-nowrap', 'overflow-hidden', 'sm:contents']));
+    expect(lineTwo![2]).toContain('data-cell="member"');
+    expect(lineTwo![2]).toContain('data-cell="updated"');
+    expect(lineTwo![2]).toContain('>ZQ42I Gold<');
+    expect(lineTwo![2]).not.toContain('data-attention="expiry"');
+    // The tier gives way first: a zero basis that grows only into the room left, capped at its own width,
+    // so it truncates before the Member cell (which keeps the default shrink) is touched.
+    expect(classOf(cellsOf(r.get(A)!), /<div class="([^"]*\bsm:col-start-5\b[^"]*)"/)).toEqual(expect.arrayContaining(['truncate', 'flex-1', 'basis-0', 'max-w-fit', 'min-w-0']));
+    // The copy control is an icon: no visible text, the label unchanged, a hidden live region for `Copied`.
+    const copyButton = cellsOf(r.get(A)!).match(/<button type="button" aria-label="Copy the member number"[^>]*>([\s\S]*?)<\/button>/);
+    expect(copyButton).not.toBeNull();
+    expect(textOf(copyButton![1])).toBe('');
+    expect(copyButton![1]).toContain('<span class="sr-only" aria-live="polite"></span>');
+    expect(textOf(cellsOf(r.get(A)!))).not.toMatch(/\bCopy\b/);
+    // One line per cell: the Expires phrase is truncated by CSS only (on the phone too, where the note is
+    // the one possible third line), its full text in the DOM and in a `title`.
+    expect(cellsOf(r.get(A)!)).toContain('<span data-attention="expiry" title="a certificate or credit expires in 3 days" class="block truncate text-amber-700">a certificate or credit expires in 3 days</span>');
+    expect(cellsOf(r.get(F)!)).toMatch(/<span data-attention="transfer" title="Transfer past its usual delay" class="[^"]*\btruncate\b[^"]*">Transfer past its usual delay<\/span>/);
     for (const [id, row] of r) {
       expect(occurrences(expansionOf(row), COPY), `copy in ${id}'s expansion`).toBe(0);
       if (id === A) continue;

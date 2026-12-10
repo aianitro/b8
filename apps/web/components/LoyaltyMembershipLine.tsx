@@ -3,11 +3,12 @@
 // Loyalty (P8-42a; a table row since P8-42i) — one membership on /travel: one row of the Balances
 // table, with its expansion inside the row element.
 //
-// ONE GRID, TWO SHAPES. From the `sm` width up the row is a table line: Program (avatar letter, name
-// and kind, on the group's first visible row only), Member, Balance, Updated, Tier, Expires, then the
-// actions: the card icon (on every row since P8-42i4), the screenshot button and the expand toggle. Below it the same cells are placed in two lines: the
-// program's name beside the balance, then member · tier · age, an attention note under them, with the
-// two buttons on the right. Every mark and the screenshot control exist once per row whatever the
+// ONE GRID, TWO SHAPES. From the `sm` width up the row is ONE table line (P8-42i7): Program (the name
+// only, on the group's first visible row, truncated with its full text in `title`), Member (name, masked
+// number, icon-only copy), Balance, Updated, Tier, Expires (one line, truncated, full phrase in the DOM
+// and in `title`), then the action icons. Below `sm` the same cells make two lines: the program's name
+// beside the balance, then member · number · tier · age on one line that never wraps, with an attention
+// note as the only possible third line and the action icons on the right. Every mark and the screenshot control exist once per row whatever the
 // width; the phone line two is the desktop cells re-placed (its wrapper is `display: contents` from
 // `sm` up), never a second copy.
 //
@@ -25,8 +26,8 @@
 // the Updated cell is a display of two dates and decides nothing.
 //
 // THE MEMBER NUMBER IS IN THE ROW, MASKED (P8-42i5, owner decision D1), with its one copy control, so it
-// can be read and copied without opening the row: under the member's name from `sm` up, and on a line of
-// its own under line two on the phone (amendment A1), so line two stays member · tier · age. Only the mask is ever in the page; the copy control fetches the full number on tap
+// can be read and copied without opening the row: beside the member's name, on the same line, at every
+// width (P8-42i7, superseding 42i5's own line for it). Only the mask is ever in the page; the copy control fetches the full number on tap
 // (`LoyaltyCopyNumber`, the one file that names that route) and puts it straight on the clipboard. A
 // membership with no number shows nothing here. Editing and the confirmed removal stay in the opened
 // row (`LoyaltyMembershipDetails`).
@@ -46,7 +47,6 @@ import LoyaltyRowExpansion from './LoyaltyRowExpansion';
 import LoyaltyCardPopup from './LoyaltyCardPopup';
 import LoyaltyCopyNumber from './LoyaltyCopyNumber';
 import LoyaltyCertificatePopup from './LoyaltyCertificatePopup';
-import { KIND_LABEL } from './LoyaltyProgramEdit';
 
 /**
  * The table's columns from `sm` up; the header row in `TravelBalancesTable` uses the same template.
@@ -60,12 +60,22 @@ import { KIND_LABEL } from './LoyaltyProgramEdit';
  * longest age (`13 months ago`, or the as-of date before the device's day is known) and the dot. Both
  * cells are also `nowrap`, so the gap between them is always the grid's column gap.
  *
+ * THE MEMBER COLUMN HAS A FLOOR TOO (P8-42i7): it holds the name, the masked number and the 28 px copy
+ * control on one line, and the number never truncates, so below 9.5rem the name had no room at all
+ * (measured: 85 px for the cell, 0 px for the name). Program gave up the share it needed.
+ *
  * NO CARD COLUMN (P8-42i3, owner decision D1). The card is an icon in the actions instead, and the width
  * the column held went to Program, so a two-word program name fits on one line at a laptop width.
  * Since P8-42i4 every row has the icon (highlighted when a card is linked); every row without a
  * certificate icon (below) uses this template, phone included.
  */
-const DESKTOP_GRID = 'sm:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_2rem_2rem_2rem_2rem] gap-x-3';
+//
+// EXPIRES GETS THE LARGEST SHARE (P8-42i7 amendment A1). The /travel container is `max-w-7xl` and the
+// Expires text is `text-xs` from `sm` up, so at a laptop width with the sidebar open (1470 px) the
+// longest finding phrase (the inactivity one at a two-digit day count, measured 255 px at
+// `text-xs`) and the transfer tag fit untruncated, and a two-word program name keeps its room. Below
+// that width the phrase truncates (full text in the DOM and its `title`).
+const DESKTOP_GRID = 'sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem_2rem] gap-x-3';
 export const ROW_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem] ${DESKTOP_GRID}`;
 /**
  * THE CERTIFICATE ICON (P8-42i6) takes a fourth 2rem action slot, left of the card icon. From `sm` up
@@ -102,56 +112,56 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
   // too long to share one.
   const phoneItems = [true, m.tier !== null, true];
   const sepAt = (i: number) => (phoneItems.slice(0, i).some(Boolean) ? SEP : '');
-  const member = <span className="min-w-0 break-words">{m.memberDisplayName}</span>;
+  const member = <span className="min-w-0 truncate" title={m.memberDisplayName}>{m.memberDisplayName}</span>;
 
   return (
-    <div data-membership-id={m.id} data-group-first={first ? 'true' : undefined} className={`border-b border-gray-100 ${first ? 'mt-1' : ''}`}>
-      <div className={`${certs ? CERT_GRID : ROW_GRID} items-center py-2 text-sm`}>
+    <div data-membership-id={m.id} data-group-first={first ? 'true' : undefined} className={`border-b border-gray-100 ${first ? 'border-t border-t-gray-200' : ''}`}>
+      <div className={`${certs ? CERT_GRID : ROW_GRID} items-center py-2 text-sm sm:py-1.5`}>
         {first && (
-          <div data-cell="program" className="hidden min-w-0 items-center gap-2 sm:col-start-1 sm:row-start-1 sm:flex">
-            <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-gray-100 text-xs font-semibold text-gray-600">{row.programName.slice(0, 1)}</span>
-            <span className="min-w-0">
-              <span className="block font-medium text-gray-900 break-words">{row.programName}</span>
-              <span className="block text-xs text-gray-400">{KIND_LABEL[row.programKind]}</span>
-            </span>
-          </div>
+          <div data-cell="program" title={row.programName} className="hidden min-w-0 truncate font-medium text-gray-900 sm:col-start-1 sm:row-start-1 sm:block">{row.programName}</div>
         )}
-        <div data-cell="phone-program" className="col-start-1 row-start-1 min-w-0 font-medium text-gray-900 break-words sm:hidden">{row.programName}</div>
+        <div data-cell="phone-program" title={row.programName} className="col-start-1 row-start-1 min-w-0 truncate font-medium text-gray-900 sm:hidden">{row.programName}</div>
         <div data-cell="balance" className="col-start-2 row-start-1 whitespace-nowrap text-right sm:col-start-3 sm:row-start-1">
           {m.balance === null
             ? <span className="font-mono text-gray-400">—</span>
             : <span className="font-mono font-semibold text-gray-900 whitespace-nowrap">{formatBalance(m.balance, m.unit)}</span>}
         </div>
-        <div className="col-start-1 col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-gray-500 sm:contents sm:text-sm">
-          {/* Below `sm` this cell is `display: contents`, so the name and the number group are items of
-              line two's flex box: the name leads line two, and the number group (`order-1 basis-full`)
-              takes its own line under it, before any attention note (`order-2`). From `sm` up it is
-              the Member cell, the number group a block under the name. (P8-42i5 amendment A1.) */}
-          <div className="contents sm:col-start-2 sm:row-start-1 sm:block sm:min-w-0 sm:text-gray-700">
-            {member}
-            {m.memberNumberMasked !== null && (
-              <span data-cell="number" className="order-1 flex basis-full items-center gap-0.5 sm:order-none">
-                <span className="font-mono text-xs text-gray-400">{m.memberNumberMasked}</span>
-                <LoyaltyCopyNumber membershipId={m.id} />
-              </span>
-            )}
+        <div className="col-start-1 col-span-2 row-start-2 flex min-w-0 flex-wrap items-center text-xs text-gray-500 sm:contents sm:text-sm">
+          {/* Line two on the phone (P8-42i7 D2): one line, never wrapping. The tier gives way first:
+              it has a zero basis and grows only into the room left (`flex-1 basis-0`, capped at its own
+              width by `max-w-fit`), so it is truncated before anything else is touched and vanishes when
+              there is no room. Only then does the Member cell shrink, truncating the name; the number,
+              its copy control and the age keep their width. (Weighted shrink factors did not work: a
+              tier shrinking a thousand times faster still took a sub-pixel off the name, which then
+              showed an ellipsis.) From `sm` up both wrappers are `display: contents`, so each cell is a grid
+              item of the table line. */}
+          <div data-line="two" className="flex min-w-0 basis-full items-center gap-x-1 overflow-hidden whitespace-nowrap sm:contents">
+            <div data-cell="member" className="flex min-w-0 items-center gap-1 sm:col-start-2 sm:row-start-1 sm:text-gray-700">
+              {member}
+              {m.memberNumberMasked !== null && (
+                <span data-cell="number" className={`flex shrink-0 items-center gap-0.5 ${SEP}`}>
+                  <span className="font-mono text-xs text-gray-400">{m.memberNumberMasked}</span>
+                  <LoyaltyCopyNumber membershipId={m.id} iconOnly />
+                </span>
+              )}
+            </div>
+            <div className={`${m.tier === null ? 'hidden sm:block' : ''} min-w-0 max-w-fit flex-1 basis-0 truncate sm:max-w-none sm:col-start-5 sm:row-start-1 ${sepAt(1)}`}>
+              {m.tier ?? <span className="text-gray-400">—</span>}
+            </div>
+            <div data-cell="updated" className={`shrink-0 whitespace-nowrap sm:col-start-4 sm:row-start-1 ${sepAt(2)}`}>
+              <span className={m.asOf === null ? 'text-gray-400' : ''}>{updatedText(m.asOf, today)}</span>
+              {row.due && (
+                <span data-attention="screenshot" role="img" aria-label="Balance needs a screenshot" title="Balance needs a screenshot"
+                  className="ml-1 inline-block size-2 shrink-0 rounded-full bg-amber-500 align-middle" />
+              )}
+            </div>
           </div>
-          <div className={`${m.tier === null ? 'hidden sm:block' : ''} min-w-0 break-words sm:col-start-5 sm:row-start-1 ${sepAt(1)}`}>
-            {m.tier ?? <span className="text-gray-400">—</span>}
-          </div>
-          <div data-cell="updated" className={`min-w-0 sm:col-start-4 sm:row-start-1 sm:whitespace-nowrap ${sepAt(2)}`}>
-            <span className={m.asOf === null ? 'text-gray-400' : ''}>{updatedText(m.asOf, today)}</span>
-            {row.due && (
-              <span data-attention="screenshot" role="img" aria-label="Balance needs a screenshot" title="Balance needs a screenshot"
-                className="ml-1 inline-block size-2 shrink-0 rounded-full bg-amber-500 align-middle" />
-            )}
-          </div>
-          <div className={`${marked ? '' : 'hidden sm:block'} order-2 min-w-0 basis-full sm:order-none sm:col-start-6 sm:row-start-1`}>
+          <div className={`${marked ? '' : 'hidden sm:block'} mt-0.5 min-w-0 basis-full sm:mt-0 sm:col-start-6 sm:row-start-1 sm:text-xs`}>
             {row.findings.map((f, i) => (
-              <span key={i} data-attention="expiry" className="block text-amber-700 break-words">{findingPhrase(f)}</span>
+              <span key={i} data-attention="expiry" title={findingPhrase(f)} className="block truncate text-amber-700">{findingPhrase(f)}</span>
             ))}
             {row.lateTransfer && (
-              <span data-attention="transfer" className="inline-block rounded-full bg-amber-50 px-2 text-xs font-medium text-amber-700">Transfer past its usual delay</span>
+              <span data-attention="transfer" title="Transfer past its usual delay" className="inline-block max-w-full truncate whitespace-nowrap rounded-full bg-amber-50 px-2 align-middle text-xs font-medium text-amber-700">Transfer past its usual delay</span>
             )}
             {!marked && <span className="text-gray-400">—</span>}
           </div>
