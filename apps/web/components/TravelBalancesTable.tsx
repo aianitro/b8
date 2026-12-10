@@ -32,9 +32,6 @@ export default function TravelBalancesTable({ overview, expiry, transfers, today
   const day = today ?? deviceDay;
   const rows = balanceRows(overview, expiry, transfers);
   const groups = groupRows(rows);
-  const programOf = new Map(overview.programs.map((p) => [p.id, p]));
-  const monthsOf = new Map((expiry?.rules ?? []).map((r) => [r.programId, r.months]));
-  const fromMail = new Map(overview.inboxRead.fromMail.map((f) => [f.membershipId, f]));
   // "Link a card" (P8-42b) offers the server's credit cards less the ones a membership already holds.
   const taken = new Set(rows.map((r) => r.m.cardAccountId));
   const cardChoices = overview.cardAccounts.filter((a) => !taken.has(a.id));
@@ -50,8 +47,7 @@ export default function TravelBalancesTable({ overview, expiry, transfers, today
             <span>Tier</span><span>Expires</span>
           </div>
           {groups.map((group) => group.map((row, i) => (
-            <LoyaltyMembershipLine key={row.m.id} row={row} first={i === 0} today={day} program={programOf.get(row.programId)}
-              cardChoices={cardChoices} fromMail={fromMail.get(row.m.id)} ruleMonths={expiry ? (monthsOf.get(row.programId) ?? null) : undefined} />
+            <LoyaltyMembershipLine key={row.m.id} row={row} first={i === 0} today={day} cardChoices={cardChoices} />
           )))}
         </div>
       )}

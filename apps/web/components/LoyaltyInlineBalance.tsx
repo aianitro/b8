@@ -5,11 +5,11 @@
 // current balance as the server stores it (plain digits, no group separators; a cash balance keeps its
 // two decimals), focused and selected. A membership with no reading opens it empty.
 //
-// SAVING IS ENTERING A NEW READING, exactly as `LoyaltyBalanceEditor` does: a POST of a typed
-// observation to the membership's observations route, with the text as typed, the membership's own
-// unit (the program's default only when it has none), and the device's calendar day as the as-of date
-// (`localIsoDate`). Nothing is edited in place in the database; the history stays append-only. For a
-// back-dated reading or a different unit, the opened row keeps `Enter a new balance`.
+// SAVING IS ENTERING A NEW READING: a POST of a typed observation to the membership's observations
+// route, with the text as typed, the membership's own unit (the program's default only when it has
+// none), and the device's calendar day as the as-of date (`localIsoDate`). Nothing is edited in place in
+// the database; the history stays append-only. (The back-dated form that sat in the opened row went
+// with that section in P8-42i12; this is the one balance entry left on /travel besides a screenshot.)
 //
 // ONLY ENTER SAVES. Escape and leaving the field (blur) cancel without a request, and an empty or
 // unchanged value sends nothing. While the request is in flight the input is disabled, and blur is

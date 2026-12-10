@@ -261,6 +261,15 @@ const closedPort = () => new Promise((done, fail) => {
 
 /** The reading fixture (P8-42c2): H15 seeds its `surface` group and looks for its canaries. */
 const READ = JSON.parse(readFileSync(join(WEB, 'lib/fixtures/loyalty-read/cases.json'), 'utf8'));
+/**
+ * P8-42i12 narrowed H15 and H16: the "what mail said" line of a membership (`Expires …`, `From mail: …`)
+ * was drawn only in the row's expandable section, which the owner removed. The fixture is shared with
+ * the reading tests and stays as it is; these two phrases are dropped from the page's expected text here
+ * and checked ABSENT instead, so the removal itself is proven over HTTP. Every route check is unchanged.
+ */
+const GONE_WITH_THE_SECTION = ['Expires ', 'From mail: free night, expires '];
+READ.surface.expectText = READ.surface.expectText.filter((t) => !GONE_WITH_THE_SECTION.includes(t));
+READ.surface.expectAbsent = [...READ.surface.expectAbsent, 'From mail: '];
 
 /**
  * The server's environment: no inherited mailbox or Anthropic variable, then the five fabricated
@@ -1694,7 +1703,10 @@ try {
       const html = uncommented(page.text);
       check('H22', !html.includes('Expiry watch'), '/travel still shows the old section heading');
       check('H22', /data-attention="expiry"[^>]*>a certificate or credit expires in 10 days</.test(html), '/travel lacks the instrument finding on its row');
-      check('H22', html.includes('24 months without activity'), '/travel lacks the typed rule in the row');
+      // P8-42i12 narrowed this line: the rule and its form were drawn only in the row's expandable section,
+      // which the owner removed. The route still stores the rule (checked above and below); the page now
+      // shows neither the typed months nor a rule control.
+      check('H22', !html.includes('24 months without activity') && !html.includes('Months without activity'), '/travel still shows the inactivity rule');
     }
 
     // (c) The other person clears it; a second clear is still 200.
@@ -1710,7 +1722,7 @@ try {
       DELETE FROM loyalty_memberships WHERE program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42G Surface%');
       DELETE FROM loyalty_programs WHERE name LIKE 'ZQ42G Surface%';
       DELETE FROM household_members WHERE display_name = 'ZQ42G Surface Sleeper';`);
-    pass('H22', `both users: the rule route is 401 with no credential, 403 for a read-scope token, 400 for three malformed bodies and 404 for an unknown program; a typed rule is 200, /travel shows the rule and the instrument's phrase on its row for both people, with no section heading, the other person clears it and a second clear is 200; ${heard.length} responses hold no member number`);
+    pass('H22', `both users: the rule route is 401 with no credential, 403 for a read-scope token, 400 for three malformed bodies and 404 for an unknown program; a typed rule is 200, /travel shows the instrument's phrase on its row and no rule text or rule control for both people, with no section heading, the other person clears it and a second clear is 200; ${heard.length} responses hold no member number`);
   }
 
   console.log('OK H1-H22');

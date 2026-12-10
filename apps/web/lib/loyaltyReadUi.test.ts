@@ -52,8 +52,9 @@ const PHRASES = [
   'Reading mail is not set up', 'ANTHROPIC_API_KEY', 'Read stored mail now', 'Waiting to be read: ', 'Could not be read: ', 'Try failed mail again',
   'Not read yet', 'Last read: ', ' · ok', 'failed (',
   'Balance in last statement: yes', 'Balance in last statement: no', 'Balance in last statement: not read yet',
-  'Expires ', 'points', 'miles', 'nights', 'usd', 'status', 'something else',
-  'From mail: ', 'free night', 'companion fare', 'travel credit', ', expires ', ', no expiry stated',
+  // (P8-42i12: the "what mail said" line of a membership, `LoyaltyFromMailLine` with its `Expires `,
+  // unit words and `From mail: …` phrases, went with the row's expandable section; its words are no
+  // longer page wording.)
 ];
 
 function missingPhrases(sources: Src[]): string[] {

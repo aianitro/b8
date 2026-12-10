@@ -5,7 +5,7 @@
 // Each check reads the component's own text, so it pins what the person sees and which condition
 // shows it, not how the markup happens to be nested.
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +15,9 @@ const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
 const occurrences = (text: string, s: string) => text.split(s).length - 1;
 
 const CAPTURE = 'components/LoyaltyScreenshotCapture.tsx';
-const DUE = 'components/LoyaltyRowExpansion.tsx';
+// P8-42i12: the row's expandable section (which held the reason sentence) is gone; the due list is now
+// only the dot in the row.
+const DUE = 'components/LoyaltyMembershipLine.tsx';
 const CLIENT = 'lib/loyaltyScreenshotClient.ts';
 
 describe('the screenshot UI (P8-42d)', () => {
@@ -74,14 +76,16 @@ describe('the screenshot UI (P8-42d)', () => {
     expect(capture).toMatch(/setAsOf\(result\.read\.asOf \?\? localIsoDate\(\)\)/);
   });
 
-  it('T42d-U13: the due list is a dot on the listed row and the reason sentence in that row\'s expansion, and the queue keeps its wording', () => {
-    // P8-42i: the section is gone. The list is read as the server sent it, into a set of ids; the dot and the
-    // sentence are each drawn only for a listed row, and the sentence once, in the row's expansion.
+  it('T42d-U13: the due list is a dot on the listed row, the reason sentence is gone with the row\'s section, and the queue keeps its wording', () => {
+    // P8-42i: the section is gone. The list is read as the server sent it, into a set of ids, and the dot is
+    // drawn only for a listed row. P8-42i12: the reason sentence lived in the row's expandable section,
+    // which the owner removed; no component says it any more.
     const due = read(DUE);
-    expect(occurrences(due, 'The inbox is not bringing balances for this program.')).toBe(1);
-    expect(due).toMatch(/\{row\.due && \(\s*<p[^>]*>\s*The inbox is not bringing balances for this program\./);
+    expect(due).toMatch(/\{row\.due && \(\s*<span data-attention="screenshot"/);
     expect(read('lib/loyaltyBalancesView.ts')).toMatch(/const due = new Set\(overview\.inboxRead\.screenshotDue\);/);
-    expect(read('components/LoyaltyMembershipLine.tsx')).toMatch(/\{row\.due && \(\s*<span data-attention="screenshot"/);
+    for (const f of readdirSync(join(WEB, 'components')).filter((x) => x.endsWith('.tsx'))) {
+      expect(occurrences(read(`components/${f}`), 'The inbox is not bringing balances for this program.'), f).toBe(0);
+    }
     const panel = read('components/LoyaltyInboxReadPanel.tsx');
     expect(occurrences(panel, 'Needs attention: ')).toBe(1);
     expect(occurrences(panel, 'Nothing needs attention')).toBe(1);

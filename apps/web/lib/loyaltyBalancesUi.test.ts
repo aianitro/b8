@@ -11,7 +11,7 @@
 //
 // EVERYTHING IS FABRICATED: ZQ42I names, small whole numbers, ids made up here.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
@@ -136,8 +136,8 @@ function rows(html: string): Map<number, string> {
 }
 const rowIds = (html: string) => [...html.matchAll(/data-membership-id="(\d+)"/g)].map((m) => Number(m[1]));
 const tabLinks = (html: string) => [...html.matchAll(/<a ([^>]*data-tab="([a-z]+)"[^>]*)>/g)].map((m) => ({ tab: m[2], attrs: m[1] }));
-/** The markup of the cells (everything before the row's expansion). */
-const cellsOf = (row: string) => row.slice(0, row.indexOf(' hidden=""'));
+/** The markup of a row's cells: since P8-42i12 the row has no expandable section, so this is the whole row. */
+const cellsOf = (row: string) => row;
 /** The desktop Program column's cells (drawn on a group's first visible row only), joined. */
 /** The class naming the lucide icon of the first svg in some markup (e.g. `lucide-hotel`). */
 const row0Svg = (markup: string) => markup.match(/<svg [^>]*class="[^"]*\b(lucide-(?!icon\b)[a-z-]+)/)?.[1] ?? null;
@@ -154,8 +154,6 @@ function kindLead(cell: string): { kind: string; hidden: boolean; word: string; 
     ?? cell.match(/^<svg [^>]*?class="([^"]*)"[^>]*?aria-hidden="true"[^>]*?data-kind="([a-z_]+)"[^>]*>[\s\S]*?<\/svg><span class="sr-only">([^<]*)<\/span><span class="min-w-0 truncate">([^<]*)<\/span>$/);
   return m ? { kind: m[2], hidden: m[1].split(' ').includes('text-gray-400') && m[1].split(' ').includes('shrink-0'), word: m[3], name: m[4] } : null;
 }
-/** The markup of the row's expansion. */
-const expansionOf = (row: string) => row.slice(row.indexOf(' hidden=""'));
 
 describe('/travel as tabs and one balances table (P8-42i)', () => {
   it('T42i-U2: the dot, the expiry words and the transfer tag come from the server alone; no filter bar; nothing amber above the table', () => {
@@ -174,11 +172,11 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(r.get(C)!).not.toContain('data-attention');
     expect(occurrences(textOf(cellsOf(r.get(C)!)), '—')).toBeGreaterThanOrEqual(2);
     expect(textOf(cellsOf(r.get(C)!))).not.toMatch(/(^|\s)0(\s|$)/);
-    // (d) D is listed with no reading: the dot, the dashes, and the reason sentence once in its expansion.
+    // (d) D is listed with no reading: the dot and the dashes. (P8-42i12: the reason sentence lived in the
+    // row's expandable section, which is gone; it is drawn nowhere now.)
     expect(occurrences(r.get(D)!, 'data-attention="screenshot"')).toBe(1);
     expect(textOf(cellsOf(r.get(D)!))).not.toMatch(/(^|\s)0(\s|$)/);
-    expect(occurrences(expansionOf(r.get(D)!), REASON)).toBe(1);
-    expect(occurrences(html, REASON)).toBe(2); // A and D, the listed rows, and nowhere else
+    expect(html).not.toContain(REASON);
     expect(occurrences(rows(render({ overview: overviewWith([]) })).get(D)!, 'data-attention')).toBe(0);
 
     // (e) Each finding on its own membership's row; E's program has a second member, F, who is not marked.
@@ -363,7 +361,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     // P8-42i7 A1: Expires has the largest share of the grid (2.2fr against Program's 1.4fr and Tier's
     // 0.6fr), its text is `text-xs` from `sm` up, and the page container is `max-w-7xl`, so the longest
     // finding phrase fits on one line at a laptop width (measured in EVIDENCE.md).
-    expect(r.get(B)!).toContain('sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem_2rem]');
+    expect(r.get(B)!).toContain('sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem]');
     expect(r.get(A)!).toMatch(/<div class="[^"]*\bsm:col-start-6\b[^"]*\bsm:text-xs\b[^"]*"><span data-attention="expiry"/);
     expect(html0()).toMatch(/^<div class="p-4 sm:p-8 max-w-7xl mx-auto">/);
     expect(textOf(cellsOf(r.get(A)!))).toContain('ZQ42I Gold');
@@ -392,28 +390,32 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(render({ overview: overviewWith([], []) })).toContain('No memberships yet');
   });
 
-  it('T42i-U4: each row\'s expansion holds its rarely needed parts, hidden while collapsed; one screenshot control per row; one Add control', async () => {
+  it('T42i-U4: no expandable section in any row; one screenshot control per row; the row\'s own controls; one Add control', async () => {
     const html = html0();
     const r = rows(html);
+    // P8-42i12 (owner decision): no row has an expand toggle or a hidden section, and none of the section's
+    // controls or detail lines is drawn anywhere on Balances.
+    const GONE = ['aria-expanded', 'aria-label="Details"', ' hidden=""', 'Remove number', 'No number', 'Enter a new balance', 'Months without activity',
+      'Save rule', 'Clear rule', 'No inactivity rule', 'Program name', 'aria-label="Program kind"', 'aria-label="Default unit"', 'Names the import accepts',
+      REASON, 'From mail: ', 'Last activity', 'Expected by', 'months without activity'];
     for (const [id, row] of r) {
-      // Collapsed: the toggle says so and the expansion is in the markup, hidden.
-      expect(row, String(id)).toMatch(/<button type="button" aria-expanded="false" aria-controls="[^"]+" aria-label="Details"/);
-      expect(row).toMatch(/<div id="[^"]+" hidden="">/);
-      // One screenshot control, in the row's cells.
+      for (const s of GONE) expect(row, `${s} in ${id}`).not.toContain(s);
+      // One screenshot control per row.
       expect(occurrences(row, 'Update from screenshot'), String(id)).toBe(1);
-      expect(occurrences(cellsOf(row), 'Update from screenshot')).toBe(1);
-      // The typed balance entry, the program edit panel and the rule form for the row's program.
-      const more = expansionOf(row);
-      for (const s of ['Enter a new balance', 'aria-label="Program kind"', 'aria-label="Default unit"', 'Names the import accepts', 'aria-label="Months without activity"', '>Save rule<', '>Clear rule<']) {
-        expect(more, `${s} in ${id}`).toContain(s);
-      }
     }
+    for (const s of GONE.filter((x) => x !== 'aria-expanded')) expect(html, s).not.toContain(s);
     expect(occurrences(html, 'Update from screenshot')).toBe(6);
-    // The member number: editable, with the confirmed remove, in the opened row only where one is stored.
-    expect(expansionOf(r.get(A)!)).toContain('••••0042');
-    expect(expansionOf(r.get(A)!)).toContain('Remove number');
-    expect(expansionOf(r.get(B)!)).not.toContain('Remove number');
-    expect(expansionOf(r.get(B)!)).toContain('No number');
+    expect(html).not.toMatch(/>\s*Details\s*</);
+    // The deleted components are gone from disk and imported by no source file under components/, app/ or lib/.
+    const DELETED = ['LoyaltyRowExpansion', 'LoyaltyMembershipDetails', 'LoyaltyInactivityRule', 'LoyaltyProgramEdit', 'LoyaltyFromMailLine', 'LoyaltyBalanceEditor'];
+    const sourceFiles = ['components', 'app', 'lib'].flatMap((d) => (readdirSync(join(WEB, d), { recursive: true }) as string[])
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f)).map((f) => `${d}/${f}`));
+    expect(sourceFiles.length).toBeGreaterThan(100);
+    for (const f of DELETED) {
+      expect(existsSync(join(WEB, `components/${f}.tsx`)), f).toBe(false);
+      const importer = new RegExp(`(from|import\\()\\s*['"][^'"]*/${f}['"]`);
+      for (const src of sourceFiles) expect(read(src), `${f} imported by ${src}`).not.toMatch(importer);
+    }
     // P8-42i5: the masked number and its one copy control are in the row's cells, visible without opening
     // it; the opened row has no copy control; a row with no number shows nothing; the full number is
     // never in the page.
@@ -453,7 +455,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(cellsOf(r.get(A)!)).toContain('<span data-attention="expiry" title="a certificate or credit expires in 3 days" class="block truncate text-amber-700">a certificate or credit expires in 3 days</span>');
     expect(cellsOf(r.get(F)!)).toMatch(/<span data-attention="transfer" title="Transfer past its usual delay" class="[^"]*\btruncate\b[^"]*">Transfer past its usual delay<\/span>/);
     for (const [id, row] of r) {
-      expect(occurrences(expansionOf(row), COPY), `copy in ${id}'s expansion`).toBe(0);
+      expect(occurrences(row, COPY), `copy controls in ${id}`).toBe(id === A ? 1 : 0);
       if (id === A) continue;
       expect(cellsOf(row), String(id)).not.toContain('data-cell="number"');
       expect(cellsOf(row), String(id)).not.toContain(COPY);
@@ -501,10 +503,6 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
         for (const s of ['<select aria-label="Link a card"', 'ZQ42I Spare Card', 'Set benefit', 'Set earn rates']) expect(dialogs[0][2], `${s} in ${id}`).toContain(s);
         expect(dialogs[0][2], String(id)).not.toContain('Unlink card');
       }
-      // Nothing about a card in the opened row.
-      for (const s of ['Link a card', '<select aria-label="Link a card"', 'Set benefit', 'Set earn rates', 'Unlink', 'ZQ42I Travel Card', 'ZQ42I Spare Card', '<dialog']) {
-        expect(expansionOf(row), `${s} in ${id}'s expansion`).not.toContain(s);
-      }
     }
     // Six card icons and dialogs, plus three certificate ones (A, B, F).
     expect(occurrences(html, 'aria-haspopup="dialog"')).toBe(9);
@@ -525,7 +523,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
         expect(certIcons(row), String(id)).toHaveLength(0);
         expect(certDialog(row), String(id)).toHaveLength(0);
         expect(slot, String(id)).toEqual(expect.arrayContaining(['hidden', 'sm:block']));
-        expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
+        expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem');
         continue;
       }
       const icons = certIcons(row);
@@ -536,7 +534,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
       if (want.n >= 2) expect(badge?.[1], String(id)).toBe(String(want.n));
       else expect(badge, String(id)).toBeNull();
       expect(slot, String(id)).not.toContain('hidden');
-      expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem_2rem');
+      expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
       const dialogs = certDialog(row);
       expect(dialogs, String(id)).toHaveLength(1);
       const items = [...dialogs[0].matchAll(/<li data-instrument-id="(\d+)"[^>]*>([\s\S]*?)<\/li>/g)];
@@ -554,18 +552,12 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     // A used instrument appears nowhere on Balances; no membership's dialog holds another's.
     expect(html).not.toContain('ZQ42I Spent Night');
     for (const other of ['ZQ42I Old Night', 'ZQ42I Companion Pass']) expect(certDialog(r.get(A)!)[0], other).not.toContain(other);
-    expect(expansionOf(r.get(E)!)).toContain('From mail: ');
-    expect(occurrences(html, 'From mail: ')).toBe(1);
-    // The rule form is reachable from both rows of the two-member program, with its saved months.
-    for (const id of [E, F]) expect(expansionOf(r.get(id)!), String(id)).toContain('18 months without activity');
-    for (const id of [A, B, C, D]) expect(expansionOf(r.get(id)!), String(id)).toContain('No inactivity rule');
-    expect(html).not.toContain('Expiry watch');
-    // The finding's details stay reachable in the row's expansion.
-    expect(expansionOf(r.get(A)!)).toContain('ZQ42I Spa Credit');
-    expect(expansionOf(r.get(A)!)).toContain('Due 2026-06-13');
-    expect(expansionOf(r.get(A)!)).toContain('Expected by 2026-05-01');
-    expect(expansionOf(r.get(E)!)).toContain('Last activity 2024-07-10');
-    // No expiry payload: no rule form anywhere.
+    // P8-42i12: what mail said, the inactivity rule (saved months or form) and a finding's due / expected-by /
+    // last-activity lines went with the section; the certificate popup still names an instrument and its date.
+    for (const gone of ['From mail: ', '18 months without activity', 'Due 2026-06-13', 'Expected by 2026-05-01', 'Last activity 2024-07-10', 'Expiry watch']) {
+      expect(html, gone).not.toContain(gone);
+    }
+    expect(certDialog(r.get(A)!)[0]).toContain('ZQ42I Spa Credit');
     expect(render({ expiry: undefined })).not.toContain('Months without activity');
 
     // One Add control, collapsed: the four choices are behind it, not four buttons in a row.

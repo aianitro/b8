@@ -9,7 +9,7 @@
 // EVERYTHING IS FABRICATED: ZQ42G names, fixed calendar dates (the section shows dates as given;
 // nothing here reads a clock), and ids made up here.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
@@ -29,11 +29,13 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }))
 const WEB = fileURLToPath(new URL('../', import.meta.url));
 const read = (f: string) => (existsSync(join(WEB, f)) ? readFileSync(join(WEB, f), 'utf8') : '');
 const occurrences = (text: string, s: string) => text.split(s).length - 1;
+// P8-42i12: the rule form (`LoyaltyInactivityRule.tsx`) went with the row's expandable section; the
+// route and its client stay, and no component draws the form.
 const SECTION_FILE = 'components/LoyaltyInactivityRule.tsx';
 const CARD_FILE = 'components/LoyaltyFindingsCard.tsx';
 const CLIENT_FILE = 'lib/loyaltyAlertClient.ts';
 
-// P8-42i: the section is gone; its rule form lives in each row's expansion, in its own file.
+// The rule form's words, now drawn nowhere on the page (P8-42i12).
 const PHRASES = ['Months without activity', 'No inactivity rule', 'Save rule', 'Clear rule'];
 const FORBIDDEN_SECTION = ['member_number', 'process.env', 'innerHTML', '.length}', 'Needs attention', 'Not mine', 'Ignore', 'fetch', 'balance', 'toFixed', 'toLocale', 'Intl'];
 const FORBIDDEN_CARD = ['member_number', 'process.env', 'innerHTML', 'fetch', 'Needs attention'];
@@ -180,37 +182,29 @@ describe('P8-42g contract, section, card, client and wiring', () => {
     }
   });
 
-  it('T42g-U4: each finding on its own row, the rule form in the row expansions, the card, the client and the wiring', async () => {
-    // P8-42i: no section any more. With no finding: no phrase, no expiry mark, no heading, and the rule form in
-    // every row's expansion (three programs held, one row each).
+  it('T42g-U4: each finding on its own row, no rule form on the page, the card, the client and the wiring', async () => {
+    // P8-42i: no section any more. With no finding: no phrase, no expiry mark, no heading. P8-42i12: the rule
+    // form went with the row's expandable section, so it is drawn nowhere, with or without the payload.
     const empty = board(EMPTY);
     for (const gone of ['Expiry watch', 'Nothing is close to expiring', 'Inactivity rules', 'expires ', 'lapses', 'has not arrived']) expect(empty, gone).not.toContain(gone);
     expect(empty).not.toContain('data-attention="expiry"');
     expect(empty).not.toContain('Showing the soonest findings only.');
-    expect(occurrences(empty, '>Save rule<')).toBe(3);
-    // Absent without its payload: no rule form, and nothing guessed.
+    for (const p of PHRASES) expect(empty, p).not.toContain(p);
     expect(board()).not.toContain('Save rule');
     expect(board()).not.toContain('data-attention="expiry"');
 
-    // Findings: each phrase for its kind on its own membership's row, the details in that row's expansion.
+    // Findings: each phrase for its kind on its own membership's row. The details the section showed (an
+    // instrument's description, the due date, the last activity) went with it (P8-42i12).
     const html = board({ findings: [INSTRUMENT, LAPSE, MISSING], hasMore: false, rules: [{ programId: 2, months: 24 }] });
     expect(occurrences(html, 'data-attention="expiry"')).toBe(3);
     expect(rowOf(html, 30)).toContain('a certificate or credit expires in 1 day');
     expect(rowOf(html, 20)).toContain('membership lapses in 30 days without activity');
     expect(rowOf(html, 10)).toContain('the annual certificate has not arrived');
-    expect(rowOf(html, 10)).toContain('Expected by 2026-01-15');
-    expect(rowOf(html, 30)).toContain('Due 2026-05-02');
-    expect(occurrences(html, 'Last activity')).toBe(1);
-    expect(rowOf(html, 20)).toContain('Last activity 2024-12-01');
-    expect(occurrences(html, CANARY)).toBe(1);
-    expect(occurrences(rowOf(html, 30), CANARY)).toBe(1);
+    for (const gone of ['Expected by 2026-01-15', 'Due 2026-05-02', 'Last activity', CANARY]) expect(html, gone).not.toContain(gone);
     expect(html).not.toMatch(/\$/);
     expect(html).not.toContain('Showing the soonest findings only.');
-    // Rules: the saved months on the ruled program's row, the absent-rule words on the others, both buttons per row.
-    expect(rowOf(html, 20)).toContain('24 months without activity');
-    expect(occurrences(html, 'No inactivity rule')).toBe(2);
-    expect(occurrences(html, '>Save rule<')).toBe(3);
-    expect(occurrences(html, 'Clear rule')).toBe(3);
+    // Rules: a typed rule is not shown, and no rule control is drawn.
+    for (const gone of ['24 months without activity', ...PHRASES]) expect(html, gone).not.toContain(gone);
     // A program nobody holds has no row, so neither its rule nor its name is drawn (SPEC.md A0.6).
     expect(html).not.toContain('ZQ42G Unheld');
     expect(board({ ...EMPTY, rules: [{ programId: 4, months: 12 }] })).not.toContain('ZQ42G Unheld');
@@ -232,10 +226,13 @@ describe('P8-42g contract, section, card, client and wiring', () => {
 
     // Source scans.
     const src = read(SECTION_FILE);
-    // P8-42i: the rule form's phrases once each in its own file, a finding's details once in the row's
-    // expansion, the cap sentence once in the table; the old section's file is gone; nothing forbidden.
-    for (const p of PHRASES) expect(occurrences(src, p), p).toBe(1);
-    expect(occurrences(read('components/LoyaltyRowExpansion.tsx'), 'Last activity')).toBe(1);
+    // P8-42i12: the rule form's file and the row expansion are gone, and no component carries their words;
+    // the cap sentence stays once in the table; the old section's file is gone; nothing forbidden.
+    expect(src).toBe('');
+    for (const gone of ['components/LoyaltyInactivityRule.tsx', 'components/LoyaltyRowExpansion.tsx']) expect(existsSync(join(WEB, gone)), gone).toBe(false);
+    for (const f of readdirSync(join(WEB, 'components')).filter((x) => x.endsWith('.tsx'))) {
+      for (const p of [...PHRASES, 'Last activity']) expect(read(`components/${f}`), `${p} in ${f}`).not.toContain(p);
+    }
     expect(occurrences(read('components/TravelBalancesTable.tsx'), 'Showing the soonest findings only.')).toBe(1);
     expect(existsSync(join(WEB, 'components/LoyaltyExpirySection.tsx'))).toBe(false);
     for (const s of FORBIDDEN_SECTION) expect(src, s).not.toContain(s);

@@ -495,18 +495,22 @@ describe('page client wiring', () => {
     expect(read('lib/loyaltyStore.ts')).toMatch(/memberNumberMasked: maskMemberNumber\(row\.member_number\)/);
 
     // A balance edit: a POST to the observations path, source typed only; no PATCH or PUT of a balance.
-    const editor = read('components/LoyaltyBalanceEditor.tsx');
-    expect(editor).toMatch(/send\('POST', `\/api\/v1\/loyalty\/memberships\/\$\{membershipId\}\/observations`/);
-    expect(fetchPlacementProblems('components/LoyaltyBalanceEditor.tsx', editor, '/observations')).toEqual([]);
+    // (P8-42i12: the back-dated editor `LoyaltyBalanceEditor.tsx` was removed with the row's expandable
+    // section; the one typed entry left is the row's in-place editor, which builds its request in a pure
+    // function and sends it only from its Enter handler, tested in lib/loyaltyBalancesUi.test.ts.)
+    expect(existsSync(join(WEB, 'components/LoyaltyBalanceEditor.tsx'))).toBe(false);
+    const editor = read('components/LoyaltyInlineBalance.tsx');
+    expect(editor).toContain('path: `/api/v1/loyalty/memberships/${args.membershipId}/observations`');
+    expect(editor).toMatch(/const result = await sender\('POST', request\.path, request\.body\);/);
     const sources = [...editor.matchAll(/source:\s*'([a-z]+)'/g)].map((m) => m[1]);
-    expect(sources).toEqual(['typed']);
+    expect(sources).toEqual(['typed', 'typed']);
     for (const f of COMPONENT_FILES) {
       expect(read(f), f).not.toMatch(/send\('(PATCH|PUT)', `[^`]*observations|method: '(PATCH|PUT)'[^}]*observations/);
     }
 
-    // The as-of default from the device's calendar, through the shared helper.
+    // The as-of date is the device's calendar day, through the shared helper.
     expect(editor).toMatch(/import \{ localIsoDate \} from '@\/lib\/localDate';/);
-    expect(editor).toMatch(/useState\(\(\) => localIsoDate\(\)\)/);
+    expect(editor).toContain('today: localIsoDate()');
     // No clock, no float, no rounding, in any loyalty source.
     for (const f of LOYALTY_SOURCES) {
       expect(read(f), f).not.toMatch(/toISOString|new Date\(|Date\.now\(|parseFloat|toFixed|Math\.round/);

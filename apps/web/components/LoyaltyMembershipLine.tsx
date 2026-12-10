@@ -1,7 +1,10 @@
 'use client';
 
 // Loyalty (P8-42a; a table row since P8-42i) — one membership on /travel: one row of the Balances
-// table, with its expansion inside the row element.
+// table. NO EXPANDABLE SECTION (P8-42i12, owner decision): the row is all there is. Editing a tier, a
+// member's name, the member number, a back-dated balance, an inactivity rule or the program's settings
+// is no longer offered on /travel (the routes still accept them); the actions are the certificate, card
+// and screenshot buttons, and the balance edits in place.
 //
 // ONE GRID, TWO SHAPES. From the `sm` width up the row is ONE table line (P8-42i7): Program (the name
 // only, on the group's first visible row, truncated with its full text in `title`), Member (name, masked
@@ -31,8 +34,7 @@
 // can be read and copied without opening the row: beside the member's name, on the same line, at every
 // width (P8-42i7, superseding 42i5's own line for it). Only the mask is ever in the page; the copy control fetches the full number on tap
 // (`LoyaltyCopyNumber`, the one file that names that route) and puts it straight on the clipboard. A
-// membership with no number shows nothing here. Editing and the confirmed removal stay in the opened
-// row (`LoyaltyMembershipDetails`).
+// membership with no number shows nothing here.
 //
 // THE BALANCE EDITS IN PLACE (P8-42i8): the Balance cell is a button that opens a small input there
 // (`LoyaltyInlineBalance`); Enter records a typed reading for today, and a refusal shows under the row.
@@ -41,14 +43,13 @@
 // its text label shrunk to nothing visually (it stays the button's accessible name) under a camera
 // glyph. When it opens its form, its cell spans the whole row below the cells.
 
-import { useId, useState } from 'react';
-import type { LoyaltyCardAccount, LoyaltyProgram, LoyaltyReadFromMail } from '@b8/contracts/loyalty';
+import { useState } from 'react';
+import type { LoyaltyCardAccount } from '@b8/contracts/loyalty';
 import { formatBalance } from '@/lib/domain/loyalty';
 import { findingPhrase } from '@/lib/domain/loyaltyAlerts';
 import { updatedText } from '@/lib/domain/loyaltyBalances';
 import type { BalanceRow } from '@/lib/loyaltyBalancesView';
 import LoyaltyScreenshotCapture from './LoyaltyScreenshotCapture';
-import LoyaltyRowExpansion from './LoyaltyRowExpansion';
 import LoyaltyCardPopup from './LoyaltyCardPopup';
 import LoyaltyCopyNumber from './LoyaltyCopyNumber';
 import LoyaltyKindIcon from './LoyaltyKindIcon';
@@ -82,39 +83,35 @@ import LoyaltyCertificatePopup from './LoyaltyCertificatePopup';
 // longest finding phrase (the inactivity one at a two-digit day count, measured 255 px at
 // `text-xs`) and the transfer tag fit untruncated, and a two-word program name keeps its room. Below
 // that width the phrase truncates (full text in the DOM and its `title`).
-const DESKTOP_GRID = 'sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem_2rem] gap-x-3';
-export const ROW_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem] ${DESKTOP_GRID}`;
+const DESKTOP_GRID = 'sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem] gap-x-3';
+export const ROW_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem] ${DESKTOP_GRID}`;
 /**
- * THE CERTIFICATE ICON (P8-42i6) takes a fourth 2rem action slot, left of the card icon. From `sm` up
+ * THE CERTIFICATE ICON (P8-42i6) takes a 2rem action slot, left of the card icon (the actions are
+ * certificate, card and screenshot since P8-42i12 removed the expand toggle). From `sm` up
  * every row has the slot (empty when the membership has no unused certificate), so the actions line up
  * under one header. On the phone only a row WITH unused certificates gets the extra column (this
  * template); a row without keeps `ROW_GRID`'s phone columns, as P8-42i3's A1 did for the card. The
  * actions are the row's last columns either way, so they line up across rows.
  */
-const CERT_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem_2rem] ${DESKTOP_GRID}`;
+const CERT_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem] ${DESKTOP_GRID}`;
 /** A middle dot before every phone-line item but the first visible one; none from `sm` up. */
 const SEP = "before:mr-1 before:content-['·'] sm:before:mr-0 sm:before:content-none";
 
-export default function LoyaltyMembershipLine({ row, first, today, program, cardChoices, fromMail, ruleMonths }: {
+export default function LoyaltyMembershipLine({ row, first, today, cardChoices }: {
   row: BalanceRow;
   /** The first visible row of its program's group: the only one that names the program. */
   first: boolean;
   /** `YYYY-MM-DD`, or null before the device's day is known (the as-of date stands in). */
   today: string | null;
-  program: LoyaltyProgram | undefined;
   cardChoices: LoyaltyCardAccount[];
-  fromMail?: LoyaltyReadFromMail;
-  ruleMonths: number | null | undefined;
 }) {
-  const [open, setOpen] = useState(false);
   // The inline balance editor's refusal (P8-42i8), shown under the row while its input stays open.
   const [balanceError, setBalanceError] = useState<string | null>(null);
-  const detailsId = useId();
   const { m } = row;
-  // Phone action columns: certificate (only when there is one), card, camera, toggle, after the two
-  // text columns; from `sm` up they are columns 7 to 10 for every row.
+  // Phone action columns: certificate (only when there is one), card, camera, after the two text
+  // columns; from `sm` up they are columns 7 to 9 for every row.
   const certs = row.unused.length > 0;
-  const col = certs ? { card: 'col-start-4', camera: 'col-start-5', toggle: 'col-start-6' } : { card: 'col-start-3', camera: 'col-start-4', toggle: 'col-start-5' };
+  const col = certs ? { card: 'col-start-4', camera: 'col-start-5' } : { card: 'col-start-3', camera: 'col-start-4' };
   const marked = row.findings.length > 0 || row.lateTransfer;
   // Which phone-line items show below `sm` (member, tier, age), so the dots go between visible items
   // only. The attention note is not among them: below `sm` it takes a line of its own, as a phrase is
@@ -196,17 +193,8 @@ export default function LoyaltyMembershipLine({ row, first, today, program, card
             <circle cx="12" cy="13" r="3.5" />
           </svg>
         </div>
-        <button type="button" aria-expanded={open} aria-controls={detailsId} aria-label="Details" onClick={() => setOpen(!open)}
-          className={`${col.toggle} row-start-1 row-span-2 self-center grid size-8 place-items-center rounded text-gray-500 hover:bg-gray-100 sm:col-start-10 sm:row-start-1 sm:row-span-1`}>
-          <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className={`size-4 transition-transform ${open ? 'rotate-180' : ''}`}>
-            <path fillRule="evenodd" d="M5.2 7.2a.75.75 0 0 1 1.06 0L10 10.94l3.74-3.74a.75.75 0 1 1 1.06 1.06l-4.27 4.27a.75.75 0 0 1-1.06 0L5.2 8.26a.75.75 0 0 1 0-1.06z" clipRule="evenodd" />
-          </svg>
-        </button>
       </div>
       {balanceError !== null && <p role="alert" data-cell="balance-error" className="pb-2 text-right text-sm text-red-500">{balanceError}</p>}
-      <div id={detailsId} hidden={!open}>
-        <LoyaltyRowExpansion row={row} program={program} fromMail={fromMail} ruleMonths={ruleMonths} />
-      </div>
     </div>
   );
 }
