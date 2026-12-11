@@ -3,6 +3,10 @@
 // The per-category controls of the Categories page (UX1: moved out of `CategoryManager` unchanged, so
 // the desktop table and the phone row dialog draw the same controls with the same handlers). Each one
 // edits one field of one category through the handlers the manager owns; none of them fetches.
+//
+// EVERY FIELD IS 16 PX BELOW `sm` (UX1a). iOS Safari zooms the page in on a focused input or select
+// smaller than 16 px and stays zoomed, so on a phone (the row dialog) each field is `text-base`; from
+// `sm` up it keeps its old size (`sm:text-xs` / `sm:text-sm`), so the desktop table is unchanged.
 
 import type { BudgetCategory, ControlMode } from '@b8/contracts/types';
 import { CONTROL_MODES, CONTROL_MODE_LABELS } from '@/lib/categoryControl';
@@ -53,7 +57,7 @@ export function AccountSelect({ category, accounts, onSetDedicatedAccount }: {
       value={category.dedicated_account_id ?? ''}
       onChange={(e) => onSetDedicatedAccount(category.id, e.target.value || null)}
       title={acct ? `Linked to ${acct.name}` : 'Link a dedicated account'}
-      className={`text-xs bg-transparent border-none outline-none cursor-pointer max-w-[160px] truncate ${
+      className={`text-base sm:text-xs bg-transparent border-none outline-none cursor-pointer max-w-[160px] truncate ${
         acct ? 'text-blue-600 hover:text-blue-700 hover:underline' : 'text-slate-300 hover:text-slate-400'
       }`}
     >
@@ -82,7 +86,7 @@ export function ControlModeSelect({ category, onSaveControlMode, error }: {
         value={category.control_mode}
         onChange={(e) => onSaveControlMode(category.id, e.target.value as ControlMode)}
         title={scored ? 'Scored: this month gets a verdict on it' : 'Tracked and reported, never scored'}
-        className={`text-xs rounded-full px-2 py-0.5 border font-medium cursor-pointer appearance-none outline-none ${
+        className={`text-base sm:text-xs rounded-full px-2 py-0.5 border font-medium cursor-pointer appearance-none outline-none ${
           scored
             ? 'bg-amber-50 text-amber-700 border-amber-100'
             : 'bg-slate-50 text-slate-400 border-slate-100 hover:text-slate-600'
@@ -118,7 +122,7 @@ export function BudgetCell({ c, row }: { c: BudgetCategory; row: RowProps }) {
             if (e.key === 'Enter') row.onSaveBudget(c.id);
             if (e.key === 'Escape') row.onCancelEditBudget();
           }}
-          className="border border-slate-300 rounded-lg px-2 py-1 text-sm font-mono text-slate-800 w-28 text-right focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+          className="border border-slate-300 rounded-lg px-2 py-1 text-base sm:text-sm font-mono text-slate-800 w-28 text-right focus:outline-none focus:ring-2 focus:ring-slate-900/10"
         />
         {row.budgetError && <span className="text-[10px] text-red-500 whitespace-nowrap">{row.budgetError}</span>}
       </div>

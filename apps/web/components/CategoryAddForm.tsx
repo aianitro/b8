@@ -15,7 +15,10 @@ import MonthlyAmountsEditor from './MonthlyAmountsEditor';
 import type { AccountOption } from './CategoryControls';
 import { categoryBody, categoryRequest } from './categoryRequests';
 
-const INPUT = 'border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/10';
+// 16 px below `sm` (UX1a): iOS Safari zooms the page in on a focused field smaller than that and does
+// not zoom back out, which left the list scaled with a sideways scroll after an add. The /travel
+// forms use the same `text-base sm:text-sm` (`LoyaltyAddPanel`); the desktop size is unchanged.
+const INPUT = 'border border-slate-200 rounded-lg px-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/10';
 const LABEL = 'text-xs font-medium text-slate-500';
 
 export default function CategoryAddForm({ landscape, accounts, onClose, onAdded }: {

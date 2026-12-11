@@ -6,6 +6,8 @@
 //   U2: every category renders on both layouts; the phone list has no min-width or hidden ancestor;
 //       each phone row's dialog is closed and holds the row's controls.
 //   U3: the six request bodies, and that every write goes through them.
+//   U4 (UX1a): every field the page can show on a phone is 16 px there, so iOS Safari does not zoom
+//       the page in on focus and leave it zoomed with a sideways scroll.
 //
 // EVERYTHING IS FABRICATED: `UX1` names, round small budgets, ids made up here.
 
@@ -19,6 +21,7 @@ import CategoryManager, { ADD_STYLE } from '@/components/CategoryManager';
 import CategoryAddForm from '@/components/CategoryAddForm';
 import { categoryBody, CATEGORIES_PATH } from '@/components/categoryRequests';
 import { phoneLineTwo } from '@/components/CategoryPhoneRow';
+import { BudgetCell, type RowProps } from '@/components/CategoryControls';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
@@ -192,5 +195,64 @@ describe('Categories page on a phone (UX1)', () => {
       "writeThenRefresh('PATCH', categoryBody.monthlyAmounts(id, amounts))",
       "writeThenRefresh('PATCH', categoryBody.dedicatedAccount(id, accountId))",
     ]) expect(manager, s).toContain(s);
+  });
+
+  it('UX1a-U4: every input, select and textarea the page can show is 16 px below sm, in the source and in the markup', () => {
+    // A field's class is phone-safe when it carries `text-base` (or `text-[16px]`) and every smaller
+    // size in it is behind a breakpoint (`sm:text-sm`, `sm:text-xs`), never bare.
+    const SMALL = /(^|\s)text-(xs|sm|\[1[0-5]px\])(?=\s|$)/;
+    const phoneSafe = (cls: string) => /(^|\s)text-(base|\[16px\])(\s|$)/.test(cls) && !SMALL.test(cls);
+
+    // 1. Source scan: every <input, <select and <textarea in the page's components, with a className
+    //    built from string constants resolved in place.
+    const FILES = ['CategoryManager', 'CategoryAddForm', 'CategoryControls', 'CategoryPhoneRow', 'CategoryTable', 'MonthlyAmountsEditor'];
+    let fields = 0;
+    for (const f of FILES) {
+      const src = read(`components/${f}.tsx`);
+      const consts = new Map([...src.matchAll(/^const ([A-Z_]+) = '([^']*)';/gm)].map((m) => [m[1], m[2]]));
+      for (const m of src.matchAll(/<(input|select|textarea)\b/g)) {
+        const lineStart = src.lastIndexOf('\n', m.index!) + 1;
+        if (/^\s*(\/\/|\*|\/\*)/.test(src.slice(lineStart, m.index!)) || src.slice(lineStart, m.index!).includes('//')) continue; // a comment
+        // The opening tag: up to the first `>` or `/>` outside braces and strings.
+        let i = m.index! + 1, depth = 0, quote: string | null = null;
+        for (; i < src.length; i++) {
+          const ch = src[i];
+          if (quote) { if (ch === quote) quote = null; continue; }
+          if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+          if (ch === '{') depth++;
+          else if (ch === '}') depth--;
+          else if (ch === '>' && depth === 0) break;
+        }
+        const tag = src.slice(m.index!, i + 1);
+        const cls = /className=(?:"([^"]*)"|\{`([\s\S]*?)`\}|\{([A-Z_]+)\})/.exec(tag);
+        expect(cls, `${f}: a ${m[1]} without a className`).not.toBeNull();
+        const text = (cls![1] ?? cls![2] ?? `\${${cls![3]}}`).replace(/\$\{([A-Z_]+)\}/g, (_, k) => consts.get(k) ?? '');
+        // Template branches (`a ? 'x' : 'y'`): each quoted alternative must be safe with the fixed part.
+        const fixed = text.replace(/\$\{[^}]*\}/g, ' ');
+        const branches = [...text.matchAll(/\$\{[^}]*\}/g)].flatMap((b) => [...b[0].matchAll(/'([^']*)'/g)].map((q) => q[1]))
+          .filter((b) => /text-/.test(b));
+        const variants = branches.length ? branches.map((b) => `${fixed} ${b}`) : [fixed];
+        for (const v of variants) expect(phoneSafe(v), `${f}: ${m[1]} class "${v.replace(/\s+/g, ' ').trim()}"`).toBe(true);
+        fields++;
+      }
+    }
+    // The add form's four fields, the two row selects, the annual input and the month fields.
+    expect(fields).toBe(8);
+
+    // 2. The markup: every field the page, the open add form and an annual edit in progress render.
+    const editing = (id: number): RowProps => ({
+      accounts: ACCOUNTS, editingBudgetId: id, editingBudgetValue: '1200', budgetError: null, controlModeErrorId: null, controlModeError: null,
+      onEditingBudgetValueChange: () => {}, onSaveBudget: () => {}, onCancelEditBudget: () => {}, onStartEditBudget: () => {}, onToggleIncome: () => {},
+      onDelete: () => {}, onSaveMonthlyAmounts: async () => {}, onSetDedicatedAccount: () => {}, onSaveControlMode: () => {},
+    });
+    const html = [
+      page(),
+      renderToStaticMarkup(createElement(CategoryAddForm, { landscape: 'operational', accounts: ACCOUNTS.slice(0, 1), onClose: () => {}, onAdded: () => {} })),
+      renderToStaticMarkup(createElement(BudgetCell, { c: CATEGORIES[0], row: editing(1) })),
+    ].join('');
+    const tags = [...html.matchAll(/<(input|select|textarea)\b[^>]*class="([^"]*)"/g)];
+    expect(tags.length).toBeGreaterThan(10);
+    for (const t of tags) expect(phoneSafe(t[2]), `${t[1]} class "${t[2]}"`).toBe(true);
+    expect(html.match(/<(input|select|textarea)\b/g)).toHaveLength(tags.length); // none without a class
   });
 });

@@ -54,7 +54,7 @@ function AmountFields({ values, onChange, roomy }: {
             value={values[i]}
             onChange={(e) => onChange(i, e.target.value)}
             className={`w-full border border-slate-200 rounded-md px-1.5 font-mono focus:outline-none focus:ring-1 focus:ring-slate-400
-                        ${roomy ? 'py-2 text-sm' : 'py-1 text-xs'}`}
+                        ${roomy ? 'py-2 text-base sm:text-sm' : 'py-1 text-base sm:text-xs'}`}
           />
         </label>
       ))}
