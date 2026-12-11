@@ -40,6 +40,7 @@ const STATUS: Record<LoyaltyErrorCode, number> = {
   DOMAIN_TAKEN: 409,
   ADDRESS_TAKEN: 409,
   ITEM_RESOLVED: 409,
+  MEMBERSHIP_IN_USE: 409,
 };
 
 const MESSAGE: Record<LoyaltyErrorCode, string> = {
@@ -58,6 +59,10 @@ const MESSAGE: Record<LoyaltyErrorCode, string> = {
   // P8-42c2. A queue action on an item that is no longer waiting: already applied, discarded or
   // ignored (a second tap, or a second device), or never a queue item at all.
   ITEM_RESOLVED: 'That item has already been resolved.',
+  // P8-42i14. A membership DELETE refused because trip or mail data still points at it. The store
+  // passes a sentence naming the kind of reference (a stay, a transfer, a mail reading); this one is
+  // the fallback, for the foreign-key backstop that cannot say which. Neither names a row.
+  MEMBERSHIP_IN_USE: 'Trips, transfers, redemptions or mail readings still point at this membership. Nothing was deleted.',
 };
 
 /** A refusal as a response. One body shape for every code and every route. */

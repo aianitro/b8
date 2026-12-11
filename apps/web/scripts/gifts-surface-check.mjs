@@ -42,8 +42,13 @@
 // P8-42g added H22 (the "Expiry watch" section: the inactivity rule route over real HTTP for both
 // people, 401 with no credential, 403 for a read-scope token, 400 for malformed bodies and 404 for an
 // unknown program, a typed rule shown on /travel and cleared by the other person, an instrument expiring
-// soon shown as its phrase, and no member number in any response), so the final line is now
+// soon shown as its phrase, and no member number in any response), so the final line was
 // `OK H1-H22`.
+// P8-42i14 added H23 (deleting a membership: the DELETE route over real HTTP for both people, 401 with
+// no credential, 403 for a read-scope token, 400 for a malformed id, 404 for an unknown one, 409 with
+// nothing changed while a stay points at the membership, 204 for one with readings and a certificate,
+// its row and its delete dialog gone from /travel for both people, and no member number in any
+// response), so the final line is now `OK H1-H23`.
 // P8-42i made /travel four tabs (Balances by default, then `?tab=trips`, `?tab=certificates`,
 // `?tab=inbox`) with the balances as one table, so each step reads the tab its content moved to: H14
 // and H15 the inbox tab, H17 to H21 the trips tab. H16 counts the amber dots (`data-attention=
@@ -1725,7 +1730,94 @@ try {
     pass('H22', `both users: the rule route is 401 with no credential, 403 for a read-scope token, 400 for three malformed bodies and 404 for an unknown program; a typed rule is 200, /travel shows the instrument's phrase on its row and no rule text or rule control for both people, with no section heading, the other person clears it and a second clear is 200; ${heard.length} responses hold no member number`);
   }
 
-  console.log('OK H1-H22');
+  current = 'H23';
+  {
+    // Deleting a membership (P8-42i14): the DELETE route over real HTTP. One household member holds two
+    // hotel memberships' worth of rows: one with two readings and a certificate, which the owner
+    // deletes, and one with a typed stay, which refuses. Both people see the row and its delete dialog
+    // before, and only the refused one after. No balance or name leaves in an error body.
+    const NUMBER_GONE = 'ZQ42I14SURFACEGONE7Q';
+    const NUMBER_KEPT = 'ZQ42I14SURFACEKEPT7Q';
+    psql(`
+      INSERT INTO loyalty_programs (name, kind, default_unit) VALUES ('ZQ42I14 Surface Inns', 'hotel', 'points'), ('ZQ42I14 Surface Lodges', 'hotel', 'points');
+      INSERT INTO household_members (display_name) VALUES ('ZQ42I14 Surface Guest');
+      INSERT INTO loyalty_memberships (member_id, program_id, member_number) VALUES
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42I14 Surface Guest'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42I14 Surface Inns'), '${NUMBER_GONE}'),
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42I14 Surface Guest'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42I14 Surface Lodges'), '${NUMBER_KEPT}');`);
+    const gone = Number(psql(`SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42I14 Surface Inns'`));
+    const kept = Number(psql(`SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42I14 Surface Lodges'`));
+    psql(`
+      INSERT INTO loyalty_observations (membership_id, as_of, balance, unit, source) VALUES (${gone}, CURRENT_DATE - 5, 4, 'points', 'typed'), (${gone}, CURRENT_DATE - 1, 44, 'points', 'typed');
+      INSERT INTO loyalty_instruments (membership_id, kind, description, source) VALUES (${gone}, 'free_night', 'ZQ42I14 surface night', 'typed');
+      INSERT INTO loyalty_observations (membership_id, as_of, balance, unit, source) VALUES (${kept}, CURRENT_DATE - 1, 4, 'points', 'typed');
+      INSERT INTO loyalty_stays (membership_id, program_id, confirmation_code, check_in, check_out, state, source)
+        VALUES (${kept}, (SELECT id FROM loyalty_programs WHERE name = 'ZQ42I14 Surface Lodges'), 'ZQSURFACEFOURTEEN', CURRENT_DATE - 3, CURRENT_DATE - 1, 'booked', 'typed');`);
+    const readToken = randomBytes(32).toString('base64url');
+    psql(`INSERT INTO auth_sessions (token_hash, credential_id, kind, scope, label, expires_at)
+      VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq42i14 delete read token', NOW() + interval '2 hours')`);
+    const heard = [];
+    const deleteAs = async (path, headers) => {
+      const res = await fetch(`${ORIGIN}${path}`, { method: 'DELETE', headers });
+      const text = await res.text();
+      heard.push(text);
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* 204 has no body; refusals are reported by the status checks */ }
+      return { status: res.status, text, json };
+    };
+    const asOwner = { cookie: `b8_session=${w.owner}` };
+    const rowsOf = (id) => (psql(`SELECT (SELECT count(*) FROM loyalty_memberships WHERE id = ${id}) || ',' || (SELECT count(*) FROM loyalty_observations WHERE membership_id = ${id}) || ',' || (SELECT count(*) FROM loyalty_instruments WHERE membership_id = ${id})`));
+
+    // (a) Both people see each row's trash icon and its closed dialog.
+    for (const token of [w.owner, w.two]) {
+      const page = await get('/travel', token);
+      heard.push(page.text);
+      for (const id of [gone, kept]) {
+        check('H23', page.text.includes(`data-delete-membership="${id}"`) && page.text.includes(`data-delete-dialog="${id}"`), `/travel lacks the delete control of membership ${id}`);
+      }
+    }
+
+    // (b) 401, 403, a malformed id, an unknown one: nothing changes.
+    const path = `/api/v1/loyalty/memberships/${gone}`;
+    const anon = await deleteAs(path, {});
+    check('H23', anon.status === 401, `the delete with no credential answered ${anon.status}`);
+    const scoped = await deleteAs(path, { authorization: `Bearer ${readToken}` });
+    check('H23', scoped.status === 403 && scoped.json?.error?.code === 'INSUFFICIENT_SCOPE', `the delete with a read-scope token answered ${scoped.status}`);
+    const malformed = await deleteAs('/api/v1/loyalty/memberships/abc', asOwner);
+    check('H23', malformed.status === 400, `the delete of a malformed id answered ${malformed.status}`);
+    const unknown = await deleteAs(`/api/v1/loyalty/memberships/${2 ** 30}`, asOwner);
+    check('H23', unknown.status === 404, `the delete of an unknown id answered ${unknown.status}`);
+    check('H23', rowsOf(gone) === '1,2,1', `a refused delete changed the rows (${rowsOf(gone)})`);
+
+    // (c) The membership with a stay refuses, with nothing deleted; the other one goes.
+    const refused = await deleteAs(`/api/v1/loyalty/memberships/${kept}`, asOwner);
+    check('H23', refused.status === 409 && refused.json?.error?.code === 'MEMBERSHIP_IN_USE', `the delete of a membership with a stay answered ${refused.status}`);
+    check('H23', rowsOf(kept) === '1,1,0', `the refused delete changed the rows (${rowsOf(kept)})`);
+    const done = await deleteAs(path, asOwner);
+    check('H23', done.status === 204 && done.text === '', `the delete answered ${done.status}`);
+    check('H23', rowsOf(gone) === '0,0,0', `the delete left rows behind (${rowsOf(gone)})`);
+    const twice = await deleteAs(path, asOwner);
+    check('H23', twice.status === 404, `a second delete answered ${twice.status}`);
+
+    // (d) Both people: the deleted row and its dialog are gone, the refused one is still there.
+    for (const token of [w.owner, w.two]) {
+      const page = await get('/travel', token);
+      heard.push(page.text);
+      check('H23', !page.text.includes(`data-membership-id="${gone}"`) && !page.text.includes(`data-delete-dialog="${gone}"`), '/travel still shows the deleted membership');
+      check('H23', page.text.includes(`data-membership-id="${kept}"`), '/travel lost the membership whose delete was refused');
+    }
+
+    // (e) No response holds a member number; then the step's own rows.
+    for (const text of heard) for (const canary of [NUMBER_GONE, NUMBER_KEPT]) check('H23', !holds(text, canary), 'a response of the step holds a member number');
+    psql(`
+      DELETE FROM loyalty_stays WHERE program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42I14 Surface%');
+      DELETE FROM loyalty_observations WHERE membership_id IN (SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name LIKE 'ZQ42I14 Surface%');
+      DELETE FROM loyalty_memberships WHERE program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42I14 Surface%');
+      DELETE FROM loyalty_programs WHERE name LIKE 'ZQ42I14 Surface%';
+      DELETE FROM household_members WHERE display_name = 'ZQ42I14 Surface Guest';`);
+    pass('H23', `both users: the delete route is 401 with no credential, 403 for a read-scope token, 400 for a malformed id and 404 for an unknown one, with nothing changed; a membership with a stay is 409 MEMBERSHIP_IN_USE and keeps its rows; one with two readings and a certificate is 204 and its rows are gone; a second delete is 404; /travel drops that row and its dialog for both people and keeps the refused one; ${heard.length} responses hold no member number`);
+  }
+
+  console.log('OK H1-H23');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

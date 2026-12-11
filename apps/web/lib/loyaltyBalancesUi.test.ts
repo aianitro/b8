@@ -361,7 +361,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     // P8-42i7 A1: Expires has the largest share of the grid (2.2fr against Program's 1.4fr and Tier's
     // 0.6fr), its text is `text-xs` from `sm` up, and the page container is `max-w-7xl`, so the longest
     // finding phrase fits on one line at a laptop width (measured in EVIDENCE.md).
-    expect(r.get(B)!).toContain('sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem]');
+    expect(r.get(B)!).toContain('sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem_2rem]'); // P8-42i14: a fourth action slot, the trash icon
     expect(r.get(A)!).toMatch(/<div class="[^"]*\bsm:col-start-6\b[^"]*\bsm:text-xs\b[^"]*"><span data-attention="expiry"/);
     expect(html0()).toMatch(/^<div class="p-4 sm:p-8 max-w-7xl mx-auto">/);
     expect(textOf(cellsOf(r.get(A)!))).toContain('ZQ42I Gold');
@@ -504,9 +504,9 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
         expect(dialogs[0][2], String(id)).not.toContain('Unlink card');
       }
     }
-    // Six card icons and dialogs, plus three certificate ones (A, B, F).
-    expect(occurrences(html, 'aria-haspopup="dialog"')).toBe(9);
-    expect(occurrences(html, '<dialog')).toBe(9);
+    // Six card icons and dialogs, plus three certificate ones (A, B, F), plus six delete ones (P8-42i14).
+    expect(occurrences(html, 'aria-haspopup="dialog"')).toBe(15);
+    expect(occurrences(html, '<dialog')).toBe(15);
 
     // P8-42i6: the certificate icon, only on a row with at least one UNUSED instrument, highlighted, named
     // `Certificates: N unused`, with a count badge only from two; its read-only dialog lists exactly that
@@ -523,7 +523,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
         expect(certIcons(row), String(id)).toHaveLength(0);
         expect(certDialog(row), String(id)).toHaveLength(0);
         expect(slot, String(id)).toEqual(expect.arrayContaining(['hidden', 'sm:block']));
-        expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem');
+        expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
         continue;
       }
       const icons = certIcons(row);
@@ -534,7 +534,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
       if (want.n >= 2) expect(badge?.[1], String(id)).toBe(String(want.n));
       else expect(badge, String(id)).toBeNull();
       expect(slot, String(id)).not.toContain('hidden');
-      expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem');
+      expect(phoneCols, String(id)).toBe('minmax(0,1fr)_auto_2rem_2rem_2rem_2rem');
       const dialogs = certDialog(row);
       expect(dialogs, String(id)).toHaveLength(1);
       const items = [...dialogs[0].matchAll(/<li data-instrument-id="(\d+)"[^>]*>([\s\S]*?)<\/li>/g)];

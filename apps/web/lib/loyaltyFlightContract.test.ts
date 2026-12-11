@@ -189,7 +189,7 @@ describe('the flights contract (P8-42e1b)', () => {
     // The family around it.
     expect((loyalty.LoyaltyErrorCodeSchema as unknown as { options: string[] }).options).toEqual([
       'INVALID_INPUT', 'NOT_FOUND', 'INSUFFICIENT_SCOPE', 'BROWSER_SESSION_REQUIRED', 'MEMBERSHIP_EXISTS', 'ALIAS_TAKEN',
-      'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED',
+      'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED', 'MEMBERSHIP_IN_USE',
     ]);
     expect(loyalty.LOYALTY_BOOKING_KINDS).toEqual(['hotel_booked', 'hotel_cancelled', 'flight', 'none']);
     expect(loyalty.LOYALTY_OBSERVATION_SOURCES).toEqual(['typed', 'import', 'email', 'screenshot']);

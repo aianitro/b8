@@ -35,6 +35,9 @@ export default function TravelBalancesTable({ overview, expiry, transfers, today
   // "Link a card" (P8-42b) offers the server's credit cards less the ones a membership already holds.
   const taken = new Set(rows.map((r) => r.m.cardAccountId));
   const cardChoices = overview.cardAccounts.filter((a) => !taken.has(a.id));
+  // The delete dialog's certificate count (P8-42i14): every instrument in the payload, used or not.
+  const certificates = new Map<number, number>();
+  for (const i of overview.instruments) certificates.set(i.membershipId, (certificates.get(i.membershipId) ?? 0) + 1);
 
   return (
     <div>
@@ -47,7 +50,7 @@ export default function TravelBalancesTable({ overview, expiry, transfers, today
             <span>Tier</span><span>Expires</span>
           </div>
           {groups.map((group) => group.map((row, i) => (
-            <LoyaltyMembershipLine key={row.m.id} row={row} first={i === 0} today={day} cardChoices={cardChoices} />
+            <LoyaltyMembershipLine key={row.m.id} row={row} first={i === 0} today={day} cardChoices={cardChoices} certificates={certificates.get(row.m.id) ?? 0} />
           )))}
         </div>
       )}

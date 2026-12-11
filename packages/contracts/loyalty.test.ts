@@ -406,7 +406,9 @@ describe('the loyalty contract', () => {
     expect(LoyaltyMembershipCreateRequestSchema.safeParse({ memberId: 1, programId: 2, earn: null }).success).toBe(false);
     expect(LoyaltyMembershipCreateRequestSchema.safeParse({ memberId: 1, programId: 2 }).success).toBe(true);
     const codes = ['INVALID_INPUT', 'NOT_FOUND', 'INSUFFICIENT_SCOPE', 'BROWSER_SESSION_REQUIRED', 'MEMBERSHIP_EXISTS',
-      'ALIAS_TAKEN', 'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED'];
+      'ALIAS_TAKEN', 'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED',
+      // P8-42i14: the membership delete's refusal.
+      'MEMBERSHIP_IN_USE'];
     for (const code of codes) expect(LoyaltyErrorCodeSchema.safeParse(code).success, code).toBe(true);
     expect([...LoyaltyErrorCodeSchema.options].sort()).toEqual([...codes].sort());
     const night = { kind: 'free_night', description: 'ZQ42B night' };
@@ -527,7 +529,9 @@ describe('the loyalty inbox contract (P8-42c1)', () => {
 
     // The error codes: the nine of P8-42a to P8-42b2 and the two new ones, exactly.
     const codes = ['INVALID_INPUT', 'NOT_FOUND', 'INSUFFICIENT_SCOPE', 'BROWSER_SESSION_REQUIRED', 'MEMBERSHIP_EXISTS', 'ALIAS_TAKEN',
-      'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED'];
+      'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED',
+      // P8-42i14: the membership delete's refusal.
+      'MEMBERSHIP_IN_USE'];
     for (const code of codes) accepts(LoyaltyErrorCodeSchema, code, `code ${code}`);
     expect([...LoyaltyErrorCodeSchema.options].sort()).toEqual([...codes].sort());
 
@@ -638,7 +642,9 @@ describe('the loyalty inbox reading contract (P8-42c2)', () => {
 
     // ── The error codes: the old ones and ITEM_RESOLVED ──
     const codes = ['INVALID_INPUT', 'NOT_FOUND', 'INSUFFICIENT_SCOPE', 'BROWSER_SESSION_REQUIRED', 'MEMBERSHIP_EXISTS', 'ALIAS_TAKEN',
-      'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED'];
+      'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED',
+      // P8-42i14: the membership delete's refusal.
+      'MEMBERSHIP_IN_USE'];
     expect([...LoyaltyErrorCodeSchema.options].sort()).toEqual([...codes].sort());
 
     // ── The constants, in the order SPEC.md "Contracts touched" lists them ──

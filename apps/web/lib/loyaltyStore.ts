@@ -46,9 +46,10 @@
 //
 // ─── APPEND-ONLY OBSERVATIONS ─────────────────────────────────────────────────────────────────
 //
-// `addObservation` INSERTs. There is no statement here, or anywhere in loyalty code, that updates or
-// deletes an observation: a corrected balance is a newer reading, and the current balance is derived
-// from all of them by the shared reducer.
+// `addObservation` INSERTs. There is no statement here, or anywhere in loyalty code, that updates an
+// observation or deletes one by itself: a corrected balance is a newer reading, and the current balance
+// is derived from all of them by the shared reducer. The one DELETE (P8-42i14) takes every reading of a
+// membership with the membership itself, in `deleteMembership`, when the owner deletes the membership.
 //
 // ─── THE LOYALTY INBOX (P8-42c1) ──────────────────────────────────────────────────────────────
 //
@@ -753,6 +754,100 @@ export async function patchMembership(id: number, body: LoyaltyMembershipPatchRe
     if (body.earn !== undefined) log.info('loyalty earn description changed', { count: body.earn === null ? 0 : body.earn.rules.length });
     return { ok: true, value: (await membershipView(id)) as LoyaltyMembership };
   } catch (err) {
+    return fromPgError(err);
+  }
+}
+
+// ─── Deleting a membership (P8-42i14) ──────────────────────────────────────────────────────────
+//
+// WHAT GOES AND WHAT REFUSES are the contract's (`MEMBERSHIP_IN_USE` in `@b8/contracts/loyalty`),
+// read from the foreign keys in `db/schema.sql`. The membership's own data goes with it: its
+// observations and instruments (no ON DELETE action, so deleted here, explicitly, before the row) and
+// its earn rules and elite target (ON DELETE CASCADE). Anything the owner calls a trip or mail refuses
+// the whole delete, in any state: a stay, a flight leg, a transfer on either side, a balance, booking
+// or flight mail reading, and a redemption paid with one of its instruments. The member and the
+// program are never touched; a linked card is released because the row that held it is gone.
+//
+// ONE TRANSACTION, LOCK FIRST. The membership row is taken `FOR UPDATE` before anything is checked.
+// Every insert of a child row checks its foreign key with `FOR KEY SHARE` on this row, so an insert
+// that arrives while the delete runs waits for it and then fails on its own foreign key: it can never
+// land between the check and the delete. An insert that was already in flight when the delete came
+// holds the share lock, so the delete waits for it instead, and then its check sees the new row and
+// refuses. A refusal changes nothing, and a failure at any statement rolls back every one before it.
+// The instruments are locked the same way, for the one reference whose foreign key names an
+// instrument rather than the membership (a redemption's `instrument_id`; see `deleteMembership`).
+//
+// THE FOREIGN KEY IS THE BACKSTOP. Should a reference this check does not know about ever exist (a
+// table added later), the membership's own DELETE fails with 23503 and the transaction rolls back.
+// That is answered as the same 409, with the generic message, never as a 500 and never as the 400
+// `fromPgError` gives a create whose referenced row is missing.
+//
+// THE OBSERVATION CHECK GOES THROUGH THE READINGS TOO. A balance reading row names the observation it
+// appended as well as the membership, and the schema does not force the two to agree, so a reading
+// whose `observation_id` is one of this membership's observations refuses even when its
+// `membership_id` names another membership.
+//
+// The refusal names the KIND of reference only. Which reference comes first in the answer is the order
+// of the list below, so the same state always gives the same sentence.
+
+/** Every reference that refuses the delete, in the order the answer names them. `$1` is the membership. */
+const MEMBERSHIP_REFERENCES: { what: string; exists: string; message: string }[] = [
+  { what: 'stay', exists: 'SELECT 1 FROM loyalty_stays WHERE membership_id = $1',
+    message: 'A hotel stay is recorded on this membership. Nothing was deleted.' },
+  { what: 'segment', exists: 'SELECT 1 FROM loyalty_segments WHERE membership_id = $1',
+    message: 'A flight is recorded on this membership. Nothing was deleted.' },
+  { what: 'transfer', exists: 'SELECT 1 FROM loyalty_transfers WHERE out_membership_id = $1 OR in_membership_id = $1',
+    message: 'A point transfer is recorded on this membership. Nothing was deleted.' },
+  { what: 'inbox_read',
+    exists: `SELECT 1 FROM loyalty_inbox_reads
+              WHERE membership_id = $1
+                 OR observation_id IN (SELECT id FROM loyalty_observations WHERE membership_id = $1)`,
+    message: 'A balance read from mail points at this membership. Nothing was deleted.' },
+  { what: 'booking_read', exists: 'SELECT 1 FROM loyalty_inbox_booking_reads WHERE membership_id = $1',
+    message: 'A hotel booking read from mail points at this membership. Nothing was deleted.' },
+  { what: 'flight_read', exists: 'SELECT 1 FROM loyalty_inbox_flight_reads WHERE membership_id = $1',
+    message: 'A flight booking read from mail points at this membership. Nothing was deleted.' },
+  { what: 'redemption',
+    exists: 'SELECT 1 FROM loyalty_redemptions WHERE instrument_id IN (SELECT id FROM loyalty_instruments WHERE membership_id = $1)',
+    message: "A redemption was paid with one of this membership's certificates. Nothing was deleted." },
+];
+
+/** The first refusing reference's index in `MEMBERSHIP_REFERENCES`, in one statement; null when none. */
+const REFERENCE_SQL = `SELECT min(i) AS i FROM (${MEMBERSHIP_REFERENCES.map((r, i) => `SELECT ${i} AS i WHERE EXISTS (${r.exists})`).join(' UNION ALL ')}) found`;
+
+/**
+ * Deletes a membership with its own data, or refuses with nothing changed: 404 for an unknown id,
+ * 409 `MEMBERSHIP_IN_USE` while anything in `MEMBERSHIP_REFERENCES` points at it. See the block above.
+ */
+export async function deleteMembership(id: number): Promise<LoyaltyResult<null>> {
+  try {
+    const outcome = await inTransaction(async (client): Promise<{ kind: 'missing' } | { kind: 'in_use'; message: string } | { kind: 'done' }> => {
+      const locked = await client.query('SELECT 1 FROM loyalty_memberships WHERE id = $1 FOR UPDATE', [id]);
+      if (locked.rows.length === 0) return { kind: 'missing' };
+      // The instruments too (P8-42i14 A1, review N1): a redemption's `instrument_id` FK is ON DELETE
+      // SET NULL and checks the INSTRUMENT row, not the membership, so the lock above does not hold it
+      // off. Locked here, a redemption UPDATE already pointing at one of them makes this wait until it
+      // commits (and the check below then sees it), and one that comes later waits for this delete and
+      // fails its own FK. Without it, the instruments DELETE would wait for that UPDATE and then
+      // silently null its "paid with" link.
+      await client.query('SELECT 1 FROM loyalty_instruments WHERE membership_id = $1 FOR UPDATE', [id]);
+      const found = await client.query<{ i: number | null }>(REFERENCE_SQL, [id]);
+      const first = found.rows[0]?.i ?? null;
+      if (first !== null) return { kind: 'in_use', message: MEMBERSHIP_REFERENCES[first].message };
+      // Readings and instruments first: neither has an ON DELETE action, so the membership's own
+      // DELETE would fail on them. Earn rules and the elite target cascade with that DELETE.
+      await client.query('DELETE FROM loyalty_observations WHERE membership_id = $1', [id]);
+      await client.query('DELETE FROM loyalty_instruments WHERE membership_id = $1', [id]);
+      await client.query('DELETE FROM loyalty_memberships WHERE id = $1', [id]);
+      return { kind: 'done' };
+    });
+    if (outcome.kind === 'missing') return notFound();
+    if (outcome.kind === 'in_use') return fail('MEMBERSHIP_IN_USE', outcome.message);
+    log.info('loyalty membership deleted', { count: 1 });
+    return { ok: true, value: null };
+  } catch (err) {
+    // The backstop: a reference the list does not know about. The transaction has rolled back.
+    if ((err as { code?: string })?.code === '23503') return fail('MEMBERSHIP_IN_USE');
     return fromPgError(err);
   }
 }

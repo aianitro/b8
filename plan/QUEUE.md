@@ -113,6 +113,7 @@ the item that justified it.
 | P8-42i11-travel-no-filter-bar | 42i (follow-up, [ITEM.md](tasks/P8-42i11-travel-no-filter-bar/ITEM.md)) | **G4** 2026-12-10 (owner request: remove the Balances filter chips; the filter URL parameter is retired and old links show every row) | P8-42i10 (merged) | none |
 | P8-42i12-travel-no-row-expansion | 42i (follow-up, [ITEM.md](tasks/P8-42i12-travel-no-row-expansion/ITEM.md)) | **G4** 2026-12-10 (owner request: no expandable section per membership; owner chose to drop its controls; routes untouched) | P8-42i11 (merged) | none |
 | P8-42i13-travel-add-in-tab-row | 42i (follow-up, [ITEM.md](tasks/P8-42i13-travel-add-in-tab-row/ITEM.md)) | **G4** 2026-12-10 (owner request: Add on the tab row in the app's outlined Add style; icon-only on phone) | P8-42i12 (merged) | none |
+| P8-42i14-travel-delete-membership | 42i (follow-up, [ITEM.md](tasks/P8-42i14-travel-delete-membership/ITEM.md)) | **G4** 2026-12-11 (G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS → A1 G4 ✅; owner decisions: own data goes, refused while trips or mail reference it; trash icon with confirm) — DELETE membership route, new `MEMBERSHIP_IN_USE` code | P8-42i13 (merged) | `packages/contracts/loyalty.ts` (additive code) |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

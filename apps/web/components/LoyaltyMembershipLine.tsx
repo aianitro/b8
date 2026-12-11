@@ -42,6 +42,10 @@
 // "UPDATE FROM SCREENSHOT" (P8-42d) is the row's camera button: `LoyaltyScreenshotCapture` unchanged,
 // its text label shrunk to nothing visually (it stays the button's accessible name) under a camera
 // glyph. When it opens its form, its cell spans the whole row below the cells.
+//
+// THE TRASH ICON (P8-42i14) is the row's last action, after the camera, at every width: it opens the
+// delete confirm (`LoyaltyDeleteMembership`). It takes one more 2rem column at the end of both grids,
+// so the actions still line up across rows.
 
 import { useState } from 'react';
 import type { LoyaltyCardAccount } from '@b8/contracts/loyalty';
@@ -55,6 +59,7 @@ import LoyaltyCopyNumber from './LoyaltyCopyNumber';
 import LoyaltyKindIcon from './LoyaltyKindIcon';
 import LoyaltyInlineBalance from './LoyaltyInlineBalance';
 import LoyaltyCertificatePopup from './LoyaltyCertificatePopup';
+import LoyaltyDeleteMembership from './LoyaltyDeleteMembership';
 
 /**
  * The table's columns from `sm` up; the header row in `TravelBalancesTable` uses the same template.
@@ -83,8 +88,8 @@ import LoyaltyCertificatePopup from './LoyaltyCertificatePopup';
 // longest finding phrase (the inactivity one at a two-digit day count, measured 255 px at
 // `text-xs`) and the transfer tag fit untruncated, and a two-word program name keeps its room. Below
 // that width the phrase truncates (full text in the DOM and its `title`).
-const DESKTOP_GRID = 'sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem] gap-x-3';
-export const ROW_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem] ${DESKTOP_GRID}`;
+const DESKTOP_GRID = 'sm:grid-cols-[minmax(0,1.4fr)_minmax(9.5rem,1.2fr)_minmax(9.5rem,0.9fr)_minmax(7.5rem,1fr)_minmax(0,0.6fr)_minmax(0,2.2fr)_2rem_2rem_2rem_2rem] gap-x-3';
+export const ROW_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem] ${DESKTOP_GRID}`;
 /**
  * THE CERTIFICATE ICON (P8-42i6) takes a 2rem action slot, left of the card icon (the actions are
  * certificate, card and screenshot since P8-42i12 removed the expand toggle). From `sm` up
@@ -93,25 +98,29 @@ export const ROW_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem] ${DESKTOP
  * template); a row without keeps `ROW_GRID`'s phone columns, as P8-42i3's A1 did for the card. The
  * actions are the row's last columns either way, so they line up across rows.
  */
-const CERT_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem] ${DESKTOP_GRID}`;
+const CERT_GRID = `grid grid-cols-[minmax(0,1fr)_auto_2rem_2rem_2rem_2rem] ${DESKTOP_GRID}`;
 /** A middle dot before every phone-line item but the first visible one; none from `sm` up. */
 const SEP = "before:mr-1 before:content-['·'] sm:before:mr-0 sm:before:content-none";
 
-export default function LoyaltyMembershipLine({ row, first, today, cardChoices }: {
+export default function LoyaltyMembershipLine({ row, first, today, cardChoices, certificates = 0 }: {
   row: BalanceRow;
   /** The first visible row of its program's group: the only one that names the program. */
   first: boolean;
   /** `YYYY-MM-DD`, or null before the device's day is known (the as-of date stands in). */
   today: string | null;
   cardChoices: LoyaltyCardAccount[];
+  /** Every instrument of the membership in the page's payload, used or not: the delete dialog's count. */
+  certificates?: number;
 }) {
   // The inline balance editor's refusal (P8-42i8), shown under the row while its input stays open.
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const { m } = row;
-  // Phone action columns: certificate (only when there is one), card, camera, after the two text
-  // columns; from `sm` up they are columns 7 to 9 for every row.
+  // Phone action columns: certificate (only when there is one), card, camera, trash, after the two
+  // text columns; from `sm` up they are columns 7 to 10 for every row.
   const certs = row.unused.length > 0;
-  const col = certs ? { card: 'col-start-4', camera: 'col-start-5' } : { card: 'col-start-3', camera: 'col-start-4' };
+  const col = certs
+    ? { card: 'col-start-4', camera: 'col-start-5', trash: 'col-start-6' }
+    : { card: 'col-start-3', camera: 'col-start-4', trash: 'col-start-5' };
   const marked = row.findings.length > 0 || row.lateTransfer;
   // Which phone-line items show below `sm` (member, tier, age), so the dots go between visible items
   // only. The attention note is not among them: below `sm` it takes a line of its own, as a phrase is
@@ -192,6 +201,9 @@ export default function LoyaltyMembershipLine({ row, first, today, cardChoices }
             <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
             <circle cx="12" cy="13" r="3.5" />
           </svg>
+        </div>
+        <div data-cell="delete" className={`${col.trash} row-start-1 row-span-2 self-center sm:col-start-10 sm:row-start-1 sm:row-span-1`}>
+          <LoyaltyDeleteMembership membershipId={m.id} holder={`${row.programName} · ${m.memberDisplayName}`} hasReading={m.balance !== null} certificates={certificates} />
         </div>
       </div>
       {balanceError !== null && <p role="alert" data-cell="balance-error" className="pb-2 text-right text-sm text-red-500">{balanceError}</p>}

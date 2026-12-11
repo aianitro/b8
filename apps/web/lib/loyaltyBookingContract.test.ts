@@ -133,7 +133,7 @@ describe('the stays contract (P8-42e1)', () => {
 
     const codes = (exported('LoyaltyErrorCodeSchema') as { options: string[] }).options;
     expect(codes).toEqual(['INVALID_INPUT', 'NOT_FOUND', 'INSUFFICIENT_SCOPE', 'BROWSER_SESSION_REQUIRED', 'MEMBERSHIP_EXISTS', 'ALIAS_TAKEN',
-      'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED']);
+      'MEMBER_NAME_TAKEN', 'MEMBER_USER_TAKEN', 'CARD_ALREADY_LINKED', 'DOMAIN_TAKEN', 'ADDRESS_TAKEN', 'ITEM_RESOLVED', 'MEMBERSHIP_IN_USE']);
     expect(exported('LOYALTY_OBSERVATION_SOURCES')).toEqual(['typed', 'import', 'email', 'screenshot']);
   });
 });

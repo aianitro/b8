@@ -174,7 +174,7 @@ describe('P8-42g contract, section, card, client and wiring', () => {
     expect(keysOf(loyalty.LoyaltyInactivityRuleResponseSchema)).not.toContain('memberNumber');
 
     // Unchanged neighbours.
-    expect((loyalty.LoyaltyErrorCodeSchema as unknown as { options: string[] }).options).toHaveLength(12);
+    expect((loyalty.LoyaltyErrorCodeSchema as unknown as { options: string[] }).options).toHaveLength(13);
     for (const n of ['LoyaltyOverviewSchema', 'LoyaltyBookingsSchema', 'LoyaltyFlightsSchema', 'LoyaltyRedemptionsSchema', 'LoyaltyTransfersSchema', 'LoyaltyMembershipSchema']) {
       const keys = keysOf((loyalty as unknown as Record<string, z.ZodType>)[n]);
       expect(keys, n).not.toContain('expiry');

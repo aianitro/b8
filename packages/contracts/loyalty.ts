@@ -40,8 +40,14 @@
 //
 //   POST  /api/v1/loyalty/programs/[id]/inactivity       LoyaltyInactivityRuleRequestSchema → LoyaltyInactivityRuleResponseSchema
 //
-// There is no route that updates or deletes an observation, and none that deletes a member, a
-// program, a membership or an instrument. An edited balance is a POST of a new observation.
+// (P8-42i14) deleting a membership adds one more route, so there are twenty-nine endpoints in all;
+// it answers 204 with no body, so it has no response schema, and it takes no request body:
+//
+//   DELETE /api/v1/loyalty/memberships/[id]               —                                → 204 (no body); 409 `MEMBERSHIP_IN_USE`
+//
+// There is no route that updates or deletes an observation by itself, and none that deletes a
+// member, a program or an instrument by itself. An edited balance is a POST of a new observation.
+// The one way an observation or an instrument goes is with its membership, through the DELETE above.
 //
 // WHO RECEIVES THESE SHAPES: both b8 users, as peers, with no per-user filtering. A read-scope bearer
 // token may call the GETs; every write refuses it (`INSUFFICIENT_SCOPE`, 403) at the handler itself.
@@ -472,6 +478,32 @@ export const LoyaltyReadCoverageSchema = z.enum(LOYALTY_READ_COVERAGE);
  *   `ITEM_RESOLVED`            409 — a queue action on a reads row that is not `pending` (already
  *                                    resolved, or never a queue item). Two simultaneous applies on
  *                                    one item: one 200, one of these, exactly one observation.
+ *   `MEMBERSHIP_IN_USE`        409 — (P8-42i14) a membership DELETE refused because something the
+ *                                    delete must not take with it still points at the membership.
+ *                                    Nothing changed. Exactly these references refuse, whatever
+ *                                    their state (a cancelled stay or leg, a dismissed transfer and
+ *                                    a settled or ignored read all count):
+ *                                      - a `loyalty_stays` row on the membership;
+ *                                      - a `loyalty_segments` row on the membership;
+ *                                      - a `loyalty_transfers` row with the membership on EITHER
+ *                                        side (`out_membership_id` or `in_membership_id`);
+ *                                      - a `loyalty_inbox_reads` row whose `membership_id` is the
+ *                                        membership OR whose `observation_id` is one of its
+ *                                        observations;
+ *                                      - a `loyalty_inbox_booking_reads` or
+ *                                        `loyalty_inbox_flight_reads` row whose `membership_id` is
+ *                                        the membership;
+ *                                      - a `loyalty_redemptions` row whose `instrument_id` is one of
+ *                                        its instruments. (A redemption of one of its stays or
+ *                                        flight bookings already refuses through that stay or leg.)
+ *                                    What the delete DOES take, in one transaction, is the
+ *                                    membership's own data: its observations, its instruments, its
+ *                                    earn rules and its elite target. The member and the program
+ *                                    are never deleted; a linked card is released with the row. A
+ *                                    reference that lands between the check and the delete is
+ *                                    refused by its foreign key and answered with this code, never
+ *                                    a 500. The message names the kind of reference only, never a
+ *                                    code, number, name or id.
  *
  * Linking an account that does not exist, or whose type is not `credit`, is `INVALID_INPUT` (400)
  * with nothing changed. The message never echoes a submitted benefit description.
@@ -489,6 +521,7 @@ export const LoyaltyErrorCodeSchema = z.enum([
   'DOMAIN_TAKEN',
   'ADDRESS_TAKEN',
   'ITEM_RESOLVED',
+  'MEMBERSHIP_IN_USE',
 ]);
 
 // ─── Primitives ─────────────────────────────────────────────────────────────────────────────────

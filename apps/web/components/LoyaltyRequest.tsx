@@ -26,3 +26,22 @@ export async function send(method: 'POST' | 'PATCH', path: string, body: unknown
     return { ok: false, message: 'The server could not be reached. Try again.' };
   }
 }
+
+/** A DELETE's outcome: a refusal also carries the HTTP status (null when the server was not reached). */
+export type DeleteResult = { ok: true } | { ok: false; status: number | null; message: string };
+
+/**
+ * A DELETE to a loyalty route (P8-42i14): no request body, and success is 204 with no body, so it is
+ * read by status rather than by `success`. A refusal is the server's message, as for `send`, with its
+ * status, so the caller can tell "already gone" (404) from a real refusal.
+ */
+export async function sendDelete(path: string): Promise<DeleteResult> {
+  try {
+    const res = await fetch(path, { method: 'DELETE' });
+    if (res.status === 204) return { ok: true };
+    const data = await res.json().catch(() => null);
+    return { ok: false, status: res.status, message: data?.error?.message ?? 'That did not work. Try again.' };
+  } catch {
+    return { ok: false, status: null, message: 'The server could not be reached. Try again.' };
+  }
+}

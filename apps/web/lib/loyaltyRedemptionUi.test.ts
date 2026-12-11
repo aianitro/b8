@@ -198,8 +198,8 @@ describe('redemptions and elite progress (P8-42e2)', () => {
     accepts('LoyaltyRedemptionResponseSchema', { success: true, data: stayEntry() });
     accepts('LoyaltyEliteTargetResponseSchema', { success: true, data: { membershipId: 2, nights: null } });
 
-    // Nothing else moved: the twelve error codes, and the older payloads still refuse the new keys.
-    expect(loyalty.LoyaltyErrorCodeSchema.options).toHaveLength(12);
+    // Nothing else moved: the thirteen error codes, and the older payloads still refuse the new keys.
+    expect(loyalty.LoyaltyErrorCodeSchema.options).toHaveLength(13);
     const overview = JSON.parse(JSON.stringify(OVERVIEW));
     for (const key of ['redemptions', 'elite', 'targetNights']) {
       refuses('LoyaltyBookingsSchema', { ...BOOKINGS, [key]: [] }, `bookings with ${key}`);

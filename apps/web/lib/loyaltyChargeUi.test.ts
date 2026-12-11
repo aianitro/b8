@@ -209,8 +209,8 @@ describe('stay charges (P8-42e2c)', () => {
     refuses(R, { success: true });
     expect(keysOf(schema(R) as unknown as z.ZodType)).not.toContain('memberNumber');
 
-    // Nothing else moved: the twelve error codes, and the older payloads refuse the new keys.
-    expect(loyalty.LoyaltyErrorCodeSchema.options).toHaveLength(12);
+    // Nothing else moved: the thirteen error codes, and the older payloads refuse the new keys.
+    expect(loyalty.LoyaltyErrorCodeSchema.options).toHaveLength(13);
     const overview = JSON.parse(JSON.stringify(OVERVIEW));
     for (const key of ['charges', 'charge', 'offers']) {
       refuses('LoyaltyOverviewSchema', { ...overview, [key]: [] }, `the overview with ${key}`);

@@ -134,7 +134,7 @@ describe('point transfers on /travel (P8-42f)', () => {
       loyalty.LOYALTY_TRANSFER_PAIR_EARLY_DAYS, loyalty.LOYALTY_TRANSFER_USUAL_DELAY_DAYS, loyalty.LOYALTY_TRANSFER_DATE_BACK_DAYS,
       loyalty.LOYALTY_TRANSFER_TYPED_MATCH_DAYS, loyalty.LOYALTY_TRANSFER_AMOUNT_DIGITS_MAX]).toEqual([50, 5, 4, 30, 1, 10, 60, 3, 9]);
     expect(loyalty.LOYALTY_TRANSFER_KINDS).toEqual(['transfer_out', 'transfer_in', 'none']);
-    expect((loyalty.LoyaltyErrorCodeSchema as unknown as { options: string[] }).options).toHaveLength(12);
+    expect((loyalty.LoyaltyErrorCodeSchema as unknown as { options: string[] }).options).toHaveLength(13);
 
     // One entry.
     const E = 'LoyaltyTransferSchema';
