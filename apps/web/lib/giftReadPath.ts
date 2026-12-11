@@ -82,6 +82,40 @@ export function giftLinkedSql(a: string): string {
   return `EXISTS (SELECT 1 FROM gift_transactions gt WHERE gt.transaction_id = ${alias(a)}.id)`;
 }
 
+/**
+ * What the giver of a held row is told about it on /transactions (UX2): who it is hidden from, and
+ * the reveal date as Postgres wrote it (`reveal_date::text`, `YYYY-MM-DD`). Never re-parsed in JS:
+ * a `Date` built from a bare ISO day is UTC midnight, and west of Greenwich it prints the day before.
+ */
+export type GiftHold = { recipient: string; reveal: string };
+
+/**
+ * The giver's hold on the row `a`, for `viewer` — a scalar SQL expression that is a `GiftHold` as
+ * jsonb when `viewer` gave the gift holding the row and it is not yet revealed, and NULL otherwise.
+ *
+ * THE SAME CLOCK AS THE MASK. `reveal_date > CURRENT_DATE`, evaluated in the statement that reads the
+ * row, so the mark and the masking cannot disagree about which day it is — not even across midnight,
+ * which a second query could straddle. On the reveal date itself the gift is revealed: no hold.
+ *
+ * THE GIVER ONLY, IN SQL. `giver_user_id = viewer` is plain equality on purpose, where the masking
+ * predicate uses `IS DISTINCT FROM`: here the question is "is this viewer the giver", and a NULL
+ * viewer — nobody we can name — must be no one's giver, which `=` gives by yielding NULL. For every
+ * other viewer the recipient's name and the reveal date are never selected at all, so they cannot
+ * reach a render that does not belong to the giver. The recipient is never the giver
+ * (`gifts_giver_not_recipient`), so no row carries a hold for the person it is hidden from.
+ *
+ * At most one value per row: `gift_transactions.transaction_id` is its primary key, so the scalar
+ * subquery cannot return two rows and the row set of the reader is unchanged.
+ */
+export function giftHoldSql(a: string, viewer: GiftViewer): string {
+  return `(SELECT jsonb_build_object('recipient', u.display_name, 'reveal', g.reveal_date::text)
+             FROM gift_transactions gt JOIN gifts g ON g.id = gt.gift_id
+             JOIN users u ON u.id = g.recipient_user_id
+            WHERE gt.transaction_id = ${alias(a)}.id
+              AND g.reveal_date > CURRENT_DATE
+              AND g.giver_user_id = ${viewerLiteral(viewer)}::int)`;
+}
+
 /** One column of the row source, as `TRANSACTION_COLUMN_MASK` says to project it. */
 function projected(column: string, treatment: 'keep' | 'null' | 'label' | 'false'): string {
   switch (treatment) {

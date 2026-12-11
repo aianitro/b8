@@ -9,7 +9,7 @@ import type { Transaction } from '@b8/contracts/types';
 import { loadCategoryOptions } from '@/lib/categoryOptionsRead';
 import TransactionFilter from '@/components/TransactionFilter';
 import TransactionTable from '@/components/TransactionTable';
-import { visibleTransactions, type GiftViewer } from '@/lib/giftReadPath';
+import { giftHoldSql, visibleTransactions, type GiftHold, type GiftViewer } from '@/lib/giftReadPath';
 import { pageViewer } from '@/lib/giftViewer';
 
 type GroupPeer = { account_name: string; amount: string };
@@ -29,6 +29,12 @@ type TxRow = Transaction & {
   location_city: string | null;
   location_region: string | null;
   has_receipt: boolean;
+  /**
+   * The giver's hold on this row (UX2): set only when the viewer gave the gift holding it and it is
+   * not yet revealed. As selected it is NULL on every other row; `getData` then removes the key, so
+   * a row with no hold reaches the table with no `gift_hold` key at all — see the note there.
+   */
+  gift_hold?: GiftHold;
 };
 
 type AccountOption = { id: string; name: string; landscape: string };
@@ -149,7 +155,7 @@ async function getData(
   // watched chip, which counts a flag that is itself row content and so follows the list.
   const rowsSource = visibleTransactions(viewer);
   const [txns, cats, counts, accounts, props] = await Promise.all([
-    db.query<TxRow>(
+    db.query<Omit<TxRow, 'gift_hold'> & { gift_hold: GiftHold | null }>(
       `SELECT t.id, t.plaid_transaction_id, t.account_id, t.date::text AS date,
               t.amount, t.name, t.merchant_name, t.plaid_category, t.mapped_category,
               t.rule_applied, t.created_at, t.transfer_group_id, t.hidden,
@@ -170,7 +176,13 @@ async function getData(
               (SELECT jsonb_agg(jsonb_build_object('account_name', a2.name, 'amount', t2.amount) ORDER BY t2.id)
                  FROM transactions t2 JOIN accounts a2 ON a2.id = t2.account_id
                 WHERE t2.transfer_group_id = t.transfer_group_id AND t2.id != t.id
-              ) AS group_peers
+              ) AS group_peers,
+              -- The giver's mark (UX2): a recipient name and a reveal date, selected only when THIS
+              -- viewer gave the gift holding the row and Postgres's CURRENT_DATE is before the reveal
+              -- — the masking's own clock, in the masking's own statement. NULL for everyone else,
+              -- who is therefore never sent the name. Last in the list, so removing it below leaves
+              -- every other key where it was.
+              ${giftHoldSql('t', viewer)} AS gift_hold
        FROM ${rowsSource} t
        JOIN accounts a ON a.id = t.account_id
        WHERE 1=1 AND a.track_transactions = TRUE ${where} ORDER BY t.date DESC, t.id DESC`,
@@ -218,7 +230,12 @@ async function getData(
     ),
   ]);
   return {
-    transactions: txns.rows,
+    // NO HOLD IS NO KEY, not a null one. These rows are serialized into the page's flight data as
+    // the table's props, and a `gift_hold: null` on every row would make the recipient's payload
+    // differ from what it was before the mark existed — a difference that says "this page can carry
+    // something about gifts" to the one person it must say nothing to. Only the giver's held rows
+    // keep the key, and it stays last, after every key the row already had.
+    transactions: txns.rows.map(({ gift_hold, ...row }): TxRow => (gift_hold === null ? row : { ...row, gift_hold })),
     categories: cats,
     total: Number(counts.rows[0].total),
     uncategorized: Number(counts.rows[0].uncategorized),

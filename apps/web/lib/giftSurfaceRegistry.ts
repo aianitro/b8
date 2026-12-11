@@ -170,6 +170,9 @@ export const PAGES: Surface[] = [
   { file: 'app/receipts/page.tsx', classes: ['text-bearing'], scenario: 'H2' },
   { file: 'app/rules/page.tsx', classes: ['text-bearing'], scenario: 'H6' },
   { file: 'app/sandbox/page.tsx', classes: ['numeric-only'] },
+  // Since UX2 the giver's held rows carry a mark naming the recipient and the reveal date. H24 proves
+  // the giver sees it and that the recipient's and a third viewer's HTML and flight data are
+  // byte-identical to the render before the mark existed.
   { file: 'app/transactions/page.tsx', classes: ['text-bearing'], scenario: 'H2' },
   // Nights & Miles (P8-42a): loyalty balances and masked member numbers (H11). Since P8-42b each
   // linked card's line carries the posted date of its annual fee, found in the ledger through the

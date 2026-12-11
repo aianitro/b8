@@ -8,6 +8,8 @@ import type { CategorySuggestionView } from '@/lib/domain/categorySuggest';
 import MerchantMark from './MerchantMark';
 import { TransactionDetailButton } from './TransactionDetailSheet';
 import ReceiptMark from './ReceiptMark';
+import GiftHoldMark from './GiftHoldMark';
+import type { GiftHold } from '@/lib/giftReadPath';
 import TransferLinkButton from './TransferLinkButton';
 import { detailLine, enrichmentDetail } from '@/lib/enrichedDisplay';
 import { useVisibleViewport } from '@/lib/useVisibleViewport';
@@ -45,6 +47,12 @@ type TxRow = {
   location_region: string | null;
   /** A receipt photo is attached. Absent from callers that do not ask, which reads as none. */
   has_receipt?: boolean;
+  /**
+   * Present only on a row the viewer gave as a gift that is not yet revealed (UX2), and absent —
+   * never null — on every other row and for every other viewer. Absent from callers that do not
+   * ask, which reads as no mark.
+   */
+  gift_hold?: GiftHold;
 };
 
 type PropertyOption = { id: number; nickname: string };
@@ -819,6 +827,10 @@ export default function TransactionTable({ transactions, categories, accounts, p
                         <span className="detail-title font-medium text-slate-800 transition-colors">
                           {t.merchant_name ?? t.name ?? <span className="text-slate-300">—</span>}
                         </span>
+                        {/* The giver's mark comes first: it is the reason the row looks unlike
+                            what the other person sees. Absent key, no element — so a row with no
+                            hold renders exactly what it rendered before the mark existed. */}
+                        {t.gift_hold && <GiftHoldMark hold={t.gift_hold} />}
                         {t.has_receipt && <ReceiptMark />}
                         {t.name && t.merchant_name && t.name !== t.merchant_name && (
                           <div className="hidden sm:block text-xs text-slate-400 mt-0.5">{t.name}</div>

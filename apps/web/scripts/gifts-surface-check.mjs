@@ -48,7 +48,15 @@
 // no credential, 403 for a read-scope token, 400 for a malformed id, 404 for an unknown one, 409 with
 // nothing changed while a stay points at the membership, 204 for one with readings and a certificate,
 // its row and its delete dialog gone from /travel for both people, and no member number in any
-// response), so the final line is now `OK H1-H23`.
+// response), so the final line was `OK H1-H23`.
+// UX2 added H24 (the giver's gift mark on /transactions: a fresh recipient, a held row and a plain one
+// of its own, the giver's mark named and titled `Hidden from <recipient> until <reveal date>` on that
+// row alone, the recipient's and a third viewer's HTML and flight data holding none of it, nobody and a
+// revoked session refused, the reveal boundary on Postgres's calendar, equal counts, another giver's
+// row unmarked, no mark on the other row pages and none of it in the server's output), so the final
+// line is now `OK H1-H24`. Run with `GIFTS_CHECK_DUMP_DIR=<dir>`, H24 also writes each viewer's
+// /transactions HTML and flight body there before asserting anything, for a byte diff against the
+// same script run at an earlier commit; unset, nothing is written and every request is the same.
 // P8-42i made /travel four tabs (Balances by default, then `?tab=trips`, `?tab=certificates`,
 // `?tab=inbox`) with the balances as one table, so each step reads the tab its content moved to: H14
 // and H15 the inbox tab, H17 to H21 the trips tab. H16 counts the amber dots (`data-attention=
@@ -87,7 +95,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
-import { createWriteStream, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1817,7 +1825,194 @@ try {
     pass('H23', `both users: the delete route is 401 with no credential, 403 for a read-scope token, 400 for a malformed id and 404 for an unknown one, with nothing changed; a membership with a stay is 409 MEMBERSHIP_IN_USE and keeps its rows; one with two readings and a certificate is 204 and its rows are gone; a second delete is 404; /travel drops that row and its dialog for both people and keeps the refused one; ${heard.length} responses hold no member number`);
   }
 
-  console.log('OK H1-H23');
+  // ── H24 ── (UX2) The giver's mark on /transactions, over real HTTP for the giver, the recipient, a
+  // third viewer and nobody. Seeded here with this step's own fabricated rows: a fresh recipient
+  // "ZQ24RECIP" with a credential, a live session and a revoked one; its own account; a held row whose
+  // every text field carries `ZQ24ROW`; an ordinary row `ZQ24PLAIN`; and a gift from the second user
+  // ("Test User Two", the GIVER here) to that recipient, revealed thirty days on. "Owner" is the third
+  // viewer, neither giver nor recipient. Every date is Postgres's.
+  //
+  // THE SIDEBAR DRAWS A GIFT ICON TOO (the Gifts nav entry), so `lucide-gift` alone is no mark. A mark
+  // is an `svg` tag naming `lucide-gift` AND carrying `aria-label="Hidden from`; the nav icon is
+  // counted separately and must be the same for every viewer.
+  //
+  // THE DUMP. With `GIFTS_CHECK_DUMP_DIR` set, the bodies of the requests below are also written to that
+  // directory before any assertion, so the same script run at the pre-change commit and on the working
+  // tree yields two directories to `diff -r`. Unset, nothing is written and the requests are the same.
+  current = 'H24';
+  {
+    const ROW = 'ZQ24ROW';
+    const PLAIN24 = 'ZQ24PLAIN';
+    const RECIP = 'ZQ24RECIP';
+    const recipToken = randomBytes(32).toString('hex');
+    const revokedToken = randomBytes(32).toString('hex');
+    const ids24 = psql(`
+      INSERT INTO users (display_name) VALUES ('${RECIP}');
+      INSERT INTO webauthn_credentials (credential_id, public_key, sign_count, enrolled_via, user_id)
+        VALUES ('gifts-check-zq24-cred', '\\x24'::bytea, 0, 'authenticated', (SELECT id FROM users WHERE display_name = '${RECIP}'));
+      INSERT INTO auth_sessions (token_hash, credential_id, expires_at) VALUES
+        ('${sha256(recipToken)}', 'gifts-check-zq24-cred', NOW() + interval '2 hours');
+      INSERT INTO auth_sessions (token_hash, credential_id, expires_at, revoked_at) VALUES
+        ('${sha256(revokedToken)}', 'gifts-check-zq24-cred', NOW() + interval '2 hours', NOW());
+      INSERT INTO accounts (id, name, type, access_token, cursor) VALUES
+        ('zq24_check_card', 'ZQ24 Card', 'credit', 'zq24-check-token', 'zq24-check-cursor');
+      INSERT INTO transactions (plaid_transaction_id, account_id, date, amount, name, merchant_name, plaid_category,
+          mapped_category, rule_applied, location_city, location_region, note)
+        VALUES
+        ('zq24-check-held', 'zq24_check_card', CURRENT_DATE, 3, '${ROW} POS', '${ROW} Goods', '${ROW}_PRIMARY',
+          'Fabricated Gift Shelf', FALSE, '${ROW}City', '${ROW}Region', '${ROW} note'),
+        ('zq24-check-plain', 'zq24_check_card', CURRENT_DATE, 4, '${PLAIN24} POS', '${PLAIN24} Goods', NULL,
+          NULL, FALSE, NULL, NULL, NULL);
+      INSERT INTO gifts (giver_user_id, recipient_user_id, merchant, window_start, window_end, reveal_date, state)
+        VALUES ((SELECT id FROM users WHERE display_name = 'Test User Two'), (SELECT id FROM users WHERE display_name = '${RECIP}'),
+                '${ROW}', CURRENT_DATE - 3, CURRENT_DATE + 3, CURRENT_DATE + 30, 'matched');
+      INSERT INTO gift_transactions (transaction_id, gift_id, prior_mapped_category, prior_rule_applied)
+        VALUES ((SELECT id FROM transactions WHERE plaid_transaction_id = 'zq24-check-held'),
+                (SELECT id FROM gifts WHERE merchant = '${ROW}'), NULL, FALSE);
+      SELECT (SELECT id FROM gifts WHERE merchant = '${ROW}') || ',' || (SELECT id FROM transactions WHERE plaid_transaction_id = 'zq24-check-held');`);
+    const [gift24, held24] = ids24.split('\n').pop().split(',').map(Number);
+    const reveal30 = psql('SELECT (CURRENT_DATE + 30)::text');
+    const markText = (d) => `Hidden from ${RECIP} until ${d}`;
+    const setReveal = (expr) => psql(`UPDATE gifts SET reveal_date = ${expr} WHERE id = ${gift24}`);
+    const svgTags = (text) => text.match(/<svg[^>]*>/g) ?? [];
+    const marks = (text) => svgTags(text).filter((t) => t.includes('lucide-gift') && t.includes('aria-label="Hidden from'));
+    const navGifts = (text) => svgTags(text).filter((t) => t.includes('lucide-gift') && !t.includes('aria-label="Hidden from')).length;
+    /** The flight row object for `id`: from its `"id":<id>,` to the next row's id. */
+    const flightRow = (text, id) => {
+      const at = text.indexOf(`{"id":${id},`);
+      if (at < 0) return '';
+      const next = text.indexOf('{"id":', at + 1);
+      return text.slice(at, next < 0 ? undefined : next);
+    };
+    const heldByTwo = () => Number(psql(`
+      SELECT count(*) FROM gift_transactions gt JOIN gifts g ON g.id = gt.gift_id
+        JOIN transactions t ON t.id = gt.transaction_id JOIN accounts a ON a.id = t.account_id
+       WHERE g.reveal_date > CURRENT_DATE AND a.track_transactions
+         AND g.giver_user_id = (SELECT id FROM users WHERE display_name = 'Test User Two')`));
+
+    // (1)–(5) Every view, fetched before anything is asserted, so a dump is complete even at a commit
+    // where the giver's assertions cannot pass.
+    const views = {
+      giver: await get('/transactions', w.two),
+      giverRsc: await get('/transactions', w.two, { RSC: '1' }),
+      recipient: await get('/transactions', recipToken),
+      recipientRsc: await get('/transactions', recipToken, { RSC: '1' }),
+      third: await get('/transactions', w.owner),
+      thirdRsc: await get('/transactions', w.owner, { RSC: '1' }),
+      anonymous: await get('/transactions', ''),
+      revoked: await get('/transactions', revokedToken),
+    };
+    const dumpDir = process.env.GIFTS_CHECK_DUMP_DIR;
+    if (dumpDir) {
+      mkdirSync(dumpDir, { recursive: true });
+      for (const [name, r] of Object.entries(views)) writeFileSync(join(dumpDir, `${name}.${name.endsWith('Rsc') ? 'rsc' : 'html'}`), `${r.status}\n${r.text}`);
+    }
+    for (const [name, r] of Object.entries(views)) check('H24', r.status === 200, `/transactions as ${name} answered ${r.status}`);
+
+    // (2) The giver: the row in full, one mark, named and titled, on that row only; the flight carries
+    // the hold's two facts for the giver.
+    const g = views.giver.text;
+    check('H24', holds(g, `${ROW} Goods`) && holds(g, `${PLAIN24} Goods`), 'the giver\'s page lacks the held or the plain row');
+    check('H24', g.split(`aria-label="${markText(reveal30)}"`).length - 1 === 1, `the giver's page has ${g.split(`aria-label="${markText(reveal30)}"`).length - 1} aria-labels for the mark`);
+    check('H24', g.split(`<title>${markText(reveal30)}</title>`).length - 1 === 1, 'the giver\'s page lacks exactly one title for the mark');
+    const rowsOfPage = g.split('<tr').slice(1);
+    const heldRowHtml = rowsOfPage.find((r) => r.includes(`${ROW} Goods`)) ?? '';
+    const plainRowHtml = rowsOfPage.find((r) => r.includes(`${PLAIN24} Goods`)) ?? '';
+    check('H24', marks(heldRowHtml).length === 1 && marks(plainRowHtml).length === 0, 'the mark is not on the held row alone');
+    check('H24', heldRowHtml.includes('Fabricated Gift Shelf'), 'the giver\'s held row lost its category');
+    const expectedMarks = heldByTwo();
+    check('H24', marks(g).length === expectedMarks, `the giver's page has ${marks(g).length} marks for ${expectedMarks} held rows the giver gave`);
+    const giverFlightRow = flightRow(views.giverRsc.text, held24);
+    check('H24', giverFlightRow.includes(`"gift_hold":`) && giverFlightRow.includes(`"recipient":"${RECIP}"`) && giverFlightRow.includes(`"reveal":"${reveal30}"`),
+      'the giver\'s flight row lacks the hold');
+    check('H24', views.giverRsc.text.split('"gift_hold":').length - 1 === expectedMarks, 'the giver\'s flight carries a hold on a row the giver did not give');
+
+    // (3), (4) The recipient and the third viewer: the row masked, and nothing of the mark at all.
+    const forbidden = ['Hidden from', reveal30, 'data-gift', 'data-hold', 'data-mark', 'gift_hold', ROW];
+    const nav = navGifts(views.third.text);
+    for (const [who, html, rsc] of [['recipient', views.recipient.text, views.recipientRsc.text], ['third viewer', views.third.text, views.thirdRsc.text]]) {
+      for (const [kind, text] of [['HTML', html], ['flight', rsc]]) {
+        for (const t of forbidden) check('H24', !holds(text, t) && !holds(text, encodeURIComponent(t)), `the ${who}'s ${kind} holds "${t}"`);
+        check('H24', holds(text, PLAIN24), `the ${who}'s ${kind} lacks the plain row`);
+        check('H24', marks(text).length === 0, `the ${who}'s ${kind} has a mark`);
+      }
+      check('H24', navGifts(html) === nav, `the ${who}'s page draws ${navGifts(html)} other gift icons, the third viewer ${nav}`);
+      // The masked row's `name` IS the label and its merchant is null (`TRANSACTION_COLUMN_MASK`).
+      check('H24', flightRow(rsc, held24).includes('"name":"Gift","merchant_name":null'), `the ${who}'s flight row is not the masked Gift row`);
+      check('H24', !/(aria-label|title)="[^"]*ZQ24RECIP/i.test(html) && !/<title>[^<]*ZQ24RECIP/i.test(html), `the ${who}'s page names the recipient in a tooltip`);
+    }
+    check('H24', navGifts(g) === nav, 'the giver\'s page draws a different number of other gift icons');
+    for (const text of [views.third.text, views.thirdRsc.text]) check('H24', !holds(text, RECIP), 'the third viewer\'s response holds the recipient\'s name');
+
+    // (5) Nobody, and a revoked session: refused as before, with none of the tokens.
+    for (const [who, r] of [['no cookie', views.anonymous], ['a revoked session', views.revoked]]) {
+      check('H24', holds(r.text, 'Sign in') || holds(r.text, 'passkey') || !holds(r.text, PLAIN24), `${who} was shown the ledger`);
+      for (const t of [...forbidden, RECIP, PLAIN24]) check('H24', !holds(r.text, t), `${who} holds "${t}"`);
+    }
+
+    // (6), (7) The reveal boundary on Postgres's calendar. The link row stays throughout.
+    const boundary = [];
+    for (const [expr, held] of [['CURRENT_DATE + 1', true], ['CURRENT_DATE', false], ['CURRENT_DATE - 1', false], ['CURRENT_DATE + 30', true]]) {
+      setReveal(expr);
+      const d = psql(`SELECT (${expr})::text`);
+      const gv = (await get('/transactions', w.two)).text;
+      const rv = (await get('/transactions', recipToken)).text;
+      check('H24', psql(`SELECT count(*) FROM gift_transactions WHERE gift_id = ${gift24}`) === '1', 'the link row went away');
+      check('H24', (gv.split(`aria-label="${markText(d)}"`).length - 1) === (held ? 1 : 0), `reveal ${expr}: the giver's mark is ${held ? 'missing' : 'still shown'}`);
+      check('H24', holds(gv, `${ROW} Goods`), `reveal ${expr}: the giver lost the row`);
+      check('H24', holds(rv, ROW) === !held && marks(rv).length === 0 && !holds(rv, 'Hidden from'), `reveal ${expr}: the recipient's view is wrong`);
+      boundary.push(`${expr.replace('CURRENT_DATE', 'today').replace(/ /g, '')} ${held ? 'marked' : 'unmarked'}`);
+    }
+
+    // (8) Counts equal for all three viewers; a search for the canary finds the row for the giver only.
+    const blocks = [w.two, recipToken, w.owner].map(async (t) => resultBlock((await get('/transactions', t)).text).count);
+    const [cg, cr, ct] = await Promise.all(blocks);
+    check('H24', cg !== null && cg === cr && cr === ct, `unfiltered counts giver=${cg} recipient=${cr} third=${ct}`);
+    const nothing = resultBlock((await get('/transactions?search=zq24nothingmatchesthis', recipToken)).text);
+    check('H24', resultBlock((await get(`/transactions?search=${ROW}`, w.two)).text).count === '1', 'the giver\'s search did not find the row');
+    for (const t of [recipToken, w.owner]) {
+      const b = resultBlock((await get(`/transactions?search=${ROW}`, t)).text);
+      check('H24', JSON.stringify(b) === JSON.stringify(nothing), `a non-giver's search found ${JSON.stringify(b)}`);
+    }
+
+    // (9) A second held row, given by Owner to the recipient: the second user sees no mark on it, and
+    // Owner, its giver, sees exactly that one. Removed afterwards, with its row.
+    psql(`
+      INSERT INTO transactions (plaid_transaction_id, account_id, date, amount, name, merchant_name, mapped_category, rule_applied)
+        VALUES ('zq24-check-other', 'zq24_check_card', CURRENT_DATE, 5, 'ZQ24OTHER POS', 'ZQ24OTHER Goods', 'Fabricated Gift Shelf', FALSE);
+      INSERT INTO gifts (giver_user_id, recipient_user_id, merchant, window_start, window_end, reveal_date, state)
+        VALUES ((SELECT id FROM users WHERE display_name = 'Owner'), (SELECT id FROM users WHERE display_name = '${RECIP}'),
+                'ZQ24OTHER', CURRENT_DATE - 3, CURRENT_DATE + 3, CURRENT_DATE + 30, 'matched');
+      INSERT INTO gift_transactions (transaction_id, gift_id, prior_mapped_category, prior_rule_applied)
+        VALUES ((SELECT id FROM transactions WHERE plaid_transaction_id = 'zq24-check-other'),
+                (SELECT id FROM gifts WHERE merchant = 'ZQ24OTHER'), NULL, FALSE);`);
+    const twoNow = (await get('/transactions', w.two)).text;
+    const ownerNow = (await get('/transactions', w.owner)).text;
+    check('H24', !holds(twoNow, 'ZQ24OTHER') && marks(twoNow).length === heldByTwo(), 'the second user sees the other giver\'s row or its mark');
+    check('H24', marks(ownerNow).length === 1 && ownerNow.includes(`aria-label="${markText(reveal30)}"`) && holds(ownerNow, 'ZQ24OTHER Goods'), 'the other giver does not see their own mark');
+    psql(`
+      DELETE FROM gift_transactions WHERE gift_id = (SELECT id FROM gifts WHERE merchant = 'ZQ24OTHER');
+      DELETE FROM gifts WHERE merchant = 'ZQ24OTHER';
+      DELETE FROM transactions WHERE plaid_transaction_id = 'zq24-check-other';`);
+
+    // (9b) The other row pages show the giver no mark (N9).
+    for (const file of ROW_PAGES.filter((f) => f !== 'app/transactions/page.tsx')) {
+      const r = await get(PAGES[file].url(w), w.two);
+      check('H24', !holds(r.text, 'Hidden from') && marks(r.text).length === 0, `${PAGES[file].url(w)} shows the giver a mark`);
+    }
+
+    // (10) The server's output names none of it, besides the access-log lines echoing this script's
+    // own search URLs (the H8 rule).
+    await sleep(500);
+    const log24 = readFileSync(serverLogPath, 'utf8').split('\n');
+    const echoOnly = (l) => { const m = /^\s*GET (\S+) \d{3} in /.exec(l); return m !== null && requested.has(m[1]); };
+    const leaks24 = log24.filter((l) => [ROW, RECIP, 'Hidden from'].some((t) => holds(l, t)) && !echoOnly(l));
+    check('H24', leaks24.length === 0, `the dev-server output holds a step token on ${leaks24.length} lines`);
+
+    pass('H24', `giver: 1 mark "${markText('<today+30>')}" as aria-label and title on the held row only, ${expectedMarks} marks for ${expectedMarks} rows the giver holds, the hold in the flight row; recipient and third viewer: masked Gift row, plain row present, 0 marks and none of ${forbidden.length} tokens in HTML or flight, third viewer never sees the name; no cookie and a revoked session hold none; boundary ${boundary.join(', ')}; counts ${cg} for all three; search finds 1 for the giver only; another giver's row unmarked for the second user; 0 marks on ${ROW_PAGES.length - 1} other row pages; 0 log lines`);
+  }
+
+  console.log('OK H1-H24');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

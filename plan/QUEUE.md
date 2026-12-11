@@ -115,7 +115,8 @@ the item that justified it.
 | P8-42i13-travel-add-in-tab-row | 42i (follow-up, [ITEM.md](tasks/P8-42i13-travel-add-in-tab-row/ITEM.md)) | **G4** 2026-12-10 (owner request: Add on the tab row in the app's outlined Add style; icon-only on phone) | P8-42i12 (merged) | none |
 | P8-42i14-travel-delete-membership | 42i (follow-up, [ITEM.md](tasks/P8-42i14-travel-delete-membership/ITEM.md)) | **G4** 2026-12-11 (G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS → A1 G4 ✅; owner decisions: own data goes, refused while trips or mail reference it; trash icon with confirm) — DELETE membership route, new `MEMBERSHIP_IN_USE` code | P8-42i13 (merged) | `packages/contracts/loyalty.ts` (additive code) |
 | UX1-categories-pwa | outside §5 ([ITEM.md](tasks/UX1-categories-pwa/ITEM.md)) | **MERGED** 2026-12-11 `ce2d653` — Categories page: Add behind a button, phone list with per-row edit dialog, no horizontal scroll | — | none |
-| UX1a-categories-ios-zoom | outside §5 ([ITEM.md](tasks/UX1a-categories-ios-zoom/ITEM.md)) | **G4** 2026-12-11 — iOS zoom after adding a category: phone fields at 16 px | UX1 (merged) | none |
+| UX1a-categories-ios-zoom | outside §5 ([ITEM.md](tasks/UX1a-categories-ios-zoom/ITEM.md)) | **MERGED** 2026-12-11 `be88ff4` — iOS zoom after adding a category: phone fields at 16 px | UX1 (merged) | none |
+| UX2-gift-mark-transactions | outside §5 ([ITEM.md](tasks/UX2-gift-mark-transactions/ITEM.md)) | **G4** 2026-12-11 (G0 ✅ G1 n/a G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅) — giver sees a gift mark on held rows in /transactions; recipient sees nothing new | — | possible |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.
