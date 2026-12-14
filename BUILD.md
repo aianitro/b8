@@ -68,7 +68,7 @@ Five rules. A violation of any one is a P0 process defect, not a style disagreem
 |---|---|---|---|---|---|
 | **orchestrator** | main session | `plan/`, task state | all | **yes — owns all gates** | Opus |
 | **spec-writer** | Read, Grep, Glob, Skill | *(returns spec; orchestrator persists)* | all | no | Sonnet |
-| **contract-guardian** | Read, Edit, Write, Skill | contract surface (§2) **only** | all | no | Opus |
+| **contract-guardian** | Read, Edit, Write, Skill | contract surface (§2) **only** | all | no | Sonnet (A12; G1 is still run by the Opus orchestrator) |
 | **implementer** | Read, Write, Edit, Bash, Skill | `lib/**`, `app/**`, `components/**`, `scripts/**`, tests | all | yes | Opus |
 | **adversarial-reviewer** | Read, Grep, Glob, Skill | nothing | all | **no** | Opus |
 
@@ -96,7 +96,7 @@ Three deliberate asymmetries:
 - **Every gate execution.** Gates are the orchestrator's exclusive function.
 
 **Explicitly does not**
-- Write production code, types, or migrations. If the orchestrator is editing `lib/`, the architecture has collapsed into a single agent.
+- Write production code, types, or migrations. If the orchestrator is editing `lib/`, the architecture has collapsed into a single agent. **One exception: a tweak-lane task (A12)**, which the orchestrator implements itself because dispatching an implementer costs more than the change.
 - Overrule a reviewer BLOCK by argument. It overrules only by running a command that demonstrates the finding is wrong, and it records that command in the gate log.
 
 **Adjudication protocol.** On disagreement: (1) identify the empirical claim in dispute; (2) construct a command that discriminates between the two positions; (3) run it; (4) record command, output, and decision in `GATES.md`. If no such command exists, the claim is unfalsifiable — the spec was underspecified, and the task returns to spec-writer rather than being argued to a conclusion.
@@ -503,6 +503,8 @@ The hook is registered in `vitest.config.mts`'s include list deliberately: a loa
 ### 13.3 Dispatch
 The orchestrator dispatches via the Agent tool with `subagent_type` naming the role. Subagents start cold: **every dispatch must carry the full task context** — spec path, contract state, prior review findings. A subagent cannot see the orchestrator's conversation, and a dispatch that assumes shared context produces confidently wrong work. Pass paths, not summaries; the agent should read the artifact itself.
 
+**One agent per task (A12).** `SendMessage` to a running agent carries only returns *within its own task* (G2/G3/G4 findings). A new task, even the follow-up to the one just merged, gets a fresh dispatch. A continued agent re-reads its whole history on every call; the cold-start cost a fresh dispatch pays once is far smaller.
+
 ---
 
 ## 14. Worked example — `P1-11-api-v1-overview`
@@ -642,3 +644,38 @@ thing to revert.
 good as the agreement between what its commands measure and what its prose claims. This system found
 six such disagreements in two tasks by running the commands rather than reading them, which is the
 practice worth keeping whatever happens to the tiering.
+
+---
+
+### Second measurement — 2026-12-13, token usage over two weeks
+
+Measured from the Claude Code session transcripts with `~/.claude/scripts/token-usage.py` (kept out
+of this repo: the transcripts are private). Cost here is driven by **context size × number of
+calls**, because every call re-sends the whole context as cache reads; output tokens are a rounding
+error next to that.
+
+| Window | Model calls | Cache reads | Merged |
+|---|---|---|---|
+| 2026-12-01 → 12-03 | ~1,570 | ~257M tokens | 7 feature tasks (P8-42e1c → P8-42h), several with migrations |
+| 2026-12-07 → 12-11 | ~1,420 | ~487M tokens | 16 commits, 13 of them P8-42i2 → P8-42i14 UI follow-ups |
+
+The second window cost roughly twice the first for far less product. The causes, measured:
+
+- **One implementer carried across thirteen tasks.** Dispatched for P8-42i, then continued by
+  `SendMessage` for 42i2 → 42i13. Its context grew to ~950K tokens before compacting, averaging
+  ~466K per call over 545 calls: **about a third of all usage in the two weeks, in one agent.**
+- **Screenshots accumulating in context.** That implementer and the orchestrator each Read
+  more than 40 full-resolution PNGs; every one stays in context and is re-sent on every later call.
+- **An orchestrator session never cleared.** 444 calls over five days, growing to ~700K context,
+  ~23% of all usage. The task state it was holding already lives in `plan/` and CONTINUITY.md.
+- Not the cause: the tweak tasks already skipped spec-writer and reviewer, and the paperwork per
+  tweak was small. The ceremony was light; the *contexts* were heavy.
+
+| # | Amendment | Where it lives now | What produced it |
+|---|---|---|---|
+| A12 | **Context discipline and a tweak lane.** (a) **One agent per task**: `SendMessage` is only for returns within a task; a new task id gets a fresh dispatch (§13.3, `implementer.md`). (b) **Screenshots shrunk before reading** (`sips -Z 900`), one or two per check, never re-read. (c) **One orchestrator session per task**: `/clear` after the push; state is re-read from `plan/QUEUE.md`, the task directory and CONTINUITY.md. (d) **Tweak lane**: a task that passes A8's four-part test *and* is UI-only, under ~300 changed lines, with no route, loader or store change, is implemented by the orchestrator itself — no implementer dispatch — and gated by tsc, lint, the affected tests, the build, one shrunk screenshot and `/code-review low`; the tier and reason are recorded in `GATES.md` as for A8. Mutation probes are not required in the lane. (e) contract-guardian runs on Sonnet; G1 stays with the orchestrator. (f) **Cost is logged**: at G4 the orchestrator appends one line to `GATES.md` with the task's model calls, cache reads and peak context from the script, so §15 can compare cost per task | §5.1 · §13.3 · §4 roster · `.claude/agents/implementer.md` · `.claude/agents/contract-guardian.md` | This measurement. No escape: a cost measure, like A11 |
+
+**Watch signals.** Run the script weekly (`--days 7 --project b8-app`). Its RUNAWAY list (any agent
+or session averaging over 250K context, or over 200 calls) should be empty; an entry there is the
+earliest sign of (a) or (c) being skipped. **Re-measure after ten more tasks**, and revert (d) first
+if a tweak-lane task produces an escape.

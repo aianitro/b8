@@ -88,3 +88,12 @@ Prefix **exploratory** shell commands with **`rtk`** to cut noisy output (`rtk g
 acceptance command, a mutation probe, or anything whose output goes into EVIDENCE.md through rtk:
 gate evidence is captured verbatim (BUILD.md §7.3), and `rtk test` was measured dropping a failing
 test's name. rtk preserves exit codes; if its summary is ambiguous, rerun the command plainly.
+
+**Screenshots (BUILD.md A12, 2026-12-13).** An image you Read stays in your context and is re-sent
+on every later call, so a set of full-resolution PNGs costs more than the code you write. Shrink
+before reading — `sips -Z 900 shot.png --out shot-s.png` — and Read only the one or two shots the
+check needs. The full-size file stays on disk for the orchestrator. Never Read the same shot twice.
+
+**One task per agent.** You are dispatched for one task. If the orchestrator's message asks you to
+start a *different* task (a new task id), reply that A12 requires a fresh dispatch and stop.
+Findings on your own task (G2/G3/G4 returns) are the only follow-ups you take.
