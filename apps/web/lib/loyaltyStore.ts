@@ -50,6 +50,7 @@
 // observation or deletes one by itself: a corrected balance is a newer reading, and the current balance
 // is derived from all of them by the shared reducer. The one DELETE (P8-42i14) takes every reading of a
 // membership with the membership itself, in `deleteMembership`, when the owner deletes the membership.
+// The balance history (P8-42i15, `observationHistoryOf`) only reads them, in a read-only transaction.
 //
 // ─── THE LOYALTY INBOX (P8-42c1) ──────────────────────────────────────────────────────────────
 //
@@ -95,6 +96,7 @@ import { earnDescriptionsOf, earnFiguresOf, replaceEarn } from './loyaltyEarn';
 import { loadInboxOverview, reattributeInbox } from './loyaltyInbox';
 import { loadReadOverview } from './loyaltyInboxRead';
 import { storedForwardingAddress, storedSenderDomain } from './domain/loyaltyInbox';
+import { compareDatedObservations } from './domain/observations';
 import {
   currentObservationByMembership,
   maskMemberNumber,
@@ -102,7 +104,7 @@ import {
   parseBalance,
   sortInstruments,
 } from './domain/loyalty';
-import { LOYALTY_BENEFIT_DEFAULT_WINDOW_DAYS, LOYALTY_INBOX_UNREADABLE } from '@b8/contracts/loyalty';
+import { LOYALTY_BENEFIT_DEFAULT_WINDOW_DAYS, LOYALTY_INBOX_UNREADABLE, LOYALTY_OBSERVATION_HISTORY_CAP } from '@b8/contracts/loyalty';
 import type {
   LoyaltyBenefit,
   LoyaltyCardAccount,
@@ -123,6 +125,8 @@ import type {
   LoyaltyMembershipCreateRequest,
   LoyaltyMembershipPatchRequest,
   LoyaltyObservationCreateRequest,
+  LoyaltyObservationHistory,
+  LoyaltyObservationHistoryReading,
   LoyaltyObservationSource,
   LoyaltyOverview,
   LoyaltyProgram,
@@ -922,6 +926,42 @@ export async function memberNumberOf(id: number): Promise<LoyaltyResult<LoyaltyM
 }
 
 // ─── Observations ──────────────────────────────────────────────────────────────────────────────
+
+/**
+ * One membership's balance history (P8-42i15), for the /travel history dialog: its readings, oldest
+ * to newest, at most `LOYALTY_OBSERVATION_HISTORY_CAP` of them, four fields each. Read-only.
+ *
+ * THE ORDER IS THE SHARED COMPARATOR'S, NOT A SECOND ONE. The rows are read unordered, exactly as the
+ * overview reads them (`observationsOf`), and sorted by `compareDatedObservations`, the same total
+ * order the current-balance reducer uses: as-of, then the recorded time, then the id. So the last
+ * reading is by construction the one `currentObservationByMembership` makes current and the Balances
+ * row shows, and arrival never decides across dates. An `ORDER BY as_of` here would be a second
+ * definition of "newest" that could drift from the reducer's, which this codebase forbids (T42a-U4).
+ *
+ * THE CAP KEEPS THE NEWEST: the last 400 of the sorted list, still oldest first, so a long history never
+ * loses its current reading. `truncated` is true only when there were MORE than 400, so exactly 400 is
+ * `false`. The read is the membership's whole series, which is small (a reading is a person's entry, a
+ * mail or a screenshot); only the answer is capped.
+ *
+ * ONLY THIS MEMBERSHIP'S ROWS, filtered on `membership_id` and joined to nothing, so stays, flights or
+ * instruments can never repeat a reading. Both statements run in one REPEATABLE READ, READ ONLY
+ * transaction: they see one snapshot, and the database itself refuses any write on this path.
+ *
+ * The membership's existence is checked first, so an unknown id is 404 rather than an empty 200. Only
+ * the four emitted fields leave this function: no reading id, recorded time, member number or name.
+ */
+export async function observationHistoryOf(id: number): Promise<LoyaltyResult<LoyaltyObservationHistory>> {
+  return inTransaction(async (client) => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    const exists = await client.query('SELECT 1 FROM loyalty_memberships WHERE id = $1', [id]);
+    if (exists.rows.length === 0) return notFound();
+    const ordered = [...(await observationsOf(client, [id]))].sort(compareDatedObservations);
+    const readings: LoyaltyObservationHistoryReading[] = ordered
+      .slice(Math.max(0, ordered.length - LOYALTY_OBSERVATION_HISTORY_CAP))
+      .map((r) => ({ asOf: r.asOf, balance: r.balance, unit: r.unit, source: r.source }));
+    return { ok: true, value: { membershipId: id, readings, truncated: ordered.length > LOYALTY_OBSERVATION_HISTORY_CAP } };
+  });
+}
 
 /**
  * A new typed reading for a membership — the only way a balance changes from the page. Appends one

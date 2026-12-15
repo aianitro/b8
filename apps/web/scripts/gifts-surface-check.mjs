@@ -54,9 +54,14 @@
 // row alone, the recipient's and a third viewer's HTML and flight data holding none of it, nobody and a
 // revoked session refused, the reveal boundary on Postgres's calendar, equal counts, another giver's
 // row unmarked, no mark on the other row pages and none of it in the server's output), so the final
-// line is now `OK H1-H24`. Run with `GIFTS_CHECK_DUMP_DIR=<dir>`, H24 also writes each viewer's
+// line was `OK H1-H24`. Run with `GIFTS_CHECK_DUMP_DIR=<dir>`, H24 also writes each viewer's
 // /transactions HTML and flight body there before asserting anything, for a byte diff against the
 // same script run at an earlier commit; unset, nothing is written and every request is the same.
+// P8-42i15 added H25 (the balance history: `GET /api/v1/loyalty/memberships/<id>/observations` over
+// real HTTP for both people, the exact key sets and the as-of order with the oldest reading inserted
+// last, an empty history, the same body for the second user and a read-scope token, 401 with no
+// credential, 400 for a malformed id, 404 for an unknown one, and the `Balance history:` icon on every
+// seeded row of /travel for both people), so the final line is now `OK H1-H25`.
 // P8-42i made /travel four tabs (Balances by default, then `?tab=trips`, `?tab=certificates`,
 // `?tab=inbox`) with the balances as one table, so each step reads the tab its content moved to: H14
 // and H15 the inbox tab, H17 to H21 the trips tab. H16 counts the amber dots (`data-attention=
@@ -2012,7 +2017,100 @@ try {
     pass('H24', `giver: 1 mark "${markText('<today+30>')}" as aria-label and title on the held row only, ${expectedMarks} marks for ${expectedMarks} rows the giver holds, the hold in the flight row; recipient and third viewer: masked Gift row, plain row present, 0 marks and none of ${forbidden.length} tokens in HTML or flight, third viewer never sees the name; no cookie and a revoked session hold none; boundary ${boundary.join(', ')}; counts ${cg} for all three; search finds 1 for the giver only; another giver's row unmarked for the second user; 0 marks on ${ROW_PAGES.length - 1} other row pages; 0 log lines`);
   }
 
-  console.log('OK H1-H24');
+  current = 'H25';
+  {
+    // The balance history (P8-42i15): `GET /api/v1/loyalty/memberships/<id>/observations` over real
+    // HTTP. One household member holds two memberships: one with three readings inserted out of
+    // order (the oldest as-of inserted LAST, so arrival order would put it at the end) and one with
+    // none. Both people, a read-scope token and nobody ask; /travel names each row's history icon.
+    const NUMBER = 'ZQ42I15SURFACENUMBER4Q';
+    psql(`
+      INSERT INTO loyalty_programs (name, kind, default_unit) VALUES ('ZQ42I15 Surface Inns', 'hotel', 'points'), ('ZQ42I15 Surface Air', 'airline', 'miles');
+      INSERT INTO household_members (display_name) VALUES ('ZQ42I15 Surface Guest');
+      INSERT INTO loyalty_memberships (member_id, program_id, member_number) VALUES
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42I15 Surface Guest'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42I15 Surface Inns'), '${NUMBER}'),
+        ((SELECT id FROM household_members WHERE display_name = 'ZQ42I15 Surface Guest'), (SELECT id FROM loyalty_programs WHERE name = 'ZQ42I15 Surface Air'), NULL);`);
+    const inns = Number(psql(`SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42I15 Surface Inns'`));
+    const air = Number(psql(`SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name = 'ZQ42I15 Surface Air'`));
+    psql(`
+      INSERT INTO loyalty_observations (membership_id, as_of, balance, unit, source) VALUES (${inns}, DATE '2001-01-05', 44, 'points', 'email');
+      INSERT INTO loyalty_observations (membership_id, as_of, balance, unit, source) VALUES (${inns}, DATE '2001-01-09', 40, 'points', 'typed');
+      INSERT INTO loyalty_observations (membership_id, as_of, balance, unit, source) VALUES (${inns}, DATE '2001-01-01', 4, 'points', 'import');`);
+    const readToken = randomBytes(32).toString('base64url');
+    psql(`INSERT INTO auth_sessions (token_hash, credential_id, kind, scope, label, expires_at)
+      VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq42i15 history read token', NOW() + interval '2 hours')`);
+    const heard = [];
+    const getAs = async (path, headers) => {
+      requested.add(path);
+      const res = await fetch(`${ORIGIN}${path}`, { headers });
+      const text = await res.text();
+      heard.push(text);
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
+      return { status: res.status, text, json };
+    };
+    const path = (id) => `/api/v1/loyalty/memberships/${id}/observations`;
+    const asOwner = { cookie: `b8_session=${w.owner}` };
+    const asTwo = { cookie: `b8_session=${w.two}` };
+    const keysOf = (o) => Object.keys(o ?? {}).sort().join(',');
+
+    // (1) The owner: 200, the exact key sets, oldest to newest by as-of whatever the arrival order.
+    const owner = await getAs(path(inns), asOwner);
+    check('H25', owner.status === 200, `the owner's history answered ${owner.status}`);
+    check('H25', keysOf(owner.json) === 'data,success' && owner.json.success === true, `the envelope's keys are ${keysOf(owner.json)}`);
+    check('H25', keysOf(owner.json.data) === 'membershipId,readings,truncated' && owner.json.data.membershipId === inns && owner.json.data.truncated === false,
+      `the history's keys are ${keysOf(owner.json.data)}`);
+    const readings = owner.json.data.readings;
+    check('H25', Array.isArray(readings) && readings.length === 3 && readings.every((r) => keysOf(r) === 'asOf,balance,source,unit'), 'a reading carries a key other than asOf, balance, unit and source');
+    const seen = readings.map((r) => `${r.asOf} ${r.balance} ${r.unit} ${r.source}`).join(' | ');
+    check('H25', seen === '2001-01-01 4 points import | 2001-01-05 44 points email | 2001-01-09 40 points typed', `the readings are ${seen}`);
+    const empty = await getAs(path(air), asOwner);
+    check('H25', empty.status === 200 && JSON.stringify(empty.json?.data) === JSON.stringify({ membershipId: air, readings: [], truncated: false }), `the empty history answered ${empty.status} ${empty.text.slice(0, 120)}`);
+    pass('H25', `owner: 200, envelope {success, data}, data {membershipId, readings, truncated:false}, 3 readings of exactly asOf/balance/unit/source ordered by as-of though the oldest arrived last: ${seen}; a membership with none is readings [] truncated false`);
+
+    // (2) The second user, a peer and the gift recipient here: the same body, and none of the canary.
+    const two = await getAs(path(inns), asTwo);
+    check('H25', two.status === 200 && two.text === owner.text, `the second user's history answered ${two.status} and ${two.text === owner.text ? 'the same' : 'a different'} body`);
+    check('H25', !holds(two.text, CANARY) && !holds(owner.text, CANARY), 'a history body holds the gift canary');
+    pass('H25', `second user: 200 with a body byte-identical to the owner's (${two.text.length} bytes); neither holds ${CANARY}`);
+
+    // (3) A read-scope token may read it.
+    const scoped = await getAs(path(inns), { authorization: `Bearer ${readToken}` });
+    check('H25', scoped.status === 200 && scoped.text === owner.text, `the read-scope token's history answered ${scoped.status}`);
+    pass('H25', 'read-scope bearer token: 200 with the same body');
+
+    // (4) Nobody, a malformed id, an unknown id.
+    const anon = await getAs(path(inns), {});
+    check('H25', anon.status === 401 && anon.json?.success === false, `the history with no credential answered ${anon.status}`);
+    const malformed = await getAs('/api/v1/loyalty/memberships/abc/observations', asOwner);
+    check('H25', malformed.status === 400 && malformed.json?.error?.code === 'INVALID_INPUT', `the history of a malformed id answered ${malformed.status}`);
+    const unknown = await getAs(path(2 ** 30), asOwner);
+    check('H25', unknown.status === 404 && unknown.json?.error?.code === 'NOT_FOUND', `the history of an unknown id answered ${unknown.status}`);
+    pass('H25', `no credential: ${anon.status}; malformed id: ${malformed.status} INVALID_INPUT; unknown id: ${unknown.status} NOT_FOUND`);
+
+    // (5) /travel for both people: 200, each seeded row's history icon by its label, no history in the page.
+    for (const token of [w.owner, w.two]) {
+      const page = await get('/travel', token);
+      heard.push(page.text);
+      check('H25', page.status === 200, `/travel answered ${page.status}`);
+      for (const [id, program] of [[inns, 'ZQ42I15 Surface Inns'], [air, 'ZQ42I15 Surface Air']]) {
+        check('H25', page.text.includes(`aria-label="Balance history: ${program} · ZQ42I15 Surface Guest"`) && page.text.includes(`data-history="${id}"`),
+          `/travel lacks the history icon of membership ${id}`);
+      }
+      check('H25', !page.text.includes('recharts-surface'), '/travel renders a history chart on page load');
+    }
+
+    // No response holds the member number; then the step's own rows.
+    for (const text of heard) check('H25', !holds(text, NUMBER), 'a response of the step holds a member number');
+    psql(`
+      DELETE FROM loyalty_observations WHERE membership_id IN (SELECT m.id FROM loyalty_memberships m JOIN loyalty_programs p ON p.id = m.program_id WHERE p.name LIKE 'ZQ42I15 Surface%');
+      DELETE FROM loyalty_memberships WHERE program_id IN (SELECT id FROM loyalty_programs WHERE name LIKE 'ZQ42I15 Surface%');
+      DELETE FROM loyalty_programs WHERE name LIKE 'ZQ42I15 Surface%';
+      DELETE FROM household_members WHERE display_name = 'ZQ42I15 Surface Guest';`);
+    pass('H25', `/travel for both users: 200, the "Balance history:" icon on both seeded rows, no chart rendered on page load; ${heard.length} responses hold no member number`);
+  }
+
+  console.log('OK H1-H25');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

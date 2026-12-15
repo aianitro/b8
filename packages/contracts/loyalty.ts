@@ -45,6 +45,11 @@
 //
 //   DELETE /api/v1/loyalty/memberships/[id]               —                                → 204 (no body); 409 `MEMBERSHIP_IN_USE`
 //
+// (P8-42i15) reading a membership's balance history adds one more route, so there are thirty
+// endpoints in all; it takes no body:
+//
+//   GET   /api/v1/loyalty/memberships/[id]/observations   —                                → LoyaltyObservationHistoryResponseSchema
+//
 // There is no route that updates or deletes an observation by itself, and none that deletes a
 // member, a program or an instrument by itself. An edited balance is a POST of a new observation.
 // The one way an observation or an instrument goes is with its membership, through the DELETE above.
@@ -1299,6 +1304,57 @@ export const LoyaltyMembershipSchema = z
         : LoyaltyWholeBalanceSchema.safeParse(m.balance).success),
     { message: 'the balance is not in the canonical form for its unit', path: ['balance'] }
   );
+
+/**
+ * THE BALANCE HISTORY (P8-42i15). `GET /api/v1/loyalty/memberships/[id]/observations`: one
+ * membership's readings, read-only, for the /travel history dialog. The table behind it
+ * (`loyalty_observations`) is append-only, so this is a derived read and nothing here is stored.
+ *
+ * ORDER (D3). `readings` runs OLDEST to NEWEST by the same total order as the shared reducer
+ * `compareDatedObservations` in apps/web/lib/domain/observations.ts: `asOf` ascending, then the
+ * stored recorded time ascending, then the row id ascending. Arrival order never decides across
+ * dates. The last element is therefore always the membership's CURRENT reading, the one the
+ * Balances row shows. The recorded time and the id order the rows but are not emitted.
+ *
+ * CAP (D4). At most `LOYALTY_OBSERVATION_HISTORY_CAP` readings are returned: the newest ones under
+ * that order, still emitted oldest to newest, so the current reading is always present. `truncated`
+ * is true exactly when the membership holds MORE than the cap; exactly the cap is `false`.
+ *
+ * An empty history is `readings: []` with `truncated: false`, never a zero reading. A zero balance
+ * is a real reading (`"0"`, or `"0.00"` for usd).
+ *
+ * Each reading is exactly four fields and the object is strict: no reading id, no recorded time, no
+ * member number (masked or full), no member name and no mail content can be carried. `balance` is
+ * Postgres decimal text emitted unchanged, in the canonical form of its own `unit` (whole digits, or
+ * exactly two decimals for usd); a reading is unparseable if the two disagree. Dates are Postgres
+ * `YYYY-MM-DD` text.
+ */
+export const LOYALTY_OBSERVATION_HISTORY_CAP = 400;
+
+export const LoyaltyObservationHistoryReadingSchema = z
+  .strictObject({
+    asOf: calendarDate,
+    balance: z.string(),
+    unit: LoyaltyUnitSchema,
+    source: LoyaltyObservationSourceSchema,
+  })
+  .refine(
+    (r) =>
+      (r.unit === 'usd' ? LoyaltyUsdBalanceSchema : LoyaltyWholeBalanceSchema).safeParse(r.balance).success,
+    { message: 'the balance is not in the canonical form for its unit', path: ['balance'] }
+  );
+
+export const LoyaltyObservationHistorySchema = z.strictObject({
+  membershipId: LoyaltyIdSchema,
+  readings: z.array(LoyaltyObservationHistoryReadingSchema).max(LOYALTY_OBSERVATION_HISTORY_CAP),
+  truncated: z.boolean(),
+});
+
+export const LoyaltyObservationHistoryResponseSchema = apiResponseSchema(LoyaltyObservationHistorySchema);
+
+export type LoyaltyObservationHistoryReading = z.infer<typeof LoyaltyObservationHistoryReadingSchema>;
+export type LoyaltyObservationHistory = z.infer<typeof LoyaltyObservationHistorySchema>;
+export type LoyaltyObservationHistoryResponse = z.infer<typeof LoyaltyObservationHistoryResponseSchema>;
 
 /**
  * One program card on /travel: a program with at least one membership, and its memberships (one

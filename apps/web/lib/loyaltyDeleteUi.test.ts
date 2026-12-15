@@ -83,7 +83,7 @@ describe('deleting a membership on /travel (P8-42i14)', () => {
       const cell = row.indexOf('data-cell="delete"');
       expect(camera, String(id)).toBeGreaterThan(0);
       expect(cell, String(id)).toBeGreaterThan(camera);
-      expect(row).toMatch(/<div data-cell="delete" class="[^"]*\bsm:col-start-10\b/);
+      expect(row).toMatch(/<div data-cell="delete" class="[^"]*\bsm:col-start-11\b/); // P8-42i15: the history icon took a column ahead
       // The dialog: one, rendered closed, labelled by its title.
       const dialogs = [...row.matchAll(/<dialog([^>]*)>([\s\S]*?)<\/dialog>/g)].filter((d) => d[1].includes('data-delete-dialog'));
       expect(dialogs, String(id)).toHaveLength(1);

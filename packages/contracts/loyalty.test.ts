@@ -122,7 +122,8 @@ describe('the loyalty contract', () => {
 
     // Exactly one response schema carries a field for the full number.
     const responses = Object.entries(loyalty).filter(([name]) => /ResponseSchema$/.test(name)) as [string, z.ZodType][];
-    expect(responses.length).toBe(19);
+    // 20 since P8-42i15 added LoyaltyObservationHistoryResponseSchema (it carries no member number).
+    expect(responses.length).toBe(20);
     const carrying = responses.filter(([, s]) => keysOf(s).includes('memberNumber')).map(([n]) => n);
     expect(carrying).toEqual(['LoyaltyMemberNumberResponseSchema']);
     // Every response is the envelope: success with data, or the error branch.
@@ -652,5 +653,54 @@ describe('the loyalty inbox reading contract (P8-42c2)', () => {
       loyalty.LOYALTY_READ_SUFFIX_MIN, loyalty.LOYALTY_READ_SUFFIX_MAX, loyalty.LOYALTY_READ_QUEUE_LIMIT, loyalty.LOYALTY_READ_MAX_CHARS,
       loyalty.LOYALTY_READ_TIMEOUT_SECONDS, loyalty.LOYALTY_READ_RUN_BUDGET_SECONDS, loyalty.LOYALTY_READ_STOP_AFTER, loyalty.LOYALTY_READ_EXPIRY_MAX,
       loyalty.LOYALTY_READ_INSTRUMENT_MAX]).toEqual([3, 25, 400, 50, 3, 4, 50, 20000, 60, 300, 3, 5, 10]);
+  });
+});
+
+// P8-42i15 — the balance history response. Fabricated fixtures (ZQ42I15): small whole balances only.
+describe('the balance history contract (P8-42i15)', () => {
+  const reading = (over: Record<string, unknown> = {}) => ({
+    asOf: '2001-01-02', balance: '40', unit: 'points', source: 'typed', ...over,
+  });
+  const history = (over: Record<string, unknown> = {}) => ({
+    membershipId: 7, readings: [reading({ asOf: '2001-01-01', balance: '10', source: 'import' }), reading()], truncated: false, ...over,
+  });
+  const H = loyalty.LoyaltyObservationHistorySchema;
+
+  it('T42i15-C1: a valid history parses; a reading with an extra key is refused', () => {
+    expect(H.safeParse(history()).success).toBe(true);
+    for (const extra of [{ id: 3 }, { recordedAt: '2001-01-02T00:00:00Z' }, { memberNumber: 'ZQ42I15-4' }]) {
+      expect(H.safeParse(history({ readings: [reading(extra)] })).success).toBe(false);
+    }
+    expect(loyalty.LoyaltyObservationHistoryReadingSchema.safeParse(reading()).success).toBe(true);
+    expect(keysOf(loyalty.LoyaltyObservationHistoryResponseSchema)).toEqual(
+      expect.arrayContaining(['membershipId', 'readings', 'truncated', 'asOf', 'balance', 'unit', 'source'])
+    );
+    expect(loyalty.LoyaltyObservationHistoryResponseSchema.safeParse({ success: true, data: history() }).success).toBe(true);
+  });
+
+  it('T42i15-C2: a top-level extra key is refused; truncated is required', () => {
+    expect(H.safeParse(history({ memberDisplayName: 'ZQ42I15 Person' })).success).toBe(false);
+    const { truncated: _omitted, ...withoutTruncated } = history();
+    void _omitted;
+    expect(H.safeParse(withoutTruncated).success).toBe(false);
+    expect(H.safeParse(history({ readings: [], truncated: false })).success).toBe(true);
+  });
+
+  it('T42i15-C3: zero balances parse; a unit, source or date outside its schema is refused', () => {
+    expect(H.safeParse(history({ readings: [reading({ balance: '0' })] })).success).toBe(true);
+    expect(H.safeParse(history({ readings: [reading({ balance: '0.00', unit: 'usd' })] })).success).toBe(true);
+    expect(H.safeParse(history({ readings: [reading({ unit: 'stars' })] })).success).toBe(false);
+    expect(H.safeParse(history({ readings: [reading({ source: 'ocr' })] })).success).toBe(false);
+    expect(H.safeParse(history({ readings: [reading({ asOf: '2001-02-30' })] })).success).toBe(false);
+    // A balance in the wrong form for its unit is refused, never carried.
+    expect(H.safeParse(history({ readings: [reading({ balance: '4.00' })] })).success).toBe(false);
+    expect(H.safeParse(history({ readings: [reading({ balance: '4', unit: 'usd' })] })).success).toBe(false);
+  });
+
+  it('T42i15-C4: the cap is 400 and the schema refuses more readings than the cap', () => {
+    expect(loyalty.LOYALTY_OBSERVATION_HISTORY_CAP).toBe(400);
+    const many = (n: number) => Array.from({ length: n }, () => reading());
+    expect(H.safeParse(history({ readings: many(400), truncated: true })).success).toBe(true);
+    expect(H.safeParse(history({ readings: many(401), truncated: true })).success).toBe(false);
   });
 });

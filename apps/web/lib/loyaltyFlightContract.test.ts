@@ -197,7 +197,7 @@ describe('the flights contract (P8-42e1b)', () => {
     expect(responses).toEqual([
       'LoyaltyBookingResolveResponseSchema', 'LoyaltyCashRateReadResponseSchema', 'LoyaltyEliteTargetResponseSchema', 'LoyaltyInactivityRuleResponseSchema', 'LoyaltyInboxPollResponseSchema',
       'LoyaltyInboxReadResponseSchema', 'LoyaltyInboxResolveResponseSchema', 'LoyaltyInstrumentResponseSchema', 'LoyaltyMemberNumberResponseSchema',
-      'LoyaltyMemberResponseSchema', 'LoyaltyMembershipResponseSchema', 'LoyaltyOverviewResponseSchema', 'LoyaltyProgramResponseSchema',
+      'LoyaltyMemberResponseSchema', 'LoyaltyMembershipResponseSchema', 'LoyaltyObservationHistoryResponseSchema', 'LoyaltyOverviewResponseSchema', 'LoyaltyProgramResponseSchema',
       'LoyaltyRedemptionResponseSchema', 'LoyaltyScreenshotReadResponseSchema', 'LoyaltySegmentResponseSchema', 'LoyaltyStayChargeResponseSchema', 'LoyaltyStayResponseSchema',
       'LoyaltyTransferResponseSchema',
     ]);

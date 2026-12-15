@@ -436,8 +436,9 @@ describe('loyalty routes (P8-42a)', () => {
     expect(after.balance).toBe('150');
     expect(await count('loyalty_observations')).toBe(n + 1);
     expect((await rows()).startsWith(`${before}|`)).toBe(true);
-    // No route updates or deletes an observation: the observations route exports POST alone.
-    expect(Object.keys(observationsRoute).sort()).toEqual(['POST']);
+    // No route updates or deletes an observation: the observations route exports POST and, since
+    // P8-42i15, the read-only GET of the balance history; never PATCH, PUT or DELETE.
+    expect(Object.keys(observationsRoute).sort()).toEqual(['GET', 'POST']);
   });
 
   it('T42a-C8: instruments come in the page order; cards only for held programs, one line per membership; an unread membership is null', async () => {
