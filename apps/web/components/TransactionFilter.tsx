@@ -96,7 +96,7 @@ export default function TransactionFilter({ total, uncategorized, watched, accou
           placeholder="Search merchant…"
           defaultValue={searchValue}
           onChange={(e) => handleSearch(e.target.value)}
-          className="pl-8 pr-7 py-1.5 text-sm border border-slate-200 rounded-lg bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 w-full sm:w-48"
+          className="pl-8 pr-7 py-1.5 text-base sm:text-sm border border-slate-200 rounded-lg bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 w-full sm:w-48"
         />
         {searchValue && (
           <button
@@ -119,14 +119,14 @@ export default function TransactionFilter({ total, uncategorized, watched, accou
           type="date"
           defaultValue={dateFromValue}
           onChange={(e) => nav({ dateFrom: e.target.value || null })}
-          className="py-1.5 px-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+          className="py-1.5 px-2 text-base sm:text-xs border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
         />
         <span className="text-slate-300 text-xs">–</span>
         <input
           type="date"
           defaultValue={dateToValue}
           onChange={(e) => nav({ dateTo: e.target.value || null })}
-          className="py-1.5 px-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+          className="py-1.5 px-2 text-base sm:text-xs border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
         />
         {hasDateRange && (
           <button
@@ -155,7 +155,7 @@ export default function TransactionFilter({ total, uncategorized, watched, accou
           aria-invalid={amountInvalid}
           defaultValue={formatAmountFilter({ min: amountMinValue || null, max: amountMaxValue || null })}
           onChange={handleAmountChange}
-          className={`py-1.5 px-2 text-xs border rounded-lg bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 w-24 ${
+          className={`py-1.5 px-2 text-base sm:text-xs border rounded-lg bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 w-28 sm:w-24 ${
             amountInvalid ? 'border-red-300 focus:ring-red-200' : 'border-slate-200 focus:ring-slate-900/10'
           }`}
         />
@@ -217,7 +217,7 @@ export default function TransactionFilter({ total, uncategorized, watched, accou
       <select
         value={activeAccount ?? ''}
         onChange={(e) => nav({ account: e.target.value || null })}
-        className="text-xs sm:text-sm border border-slate-200 rounded-lg px-2.5 py-2 sm:px-3 sm:py-1.5 bg-white text-slate-700 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+        className="text-base sm:text-sm border border-slate-200 rounded-lg px-2.5 py-2 sm:px-3 sm:py-1.5 bg-white text-slate-700 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
       >
         <option value="">All accounts</option>
         {(['operational', 'capital'] as const).map((ls) => {

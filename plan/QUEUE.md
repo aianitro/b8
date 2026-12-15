@@ -120,6 +120,7 @@ the item that justified it.
 | AI1-suggest-precedents | outside §5 ([ITEM.md](tasks/AI1-suggest-precedents/ITEM.md)) | **G4** 2026-12-15 (G0 ✅ G1 n/a G2 ✅ after one cycle G3 ACCEPT_WITH_NITS G4 ✅; nits N1–N5) — Full tier; precedents + corrections in the suggester prompt, bias line removed, suggester eval | — | none expected |
 | P8-42c5-loyalty-unknown-recheck | 42c (follow-up, [ITEM.md](tasks/P8-42c5-loyalty-unknown-recheck/ITEM.md)) | **G4** 2026-12-15 (G0 ✅ G1 n/a G2 ✅ G3 skipped (Light) G4 ✅) — Light tier; adding a forwarding address or sender domain releases matching unknown-sender rows so the next poll re-judges them | P8-42c1 (merged) | none expected |
 | P8-42i15-travel-balance-history | 42i (follow-up, [ITEM.md](tasks/P8-42i15-travel-balance-history/ITEM.md)) | **G4** 2026-12-15 (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; nits N3 + H-42i15-a open) — Full tier; per-membership balance history dialog with a step chart and a table, source per reading | P8-42c5 (merged) | `packages/contracts/loyalty.ts` (additive) |
+| UX5-transaction-filter-zoom | outside §5 ([GATES.md](tasks/UX5-transaction-filter-zoom/GATES.md)) | **MERGED** 2026-12-15 — tweak lane; Transactions filter fields 16 px on phone so iOS does not zoom | — | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.
