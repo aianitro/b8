@@ -2661,3 +2661,100 @@ CREATE TABLE loyalty_alert_notices (
 
 -- The retention purge.
 CREATE INDEX loyalty_alert_notices_due ON loyalty_alert_notices (due_on);
+
+-- ─── Trips (TR1a, migrations/1793800000000_trips.sql has the argument) ──────────────────────
+-- A trip is planned as estimated lines and filled with real ledger charges. Household-wide, like the
+-- budget: no user column, and none may be added. NOTHING EXISTING WAS ALTERED, and nothing here ever
+-- writes transactions or budget_categories. Nothing derived is stored: a trip's estimate is the sum
+-- of its lines, its actual the sum of its visible, eligible linked charges, the difference their
+-- subtraction, the period as days and the Upcoming or Past tab are read-time rules (the tab depends
+-- on today's date), and no CHECK compares a column with CURRENT_DATE.
+
+-- One row per trip, with ONE precision. start_text and end_text are TEXT in that precision
+-- (YYYY-MM-DD, YYYY-MM or YYYY; years 2000 to 2100), not DATE: a month or a year is not a day. The
+-- CHECKs make a mixed-precision or reversed period unstorable; that a day exists in its month is the
+-- contract's and the route's rule. Fixed-width digits make text comparison chronological. note NULL =
+-- none, never ''.
+CREATE TABLE trips (
+  id          SERIAL PRIMARY KEY,
+  name        TEXT NOT NULL
+                CONSTRAINT trips_name_trimmed CHECK (
+                  name = btrim(name, E' \t\n\r\f\x0B')
+                  AND char_length(name) BETWEEN 1 AND 80),
+  note        TEXT
+                CONSTRAINT trips_note_trimmed CHECK (
+                  note IS NULL
+                  OR (note = btrim(note, E' \t\n\r\f\x0B')
+                      AND char_length(note) BETWEEN 1 AND 500)),
+  precision   TEXT NOT NULL
+                CONSTRAINT trips_precision_check CHECK (precision IN ('day', 'month', 'year')),
+  start_text  TEXT NOT NULL,
+  end_text    TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT trips_start_text_shape CHECK (
+    CASE precision
+      WHEN 'day'   THEN start_text ~ '^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+      WHEN 'month' THEN start_text ~ '^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])$'
+      WHEN 'year'  THEN start_text ~ '^(20[0-9]{2}|2100)$'
+      ELSE false
+    END),
+  CONSTRAINT trips_end_text_shape CHECK (
+    CASE precision
+      WHEN 'day'   THEN end_text ~ '^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+      WHEN 'month' THEN end_text ~ '^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])$'
+      WHEN 'year'  THEN end_text ~ '^(20[0-9]{2}|2100)$'
+      ELSE false
+    END),
+  CONSTRAINT trips_end_not_before_start CHECK (end_text >= start_text)
+);
+
+-- Serves the roll-up (a trip counts in the year of its start) and the tab ordering.
+CREATE INDEX trips_start_text ON trips (start_text, end_text, id);
+
+-- The planned items. estimate is NUMERIC(12,2), zero allowed, never negative (a refund is a charge,
+-- not an estimate). The cap of 50 lines per trip is the route's rule. UNIQUE (id, trip_id) refuses
+-- nothing; it is the key trip_charges' composite foreign key references.
+CREATE TABLE trip_lines (
+  id          SERIAL PRIMARY KEY,
+  trip_id     INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL
+                CONSTRAINT trip_lines_kind_check
+                  CHECK (kind IN ('flight', 'hotel', 'car_rental', 'tickets', 'other')),
+  label       TEXT NOT NULL
+                CONSTRAINT trip_lines_label_trimmed CHECK (
+                  label = btrim(label, E' \t\n\r\f\x0B')
+                  AND char_length(label) BETWEEN 1 AND 80),
+  estimate    NUMERIC(12, 2) NOT NULL
+                CONSTRAINT trip_lines_estimate_nonnegative CHECK (estimate >= 0),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT trip_lines_id_trip_key UNIQUE (id, trip_id)
+);
+
+CREATE INDEX trip_lines_trip ON trip_lines (trip_id, id);
+
+-- The link from one ledger transaction to one trip and, optionally, one line of that trip. Two ids
+-- and nothing copied from the ledger: amount, date and text are read through the gift read path.
+-- The database enforces both invariants: one link per transaction (UNIQUE transaction_id) and a
+-- line of the same trip (composite key; MATCH SIMPLE leaves a NULL line_id unchecked).
+--   line_id — NULL = UNPLACED on the trip; NOT an inheriting column. A deleted line sets ONLY line_id
+--             to NULL (column-list SET NULL, PostgreSQL 15 and later), so its charges stay on the trip.
+--   trip deleted        -> lines and links go; no row of transactions is touched.
+--   transaction deleted -> its link goes with it (a sync removal leaves no orphan).
+-- A link to a row that later turns ineligible (hidden, transfer, untracked account, gift-masked)
+-- stays stored and is not listed or summed until eligible again; the Travel category is a picker
+-- rule, never a constraint.
+CREATE TABLE trip_charges (
+  id              SERIAL PRIMARY KEY,
+  trip_id         INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  line_id         INTEGER,
+  transaction_id  INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT trip_charges_transaction_key UNIQUE (transaction_id),
+  CONSTRAINT trip_charges_line_same_trip_fkey
+    FOREIGN KEY (line_id, trip_id) REFERENCES trip_lines (id, trip_id) ON DELETE SET NULL (line_id)
+);
+
+CREATE INDEX trip_charges_trip_line ON trip_charges (trip_id, line_id);
+CREATE INDEX trip_charges_line ON trip_charges (line_id) WHERE line_id IS NOT NULL;

@@ -6,6 +6,8 @@ import { usePathname } from 'next/navigation';
 import { ArrowLeftRight, Building2, FlaskConical, Gift, Home, LayoutDashboard, Menu, PieChart, Sparkles, Tag, TrendingUp, Wallet, X, Zap } from 'lucide-react';
 // A line of its own rather than an edit of the one above: this change only adds to the file.
 import { Plane } from 'lucide-react';
+// TR1a, the same way: its own line, so the change only adds to the file.
+import { Luggage } from 'lucide-react';
 import type { Me } from '@b8/contracts/auth';
 import { mayInvite } from '@/lib/invitationLink';
 import InviteControl from './InviteControl';
@@ -27,6 +29,9 @@ const NAV = [
   // P7-41b. A constant entry, the same for both people whether or not either has marked a gift: a
   // badge or a count here would tell the recipient a gift exists.
   { href: '/gifts',        label: 'Gifts',         icon: Gift },
+  // TR1a. Planning trips against the Travel budget. Its own entry, not a tab of Nights & Miles: that
+  // page is loyalty and stays as it is, and its order is pinned (/travel between Properties and Gifts).
+  { href: '/trips',        label: 'Trips',         icon: Luggage },
 ];
 
 // WHAT SHAPES THE LEDGER, not places you go to read it — so these sit under their own

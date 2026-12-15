@@ -1,0 +1,313 @@
+// TR1a contract cases T1A-C1 to T1A-C5 (plan/tasks/TR1a-trips/SPEC.md, "Named test cases").
+// Fixtures are fabricated. A comma-grouped estimate is built at runtime (SPEC.md A0.1) so no
+// comma-grouped number is ever a literal in a tracked file.
+
+import { describe, expect, it } from 'vitest';
+import {
+  TRAVEL_CATEGORY_NAME,
+  TRIP_CANDIDATES_CAP,
+  TRIP_LINE_KINDS,
+  TRIP_MAX_LINES,
+  TRIP_PICKER_OPTIONS_CAP,
+  TripChargeSchema,
+  TripCreateRequestSchema,
+  TripDetailSchema,
+  TripIdSchema,
+  TripLineCreateRequestSchema,
+  TripLinePatchRequestSchema,
+  TripLineSchema,
+  TripLinkPutRequestSchema,
+  TripPatchRequestSchema,
+  TripRollupQuerySchema,
+  TripRollupResponseSchema,
+  TripSummarySchema,
+  tripDaysInMonth,
+  tripPeriodProblem,
+} from './trips';
+
+const day = { name: 'ZQ1A Trip day', precision: 'day', start: '2027-04-12', end: '2027-04-18' };
+const month = { name: 'ZQ1A Trip month', precision: 'month', start: '2027-04', end: '2027-06' };
+const year = { name: 'ZQ1A Trip year', precision: 'year', start: '2027', end: '2027' };
+
+const line = {
+  id: 1,
+  kind: 'hotel',
+  label: 'ZQ1A hotel',
+  estimate: '500.00',
+  actual: '60.00',
+  difference: '440.00',
+  chargeCount: 2,
+};
+const charge = {
+  transactionId: 7,
+  lineId: 1,
+  date: '2099-01-05',
+  amount: '-40.00',
+  merchant: 'ZQ1APLAIN',
+  mappedCategory: 'Travel',
+};
+const core = {
+  id: 3,
+  name: 'ZQ1A Trip day',
+  note: null,
+  precision: 'day',
+  start: '2099-04-12',
+  end: '2099-04-18',
+  periodStart: '2099-04-12',
+  periodEnd: '2099-04-18',
+  periodLabel: 'Apr 12 – Apr 18, 2099',
+  spansTwoYears: false,
+  tab: 'upcoming',
+  estimate: '500.00',
+  actual: '60.00',
+  difference: '440.00',
+  chargeCount: 2,
+};
+const summary = { ...core, lineCount: 1 };
+const detail = {
+  ...core,
+  lines: [line],
+  unplaced: { actual: '0.00', chargeCount: 0 },
+  charges: [charge],
+};
+
+describe('T1A-C1 trip create body and periods', () => {
+  it('parses a valid body for each of the three precisions', () => {
+    expect(TripCreateRequestSchema.safeParse(day).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse(month).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse(year).success).toBe(true);
+  });
+
+  it('allows start equal to end in every precision', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, end: day.start }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...month, end: month.start }).success).toBe(true);
+  });
+
+  it('refuses a precision and format mismatch', () => {
+    const r = TripCreateRequestSchema.safeParse({ ...month, start: '2027-04-15' });
+    expect(r.success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, start: '2027-04', end: '2027-04' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...year, start: '2027-01', end: '2027-01' }).success).toBe(false);
+  });
+
+  it('refuses a mixed-precision start and end', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, end: '2027-04' }).success).toBe(false);
+  });
+
+  it('refuses non-calendar values', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, start: '2027-02-30', end: '2027-03-05' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...month, start: '2027-13', end: '2027-13' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...month, start: '2027-00', end: '2027-02' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, start: '2100-02-29', end: '2100-03-01' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, start: '2028-02-29', end: '2028-03-01' }).success).toBe(true);
+  });
+
+  it('refuses end before start', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, start: '2027-04-18', end: '2027-04-12' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...month, start: '2027-06', end: '2027-04' }).success).toBe(false);
+  });
+
+  it('refuses years outside 2000 to 2100', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...year, start: '1999', end: '1999' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...year, start: '2101', end: '2101' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...year, start: '2000', end: '2100' }).success).toBe(true);
+  });
+
+  it('refuses a trip-level budget and any other stray key', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, budget: '100.00' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, estimate: '100.00' }).success).toBe(false);
+  });
+
+  it('reports the issue on the field at fault', () => {
+    const r = TripCreateRequestSchema.safeParse({ ...day, end: '2027-02-30' });
+    expect(r.success).toBe(false);
+    if (!r.success) expect(r.error.issues[0].path).toEqual(['end']);
+  });
+
+  it('computes days in a month, leap years honoured', () => {
+    expect(tripDaysInMonth(2028, 2)).toBe(29);
+    expect(tripDaysInMonth(2027, 2)).toBe(28);
+    expect(tripDaysInMonth(2100, 2)).toBe(28);
+    expect(tripDaysInMonth(2000, 2)).toBe(29);
+    expect(tripDaysInMonth(2027, 4)).toBe(30);
+    expect(tripDaysInMonth(2027, 12)).toBe(31);
+  });
+
+  it('exposes the merged-period check a PATCH handler needs', () => {
+    expect(tripPeriodProblem('month', '2027-04', '2027-03')).not.toBeNull();
+    expect(tripPeriodProblem('month', '2027-04', '2027-04')).toBeNull();
+  });
+
+  it('patch: needs a field, restates the period with a precision, and refuses a stray key', () => {
+    expect(TripPatchRequestSchema.safeParse({}).success).toBe(false);
+    expect(TripPatchRequestSchema.safeParse({ name: 'ZQ1A renamed' }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ end: '2027-05-01' }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ precision: 'month' }).success).toBe(false);
+    expect(TripPatchRequestSchema.safeParse({ precision: 'month', start: '2027-04-01', end: '2027-04-09' }).success).toBe(false);
+    expect(TripPatchRequestSchema.safeParse({ precision: 'month', start: '2027-04', end: '2027-05' }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ budget: '1.00' }).success).toBe(false);
+  });
+
+  it('path ids: a positive int4 with no sign, fraction or leading zero', () => {
+    for (const ok of ['1', '42', '1073741824', '2147483647']) expect(TripIdSchema.safeParse(ok).success).toBe(true);
+    for (const bad of ['abc', '0', '-1', '01', '1.5', '', '2147483648']) {
+      expect(TripIdSchema.safeParse(bad).success).toBe(false);
+    }
+    expect(TripIdSchema.parse('1073741824')).toBe(1073741824);
+  });
+
+  it('roll-up year: four digits from 2000 to 2100', () => {
+    expect(TripRollupQuerySchema.parse({ year: '2098' }).year).toBe(2098);
+    for (const bad of ['1999', '2101', 'abc', '2027.5', '', '027']) {
+      expect(TripRollupQuerySchema.safeParse({ year: bad }).success).toBe(false);
+    }
+    expect(TripRollupQuerySchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('T1A-C2 estimate text', () => {
+  const accepted = ['0', '1200', '1200.5', '1200.50', '0.05', '9999999999'];
+  it.each(accepted)('accepts %s', (estimate) => {
+    expect(TripLineCreateRequestSchema.safeParse({ kind: 'other', label: 'ZQ1A line', estimate }).success).toBe(true);
+  });
+
+  const grouped = ['1', '200'].join(',');
+  const refused: Array<[string, unknown]> = [
+    ['empty', ''],
+    ['negative', '-1'],
+    ['exponent', '1e3'],
+    ['comma-grouped (built at runtime)', grouped],
+    ['three decimals', '1.005'],
+    ['a JSON number', 1200],
+    ['eleven whole digits', '12345678901'],
+    ['leading plus', '+5'],
+    ['no whole part', '.5'],
+    ['trailing point', '5.'],
+    ['spaces', ' 5'],
+  ];
+  it.each(refused)('refuses %s', (_label, estimate) => {
+    expect(TripLineCreateRequestSchema.safeParse({ kind: 'other', label: 'ZQ1A line', estimate }).success).toBe(false);
+  });
+
+  it('the same rules hold on a line patch, and a patch needs a field', () => {
+    expect(TripLinePatchRequestSchema.safeParse({ estimate: '12.5' }).success).toBe(true);
+    expect(TripLinePatchRequestSchema.safeParse({ estimate: '-1' }).success).toBe(false);
+    expect(TripLinePatchRequestSchema.safeParse({ estimate: grouped }).success).toBe(false);
+    expect(TripLinePatchRequestSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('T1A-C3 kinds and field limits', () => {
+  it('accepts exactly the five kinds', () => {
+    expect([...TRIP_LINE_KINDS]).toEqual(['flight', 'hotel', 'car_rental', 'tickets', 'other']);
+    for (const kind of TRIP_LINE_KINDS) {
+      expect(TripLineCreateRequestSchema.safeParse({ kind, label: 'ZQ1A', estimate: '1' }).success).toBe(true);
+    }
+    for (const kind of ['Flight', 'car rental', 'train', '', 'hotels', 5]) {
+      expect(TripLineCreateRequestSchema.safeParse({ kind, label: 'ZQ1A', estimate: '1' }).success).toBe(false);
+    }
+  });
+
+  it('name: 80 accepted, 81 refused, empty or blank refused, trimmed', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, name: 'x'.repeat(80) }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...day, name: 'x'.repeat(81) }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, name: '' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, name: '   ' }).success).toBe(false);
+    expect(TripCreateRequestSchema.parse({ ...day, name: '  ZQ1A padded  ' }).name).toBe('ZQ1A padded');
+  });
+
+  it('label: 80 accepted, 81 refused, empty refused', () => {
+    const base = { kind: 'other', estimate: '1' };
+    expect(TripLineCreateRequestSchema.safeParse({ ...base, label: 'x'.repeat(80) }).success).toBe(true);
+    expect(TripLineCreateRequestSchema.safeParse({ ...base, label: 'x'.repeat(81) }).success).toBe(false);
+    expect(TripLineCreateRequestSchema.safeParse({ ...base, label: '' }).success).toBe(false);
+  });
+
+  it('note: 500 accepted, 501 refused, empty accepted and stored as null, absent allowed', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, note: 'x'.repeat(500) }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...day, note: 'x'.repeat(501) }).success).toBe(false);
+    expect(TripCreateRequestSchema.parse({ ...day, note: '' }).note).toBeNull();
+    expect(TripCreateRequestSchema.parse({ ...day, note: '   ' }).note).toBeNull();
+    expect(TripCreateRequestSchema.parse({ ...day, note: null }).note).toBeNull();
+    expect(TripCreateRequestSchema.parse(day).note).toBeUndefined();
+  });
+
+  it('a link PUT needs both ids; lineId is a number or null, never absent or a string', () => {
+    expect(TripLinkPutRequestSchema.safeParse({ tripId: 1, lineId: 2 }).success).toBe(true);
+    expect(TripLinkPutRequestSchema.safeParse({ tripId: 1, lineId: null }).success).toBe(true);
+    expect(TripLinkPutRequestSchema.safeParse({ tripId: 1 }).success).toBe(false);
+    expect(TripLinkPutRequestSchema.safeParse({ tripId: '1', lineId: null }).success).toBe(false);
+    expect(TripLinkPutRequestSchema.safeParse({ tripId: 0, lineId: null }).success).toBe(false);
+    expect(TripLinkPutRequestSchema.safeParse({ tripId: 1, lineId: null, extra: 1 }).success).toBe(false);
+  });
+});
+
+describe('T1A-C4 strict response schemas', () => {
+  it('accepts well-formed line, charge, summary and detail payloads', () => {
+    expect(TripLineSchema.safeParse(line).success).toBe(true);
+    expect(TripChargeSchema.safeParse(charge).success).toBe(true);
+    expect(TripSummarySchema.safeParse(summary).success).toBe(true);
+    expect(TripDetailSchema.safeParse(detail).success).toBe(true);
+  });
+
+  it('refuses an extra key on a trip, a line and a charge', () => {
+    expect(TripSummarySchema.safeParse({ ...summary, budget: '100.00' }).success).toBe(false);
+    expect(TripDetailSchema.safeParse({ ...detail, plaid_raw: {} }).success).toBe(false);
+    expect(TripLineSchema.safeParse({ ...line, extra: 1 }).success).toBe(false);
+    expect(TripChargeSchema.safeParse({ ...charge, accountNumber: '0000' }).success).toBe(false);
+  });
+
+  it('refuses a missing key', () => {
+    const rest: Record<string, unknown> = { ...line };
+    delete rest.chargeCount;
+    expect(TripLineSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it('every money field must be text with exactly two decimals', () => {
+    for (const bad of ['60', '60.0', '60.000', 60, null, '1e2', '60,00', '-0.00', '01.00']) {
+      expect(TripLineSchema.safeParse({ ...line, actual: bad }).success).toBe(false);
+      expect(TripLineSchema.safeParse({ ...line, difference: bad }).success).toBe(false);
+      expect(TripChargeSchema.safeParse({ ...charge, amount: bad }).success).toBe(false);
+    }
+    expect(TripLineSchema.safeParse({ ...line, actual: '-40.00', difference: '540.00' }).success).toBe(true);
+    expect(TripLineSchema.safeParse({ ...line, actual: '0.00' }).success).toBe(true);
+  });
+
+  it('an estimate is never negative in a response', () => {
+    expect(TripLineSchema.safeParse({ ...line, estimate: '-1.00' }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...summary, estimate: '-1.00' }).success).toBe(false);
+  });
+
+  it('roll-up: budget and gap accept null and nothing else for absence, and are null together', () => {
+    const ok = { year: 2098, planned: '750.50', tripCount: 3, budget: '2000.00', gap: '1249.50' };
+    expect(TripRollupResponseSchema.safeParse(ok).success).toBe(true);
+    expect(TripRollupResponseSchema.safeParse({ ...ok, budget: null, gap: null }).success).toBe(true);
+    expect(TripRollupResponseSchema.safeParse({ ...ok, budget: '0.00', gap: '-750.50' }).success).toBe(true);
+    for (const absent of ['', undefined, '0', 0, 'null']) {
+      expect(TripRollupResponseSchema.safeParse({ ...ok, budget: absent, gap: null }).success).toBe(false);
+      expect(TripRollupResponseSchema.safeParse({ ...ok, budget: null, gap: absent }).success).toBe(false);
+    }
+    expect(TripRollupResponseSchema.safeParse({ ...ok, budget: null }).success).toBe(false);
+    expect(TripRollupResponseSchema.safeParse({ ...ok, gap: null }).success).toBe(false);
+    expect(TripRollupResponseSchema.safeParse({ ...ok, planned: null }).success).toBe(false);
+    expect(TripRollupResponseSchema.safeParse({ ...ok, year: 1999 }).success).toBe(false);
+  });
+
+  it('a detail holds at most 50 lines', () => {
+    const lines = Array.from({ length: 51 }, (_, i) => ({ ...line, id: i + 1 }));
+    expect(TripDetailSchema.safeParse({ ...detail, lines: lines.slice(0, 50) }).success).toBe(true);
+    expect(TripDetailSchema.safeParse({ ...detail, lines }).success).toBe(false);
+  });
+});
+
+describe('T1A-C5 exported caps and the Travel name', () => {
+  it('caps are 50, 100 and 200', () => {
+    expect(TRIP_MAX_LINES).toBe(50);
+    expect(TRIP_CANDIDATES_CAP).toBe(100);
+    expect(TRIP_PICKER_OPTIONS_CAP).toBe(200);
+  });
+
+  it('the Travel category name is the exact string Travel', () => {
+    expect(TRAVEL_CATEGORY_NAME).toBe('Travel');
+  });
+});

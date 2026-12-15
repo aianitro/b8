@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { X, MapPin, ExternalLink, Plus, Camera } from 'lucide-react';
 import MerchantMark from './MerchantMark';
+import TripPicker from './TripPicker';
 import type { TransactionDetail } from '@/lib/transactionDetail';
 import { GROUP_LABELS, groupCategories, setCategory, setDate, setNote, type CategoryOption } from '@/lib/transactionEdits';
 import { attachReceipt, receiptUrl, removeReceipt } from '@/lib/receiptUpload';
@@ -261,6 +262,10 @@ function DetailBody({ d, onChanged, categories, suggested }: {
           </Field>
         )}
       </Section>
+
+      {/* TR1a: the Trip picker decides for itself whether it shows (Travel, or already on a trip),
+          from its own route, so this sheet's request and type stay as they were. */}
+      <TripPicker transactionId={d.id} category={d.budgetCategory} onSaved={onChanged} />
 
       {/* Always rendered now: the note editor is here, and a transaction with no note is exactly
           the one someone opens this to annotate. */}

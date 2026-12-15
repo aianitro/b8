@@ -61,7 +61,14 @@
 // real HTTP for both people, the exact key sets and the as-of order with the oldest reading inserted
 // last, an empty history, the same body for the second user and a read-scope token, 401 with no
 // credential, 400 for a malformed id, 404 for an unknown one, and the `Balance history:` icon on every
-// seeded row of /travel for both people), so the final line is now `OK H1-H25`.
+// seeded row of /travel for both people), so the final line was `OK H1-H25`.
+// TR1a added H26 (trips: /trips, /trips?tab=past and /trips/<id> of a seeded trip holding the gift
+// row and the ordinary row as charges, for the recipient and the giver; the trip detail and the
+// candidate list over the API by cookie and by read token; a PUT of the held row's link refused with
+// the body of a missing row and nothing stored; the reveal date moved and moved back; and equal
+// figures for both people on a trip with no gift charge), so the final line is now `OK H1-H26`. The
+// seeded trip lives in the base world (`w.trip`), because H1 and H2 fetch every page and
+// `app/trips/[id]/page.tsx` needs an id.
 // P8-42i made /travel four tabs (Balances by default, then `?tab=trips`, `?tab=certificates`,
 // `?tab=inbox`) with the balances as one table, so each step reads the tab its content moved to: H14
 // and H15 the inbox tab, H17 to H21 the trips tab. H16 counts the amber dots (`data-attention=
@@ -162,6 +169,8 @@ const PAGES = {
   'app/sandbox/page.tsx': { cls: 'numeric-only', url: () => '/sandbox' },
   'app/transactions/page.tsx': { cls: 'text-bearing', url: () => '/transactions' },
   'app/travel/page.tsx': { cls: 'numeric-only', url: () => '/travel' },
+  'app/trips/page.tsx': { cls: 'numeric-only', url: () => '/trips' },
+  'app/trips/[id]/page.tsx': { cls: 'text-bearing', url: (w) => `/trips/${w.trip}` },
 };
 
 /** The pages H3 and H4 expect the held row's label on. */
@@ -214,11 +223,20 @@ function prepareDatabase() {
               CURRENT_DATE - 3, CURRENT_DATE + 3, CURRENT_DATE + 30, 'matched');
     INSERT INTO gift_transactions (transaction_id, gift_id, prior_mapped_category, prior_rule_applied)
       VALUES ((SELECT id FROM transactions WHERE plaid_transaction_id = 'zq41b-check-gift'), (SELECT id FROM gifts), NULL, FALSE);
-    SELECT (SELECT id FROM properties) || ',' || (SELECT id FROM gifts);`);
-  const [property, gift] = ids.split('\n').pop().split(',');
+    -- TR1a (H26): a trip in April 2099 holding the held row and the ordinary row as charges, the
+    -- held one on a planned line and the ordinary one unplaced.
+    INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQ1A Surface Trip', 'month', '2099-04', '2099-04');
+    INSERT INTO trip_lines (trip_id, kind, label, estimate) VALUES ((SELECT id FROM trips WHERE name = 'ZQ1A Surface Trip'), 'hotel', 'ZQ1A Surface Hotel', 300);
+    INSERT INTO trip_charges (trip_id, line_id, transaction_id) VALUES
+      ((SELECT id FROM trips WHERE name = 'ZQ1A Surface Trip'), (SELECT id FROM trip_lines WHERE label = 'ZQ1A Surface Hotel'),
+       (SELECT id FROM transactions WHERE plaid_transaction_id = 'zq41b-check-gift')),
+      ((SELECT id FROM trips WHERE name = 'ZQ1A Surface Trip'), NULL,
+       (SELECT id FROM transactions WHERE plaid_transaction_id = 'zq41b-check-plain'));
+    SELECT (SELECT id FROM properties) || ',' || (SELECT id FROM gifts) || ',' || (SELECT id FROM trips WHERE name = 'ZQ1A Surface Trip');`);
+  const [property, gift, trip] = ids.split('\n').pop().split(',');
   return {
     owner: ownerToken, two: twoToken, card: 'zq41b_check_card', category: 'Fabricated Gift Shelf',
-    property: Number(property), gift: Number(gift),
+    property: Number(property), gift: Number(gift), trip: Number(trip),
   };
 }
 
@@ -2110,7 +2128,124 @@ try {
     pass('H25', `/travel for both users: 200, the "Balance history:" icon on both seeded rows, no chart rendered on page load; ${heard.length} responses hold no member number`);
   }
 
-  console.log('OK H1-H25');
+  current = 'H26';
+  {
+    // Trips (TR1a): the trip pages and routes over real HTTP. The base world's trip (`w.trip`) holds
+    // the held row on a planned line and the ordinary row unplaced. This step adds a held Travel row
+    // on no trip (a candidate only the giver may see), and a Past trip holding one ordinary charge,
+    // whose figures must be the same for both people.
+    psql(`
+      INSERT INTO transactions (plaid_transaction_id, account_id, date, amount, name, merchant_name, mapped_category, rule_applied)
+        VALUES ('zq1a-check-gift-candidate', 'zq41b_check_card', CURRENT_DATE, 12.34, '${CANARY} CANDIDATE', '${CANARY} Candidate Goods', 'Travel', FALSE),
+               ('zq1a-check-past-plain', 'zq41b_check_card', DATE '2001-03-04', 56.78, 'ZQ1APASTPLAIN POS', 'ZQ1APASTPLAIN Goods', 'Travel', FALSE);
+      INSERT INTO gift_transactions (transaction_id, gift_id, prior_mapped_category, prior_rule_applied)
+        VALUES ((SELECT id FROM transactions WHERE plaid_transaction_id = 'zq1a-check-gift-candidate'), ${w.gift}, NULL, FALSE);
+      INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQ1A Surface Past Trip', 'year', '2001', '2001');
+      INSERT INTO trip_lines (trip_id, kind, label, estimate) VALUES ((SELECT id FROM trips WHERE name = 'ZQ1A Surface Past Trip'), 'flight', 'ZQ1A Past Flight', 90);
+      INSERT INTO trip_charges (trip_id, line_id, transaction_id) VALUES ((SELECT id FROM trips WHERE name = 'ZQ1A Surface Past Trip'),
+        (SELECT id FROM trip_lines WHERE label = 'ZQ1A Past Flight'), (SELECT id FROM transactions WHERE plaid_transaction_id = 'zq1a-check-past-plain'));`);
+    const candidateId = Number(psql(`SELECT id FROM transactions WHERE plaid_transaction_id = 'zq1a-check-gift-candidate'`));
+    const giftRowId = Number(psql(`SELECT id FROM transactions WHERE plaid_transaction_id = 'zq41b-check-gift'`));
+    const pastTrip = Number(psql(`SELECT id FROM trips WHERE name = 'ZQ1A Surface Past Trip'`));
+    const readToken = randomBytes(32).toString('base64url');
+    psql(`INSERT INTO auth_sessions (token_hash, credential_id, kind, scope, label, expires_at)
+      VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq1a trips read token', NOW() + interval '2 hours')`);
+    const api = async (path, headers, init = {}) => {
+      requested.add(path);
+      const res = await fetch(`${ORIGIN}${path}`, { headers: { 'content-type': 'application/json', ...headers }, ...init });
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
+      return { status: res.status, text, json };
+    };
+    const asOwner = { cookie: `b8_session=${w.owner}` };
+    const asTwo = { cookie: `b8_session=${w.two}` };
+    const asRead = { authorization: `Bearer ${readToken}` };
+    const tripPage = `/trips/${w.trip}`;
+    const detailPath = `/api/v1/trips/${w.trip}`;
+    const candidatesPath = `/api/v1/trips/${w.trip}/candidates`;
+
+    // (1) The recipient's pages: 200, no canary; the ordinary row is on the trip page.
+    for (const path of ['/trips', '/trips?tab=past', tripPage]) {
+      const r = await get(path, w.owner);
+      check('H26', r.status === 200, `${path} as the recipient answered ${r.status}`);
+      check('H26', !holds(r.text, CANARY), `${path} as the recipient holds the canary`);
+    }
+    check('H26', holds((await get(tripPage, w.owner)).text, PLAIN), `${tripPage} as the recipient lacks the ordinary charge`);
+    pass('H26', `recipient: /trips, /trips?tab=past and ${tripPage} answer 200 and hold no ${CANARY}; the ordinary charge ${PLAIN} is on the trip page`);
+
+    // (2) The giver's trip page shows the held charge, and the giver's candidates list the held row.
+    const giverPage = await get(tripPage, w.two);
+    check('H26', giverPage.status === 200 && holds(giverPage.text, CANARY) && holds(giverPage.text, PLAIN), `${tripPage} as the giver lacks the held charge`);
+    const giverCandidates = await api(candidatesPath, asTwo);
+    check('H26', giverCandidates.status === 200 && holds(giverCandidates.text, `${CANARY} Candidate`), 'the giver\'s candidate list lacks the held Travel row');
+    pass('H26', `giver: ${tripPage} shows the held charge and the ordinary one; the giver's candidate list holds the held Travel row`);
+
+    // (3) The recipient's API bodies, by cookie and by read token.
+    const recipientDetail = await api(detailPath, asOwner);
+    const giverDetail = await api(detailPath, asTwo);
+    for (const [label, headers] of [['cookie', asOwner], ['read token', asRead]]) {
+      for (const path of [detailPath, candidatesPath]) {
+        const r = await api(path, headers);
+        check('H26', r.status === 200 && r.json?.success === true, `${path} by ${label} answered ${r.status}`);
+        check('H26', !holds(r.text, CANARY), `${path} by ${label} holds the canary`);
+      }
+    }
+    const rd = recipientDetail.json?.data;
+    const gd = giverDetail.json?.data;
+    check('H26', rd?.chargeCount === 1 && gd?.chargeCount === 2 && rd?.charges?.length === 1 && gd?.charges?.length === 2,
+      `charge counts recipient ${rd?.chargeCount}/${rd?.charges?.length}, giver ${gd?.chargeCount}/${gd?.charges?.length}`);
+    check('H26', rd?.lines?.[0]?.chargeCount === 0 && rd?.lines?.[0]?.actual === '0.00' && gd?.lines?.[0]?.actual === GIFT_AMOUNT,
+      `the planned line's actual is ${rd?.lines?.[0]?.actual} for the recipient and ${gd?.lines?.[0]?.actual} for the giver`);
+    pass('H26', `recipient: GET ${detailPath} and ${candidatesPath} by cookie and by read token answer 200 with no ${CANARY}; the held charge is out of the recipient's list, count and line actual (charges ${rd?.chargeCount} vs the giver's ${gd?.chargeCount})`);
+
+    // (4) The recipient cannot link the held row: the body of a missing row, and nothing stored.
+    const put = (id) => api(`/api/v1/transactions/${id}/trip`, asOwner, { method: 'PUT', body: JSON.stringify({ tripId: w.trip, lineId: null }) });
+    const masked = await put(candidateId);
+    const missing = await put(2 ** 30);
+    check('H26', masked.status === 404 && masked.text === missing.text, `the held row's PUT answered ${masked.status} ${masked.text.slice(0, 80)} vs missing ${missing.status}`);
+    check('H26', psql(`SELECT COUNT(*) FROM trip_charges WHERE transaction_id = ${candidateId}`) === '0', 'a link was stored for the held row');
+    const maskedRead = await api(`/api/v1/transactions/${giftRowId}/trip`, asOwner);
+    check('H26', maskedRead.status === 404 && maskedRead.text === missing.text && !holds(maskedRead.text, 'ZQ1A Surface'),
+      `the held row's link read answered ${maskedRead.status}`);
+    pass('H26', `recipient: PUT /api/v1/transactions/<held row>/trip answers 404 with a body byte-identical to a missing row's; no link stored; GET of the linked held row's link is the same 404 and names no trip`);
+
+    // (5) The reveal date moved to yesterday: the recipient sees the held charge; moved back, masked again.
+    psql(`UPDATE gifts SET reveal_date = CURRENT_DATE - 1 WHERE id = ${w.gift}`);
+    const revealedPage = await get(tripPage, w.owner);
+    const revealedApi = await api(detailPath, asOwner);
+    check('H26', holds(revealedPage.text, CANARY) && holds(revealedApi.text, CANARY) && revealedApi.json?.data?.chargeCount === 2,
+      'after the reveal date the recipient still does not see the held charge');
+    psql(`UPDATE gifts SET reveal_date = CURRENT_DATE + 30 WHERE id = ${w.gift}`);
+    const remaskedPage = await get(tripPage, w.owner);
+    const remaskedApi = await api(detailPath, asOwner);
+    check('H26', !holds(remaskedPage.text, CANARY) && !holds(remaskedApi.text, CANARY) && remaskedApi.json?.data?.chargeCount === 1,
+      'the held charge did not mask again when the reveal date moved back');
+    pass('H26', `with the reveal date yesterday the recipient's ${tripPage} and ${detailPath} hold the held charge (count 2); moved back, masked again (count 1)`);
+
+    // (6) A trip with no gift charge has the same figures for both people; nobody is refused.
+    const card = (html) => {
+      const at = html.indexOf(`data-trip-id="${pastTrip}"`);
+      return at < 0 ? null : html.slice(at, html.indexOf('</li>', at));
+    };
+    const pastOwner = card((await get('/trips?tab=past', w.owner)).text);
+    const pastTwo = card((await get('/trips?tab=past', w.two)).text);
+    check('H26', pastOwner !== null && pastOwner === pastTwo && pastOwner.includes('56.78'), `the past trip's card differs or is missing: ${String(pastOwner).slice(0, 120)}`);
+    const listOwner = (await api('/api/v1/trips?tab=past', asOwner)).json?.data?.trips?.find((t) => t.id === pastTrip);
+    const listTwo = (await api('/api/v1/trips?tab=past', asTwo)).json?.data?.trips?.find((t) => t.id === pastTrip);
+    check('H26', listOwner && JSON.stringify(listOwner) === JSON.stringify(listTwo) && listOwner.actual === '56.78' && listOwner.estimate === '90.00',
+      `the past trip's figures differ: ${JSON.stringify(listOwner)} vs ${JSON.stringify(listTwo)}`);
+    const anonymous = [detailPath, candidatesPath, '/api/v1/trips?tab=upcoming', '/api/v1/trips/rollup?year=2099', `/api/v1/transactions/${giftRowId}/trip`];
+    for (const path of anonymous) {
+      const r = await api(path, {});
+      check('H26', r.status === 401, `${path} with no credential answered ${r.status}`);
+    }
+    const anonPut = await api(`/api/v1/transactions/${candidateId}/trip`, {}, { method: 'PUT', body: JSON.stringify({ tripId: w.trip, lineId: null }) });
+    check('H26', anonPut.status === 401, `PUT with no credential answered ${anonPut.status}`);
+    pass('H26', `the Past trip with no gift charge: the /trips card and the API figures (actual ${listOwner.actual}, estimate ${listOwner.estimate}) are byte-identical for both people; ${anonymous.length + 1} probed routes answer 401 with no credential`);
+  }
+
+  console.log('OK H1-H26');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

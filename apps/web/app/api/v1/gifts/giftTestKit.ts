@@ -70,6 +70,8 @@ export async function designate(categoryId: number | null): Promise<void> {
 /** Everything this suite writes outside the auth tables, removed. Safe to call twice. */
 export async function clearOwn(): Promise<void> {
   await db.query('TRUNCATE gift_transactions, gifts');
+  // TR1a: the trip giftSurfaces.test.ts X1 seeds (its links go with the rows below; the trip itself does not).
+  await db.query(`DELETE FROM trips WHERE name LIKE 'ZQ41B%'`);
   // Receipt captures point at users, which resetAuth removes; the scratch database holds no others.
   await db.query('TRUNCATE receipt_captures');
   await db.query(`DELETE FROM agent_proposals WHERE subject_id IN (SELECT id FROM transactions WHERE account_id LIKE 'zq41b%')`);

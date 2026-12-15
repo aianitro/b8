@@ -1,0 +1,438 @@
+// Trips (TR1a) — plan a trip as estimated lines, fill it with real ledger charges, and roll the
+// year's estimates up beside the Travel budget. The endpoints, stated once (all under /api/v1; the
+// envelope is `apiResponseSchema(...)` from envelope.ts, and every schema named "...ResponseSchema"
+// below is the schema of its `data`):
+//
+//   GET    /trips?tab=upcoming|past             TripListQuerySchema   → TripListResponseSchema
+//   POST   /trips                               TripCreateRequestSchema → TripDetailSchema (201)
+//   GET    /trips/[id]                          —                     → TripDetailSchema
+//   PATCH  /trips/[id]                          TripPatchRequestSchema → TripDetailSchema
+//   DELETE /trips/[id]                          —                     → TripDeleteResponseSchema
+//   POST   /trips/[id]/lines                    TripLineCreateRequestSchema → TripDetailSchema (201)
+//   PATCH  /trips/[id]/lines/[lineId]           TripLinePatchRequestSchema → TripDetailSchema
+//   DELETE /trips/[id]/lines/[lineId]           —                     → TripDetailSchema
+//   GET    /trips/rollup?year=                  TripRollupQuerySchema → TripRollupResponseSchema
+//   GET    /trips/[id]/candidates               —                     → TripCandidatesResponseSchema
+//   GET    /transactions/[id]/trip              —                     → TripLinkReadResponseSchema
+//   PUT    /transactions/[id]/trip              TripLinkPutRequestSchema → TripLinkPutResponseSchema
+//   DELETE /transactions/[id]/trip              —                     → TripLinkDeleteResponseSchema
+//
+// The line routes answer with the whole fresh TripDetailSchema so the caller has the new totals
+// without a second request. A path id is validated by `TripIdSchema`.
+//
+// WHO RECEIVES THESE SHAPES: both b8 users, as peers; trips are household-wide. A read-scope bearer
+// token may call the GETs; every write refuses it (`INSUFFICIENT_SCOPE`, 403) at the handler itself.
+//
+// MONEY IS DECIMAL TEXT END TO END, never a JSON number and never through a JS number. A request
+// estimate is `TripEstimateTextSchema` (up to 10 whole digits, at most 2 decimals, never negative,
+// no sign, exponent or thousands separator). EVERY money figure in a response has exactly two
+// decimals (`TripMoneyTextSchema`, signed; `TripEstimateMoneyTextSchema`, never negative) and is
+// emitted by Postgres (`::text`) after exact decimal arithmetic, so nothing rounds anywhere.
+//
+// SIGN. Ledger sign: a charge `amount` is positive when money leaves and negative when it returns, as
+// `transactions.amount` and `/budget`'s spent figure. `actual` is the plain sum of the visible,
+// eligible linked charges (a refund-only line is negative). `difference` = estimate − actual
+// (positive means under the estimate). `gap` = budget − planned (positive means room not yet planned).
+//
+// NULL MEANS UNKNOWN. `budget` and `gap` of the roll-up are null when no qualifying Travel budget row
+// exists, never "0.00" and never a gap against zero; they are null together. A line or trip with no
+// eligible charge has `actual: "0.00"` and `chargeCount: 0`: the count, not the figure, tells "nothing
+// charged" from "charges that net to zero". A trip with no lines has `estimate: "0.00"`.
+//
+// DATES are text and are never parsed through a JS Date: a trip stores `start` and `end` in ONE
+// precision (`YYYY-MM-DD`, `YYYY-MM` or `YYYY`), and the payload carries `periodStart` and
+// `periodEnd` as `YYYY-MM-DD` computed from them by the server (the first day of the start unit and
+// the last day of the end unit). The helpers below do integer arithmetic only.
+//
+// STRICT OBJECTS throughout, the gifts precedent: a stray key — a typed trip-level `budget`, for
+// instance, which a trip must not have because its estimate is exactly the sum of its lines — is
+// exactly the key that must be refused, never carried through.
+//
+// Layering as gifts.ts: `zod` only. No `next/*`, no `pg`, no `lib/**`.
+
+import { z } from 'zod';
+
+// ─── Constants ───────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The category a trip's charges are filed under, matched against `transactions.mapped_category` by
+ * exact string equality (that is how `/budget` joins). A candidate filter and a picker-visibility
+ * rule only; the server never requires a linked row to have it (a link survives a category change).
+ */
+export const TRAVEL_CATEGORY_NAME = 'Travel';
+
+/** A trip holds at most this many planned lines; the next is `400 INVALID_INPUT`. */
+export const TRIP_MAX_LINES = 50;
+/** `GET /trips/[id]/candidates` returns at most this many rows, newest first. */
+export const TRIP_CANDIDATES_CAP = 100;
+/** The transaction sheet's picker lists at most this many trips. */
+export const TRIP_PICKER_OPTIONS_CAP = 200;
+
+export const TRIP_NAME_MAX = 80;
+export const TRIP_NOTE_MAX = 500;
+export const TRIP_LINE_LABEL_MAX = 80;
+/** A trip's years run from this to `TRIP_YEAR_MAX` inclusive; so does the roll-up year. */
+export const TRIP_YEAR_MIN = 2000;
+export const TRIP_YEAR_MAX = 2100;
+
+export const TRIP_LINE_KINDS = ['flight', 'hotel', 'car_rental', 'tickets', 'other'] as const;
+export const TripLineKindSchema = z.enum(TRIP_LINE_KINDS);
+export type TripLineKind = z.infer<typeof TripLineKindSchema>;
+
+export const TRIP_PRECISIONS = ['day', 'month', 'year'] as const;
+export const TripPrecisionSchema = z.enum(TRIP_PRECISIONS);
+export type TripPrecision = z.infer<typeof TripPrecisionSchema>;
+
+export const TRIP_TABS = ['upcoming', 'past'] as const;
+export const TripTabSchema = z.enum(TRIP_TABS);
+export type TripTab = z.infer<typeof TripTabSchema>;
+
+// ─── Period arithmetic (integers and text only; no Date, no clock) ───────────────────────────
+
+/** Days in a month, leap years honoured (2100 is not a leap year). `month` is 1 to 12. */
+export function tripDaysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    return leap ? 29 : 28;
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+const DAY_SHAPE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+const MONTH_SHAPE = /^([0-9]{4})-([0-9]{2})$/;
+const YEAR_SHAPE = /^([0-9]{4})$/;
+
+/**
+ * Why `text` is not a valid unit of `precision`, or `null` when it is. A unit is valid when it has the
+ * precision's exact layout, a year from 2000 to 2100, a month from 1 to 12 and (for a day) a day
+ * that exists in that month (the 30th of February does not).
+ */
+export function tripUnitProblem(precision: TripPrecision, text: string): string | null {
+  const shape = precision === 'day' ? DAY_SHAPE : precision === 'month' ? MONTH_SHAPE : YEAR_SHAPE;
+  const m = shape.exec(text);
+  if (!m) {
+    const layout = precision === 'day' ? 'YYYY-MM-DD' : precision === 'month' ? 'YYYY-MM' : 'YYYY';
+    return `must be ${layout} for a ${precision} trip`;
+  }
+  const year = Number(m[1]);
+  if (year < TRIP_YEAR_MIN || year > TRIP_YEAR_MAX) {
+    return `year must be ${TRIP_YEAR_MIN} to ${TRIP_YEAR_MAX}`;
+  }
+  if (precision === 'year') return null;
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return 'month must be 01 to 12';
+  if (precision === 'month') return null;
+  const day = Number(m[3]);
+  if (day < 1 || day > tripDaysInMonth(year, month)) return 'that day does not exist in that month';
+  return null;
+}
+
+/**
+ * The first reason a (precision, start, end) triple is not a trip period, or `null`. Each end is a
+ * valid unit of the one precision, and the end is not before the start (equal is allowed). Within one
+ * precision the fixed-width digit layout makes text order chronological. Route handlers call this on
+ * the MERGED result of a PATCH too, because a request that carries only `start` cannot know the
+ * stored precision.
+ */
+export function tripPeriodProblem(
+  precision: TripPrecision,
+  start: string,
+  end: string,
+): { field: 'start' | 'end'; message: string } | null {
+  const a = tripUnitProblem(precision, start);
+  if (a) return { field: 'start', message: a };
+  const b = tripUnitProblem(precision, end);
+  if (b) return { field: 'end', message: b };
+  if (end < start) return { field: 'end', message: 'the end may not be before the start' };
+  return null;
+}
+
+// ─── Field schemas ───────────────────────────────────────────────────────────────────────────
+
+/** A path id: a positive decimal integer in the int4 range with no sign, no leading zero, no fraction. */
+export const TripIdSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,9}$/, 'must be a positive whole number')
+  .transform((s) => Number(s))
+  .refine((n) => n <= 2147483647, 'must be a positive whole number');
+
+const PositiveIdSchema = z.number().int().positive().max(2147483647);
+
+export const TripNameSchema = z.string().trim().min(1).max(TRIP_NAME_MAX);
+/** Empty (after trimming) becomes `null`: the database never stores an empty note. */
+export const TripNoteSchema = z
+  .string()
+  .trim()
+  .max(TRIP_NOTE_MAX)
+  .transform((s) => (s === '' ? null : s))
+  .nullable();
+export const TripLineLabelSchema = z.string().trim().min(1).max(TRIP_LINE_LABEL_MAX);
+
+/**
+ * A request estimate: a decimal string of up to 10 whole digits and at most 2 decimals, zero
+ * allowed. Refused: empty, negative, exponent form, a thousands separator, a third decimal, an
+ * eleventh whole digit, a leading plus, and any non-string (a JSON number).
+ */
+export const TRIP_ESTIMATE_PATTERN = /^[0-9]{1,10}(\.[0-9]{1,2})?$/;
+export const TripEstimateTextSchema = z
+  .string()
+  .regex(TRIP_ESTIMATE_PATTERN, 'must be a plain amount with at most two decimals');
+
+/** A response money figure that may be negative: exactly two decimals, no leading zero, never `-0.00`. */
+export const TripMoneyTextSchema = z
+  .string()
+  .regex(/^-?(0|[1-9][0-9]{0,14})\.[0-9]{2}$/, 'must be decimal text with exactly two decimals')
+  .refine((s) => s !== '-0.00', 'must not be negative zero');
+
+/** A response money figure that is never negative (an estimate, a planned total). */
+export const TripEstimateMoneyTextSchema = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,14})\.[0-9]{2}$/, 'must be non-negative decimal text with exactly two decimals');
+
+const DayTextSchema = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
+
+// ─── Requests ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * `POST /trips`. `note` is optional (absent means none). `start` and `end` are in `precision`'s
+ * format and the end is not before the start; the issue is reported on the field at fault.
+ */
+export const TripCreateRequestSchema = z
+  .strictObject({
+    name: TripNameSchema,
+    note: TripNoteSchema.optional(),
+    precision: TripPrecisionSchema,
+    start: z.string(),
+    end: z.string(),
+  })
+  .superRefine((v, ctx) => {
+    const problem = tripPeriodProblem(v.precision, v.start, v.end);
+    if (problem) ctx.addIssue({ code: 'custom', message: problem.message, path: [problem.field] });
+  });
+export type TripCreateRequest = z.infer<typeof TripCreateRequestSchema>;
+
+/**
+ * `PATCH /trips/[id]`: every field optional, at least one present. `precision` travels with BOTH
+ * `start` and `end` (a precision change restates the whole period, validated here); `start` or
+ * `end` without `precision` keep the stored precision, which only the handler can check, so the
+ * handler validates the merged triple with `tripPeriodProblem`. A trip-level `budget` is refused:
+ * the strict object has no such key.
+ */
+export const TripPatchRequestSchema = z
+  .strictObject({
+    name: TripNameSchema.optional(),
+    note: TripNoteSchema.optional(),
+    precision: TripPrecisionSchema.optional(),
+    start: z.string().optional(),
+    end: z.string().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (Object.values(v).every((x) => x === undefined)) {
+      ctx.addIssue({ code: 'custom', message: 'nothing to change' });
+      return;
+    }
+    if (v.precision !== undefined) {
+      if (v.start === undefined || v.end === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'a precision change must restate both start and end',
+          path: [v.start === undefined ? 'start' : 'end'],
+        });
+        return;
+      }
+      const problem = tripPeriodProblem(v.precision, v.start, v.end);
+      if (problem) ctx.addIssue({ code: 'custom', message: problem.message, path: [problem.field] });
+    }
+  });
+export type TripPatchRequest = z.infer<typeof TripPatchRequestSchema>;
+
+/** `POST /trips/[id]/lines`. The 51st line is the handler's `400 INVALID_INPUT` (`TRIP_MAX_LINES`). */
+export const TripLineCreateRequestSchema = z.strictObject({
+  kind: TripLineKindSchema,
+  label: TripLineLabelSchema,
+  estimate: TripEstimateTextSchema,
+});
+export type TripLineCreateRequest = z.infer<typeof TripLineCreateRequestSchema>;
+
+/** `PATCH /trips/[id]/lines/[lineId]`: every field optional, at least one present. */
+export const TripLinePatchRequestSchema = z
+  .strictObject({
+    kind: TripLineKindSchema.optional(),
+    label: TripLineLabelSchema.optional(),
+    estimate: TripEstimateTextSchema.optional(),
+  })
+  .refine((v) => Object.values(v).some((x) => x !== undefined), 'nothing to change');
+export type TripLinePatchRequest = z.infer<typeof TripLinePatchRequestSchema>;
+
+/** `GET /trips?tab=`: required; a missing or unknown tab is `400 INVALID_INPUT`. */
+export const TripListQuerySchema = z.strictObject({ tab: TripTabSchema });
+export type TripListQuery = z.infer<typeof TripListQuerySchema>;
+
+/** `GET /trips/rollup?year=`: four digits, 2000 to 2100. `abc`, `2027.5`, `1999` and `2101` are refused. */
+export const TripRollupQuerySchema = z.strictObject({
+  year: z
+    .string()
+    .regex(/^[0-9]{4}$/, 'must be a four-digit year')
+    .transform((s) => Number(s))
+    .refine((n) => n >= TRIP_YEAR_MIN && n <= TRIP_YEAR_MAX, `year must be ${TRIP_YEAR_MIN} to ${TRIP_YEAR_MAX}`),
+});
+export type TripRollupQuery = z.infer<typeof TripRollupQuerySchema>;
+
+/**
+ * `PUT /transactions/[id]/trip`. `lineId` is required and is a number or `null` (null = unplaced on
+ * the trip). Assigning an already-linked transaction MOVES it.
+ */
+export const TripLinkPutRequestSchema = z.strictObject({
+  tripId: PositiveIdSchema,
+  lineId: PositiveIdSchema.nullable(),
+});
+export type TripLinkPutRequest = z.infer<typeof TripLinkPutRequestSchema>;
+
+// ─── Responses ───────────────────────────────────────────────────────────────────────────────
+
+/** One planned line with its totals. `chargeCount` 0 means nothing charged; "0.00" with a count above 0 nets to zero. */
+export const TripLineSchema = z.strictObject({
+  id: PositiveIdSchema,
+  kind: TripLineKindSchema,
+  label: z.string().min(1),
+  estimate: TripEstimateMoneyTextSchema,
+  actual: TripMoneyTextSchema,
+  difference: TripMoneyTextSchema,
+  chargeCount: z.number().int().nonnegative(),
+});
+export type TripLine = z.infer<typeof TripLineSchema>;
+
+/** Charges on the trip that sit on no line. */
+export const TripUnplacedSchema = z.strictObject({
+  actual: TripMoneyTextSchema,
+  chargeCount: z.number().int().nonnegative(),
+});
+export type TripUnplaced = z.infer<typeof TripUnplacedSchema>;
+
+/** A visible, eligible charge on a trip. `amount` is the ledger's own signed text, unchanged. */
+export const TripChargeSchema = z.strictObject({
+  transactionId: PositiveIdSchema,
+  lineId: PositiveIdSchema.nullable(),
+  date: DayTextSchema,
+  amount: TripMoneyTextSchema,
+  merchant: z.string().nullable(),
+  mappedCategory: z.string().nullable(),
+});
+export type TripCharge = z.infer<typeof TripChargeSchema>;
+
+const TripCoreShape = {
+  id: PositiveIdSchema,
+  name: z.string().min(1),
+  note: z.string().nullable(),
+  precision: TripPrecisionSchema,
+  start: z.string().min(1),
+  end: z.string().min(1),
+  periodStart: DayTextSchema,
+  periodEnd: DayTextSchema,
+  periodLabel: z.string().min(1),
+  /** True when the start year differs from the end year; the trip still counts in its start year only. */
+  spansTwoYears: z.boolean(),
+  tab: TripTabSchema,
+  estimate: TripEstimateMoneyTextSchema,
+  actual: TripMoneyTextSchema,
+  difference: TripMoneyTextSchema,
+  chargeCount: z.number().int().nonnegative(),
+};
+
+/** One trip in a list: totals and counts, no charge rows. */
+export const TripSummarySchema = z.strictObject({
+  ...TripCoreShape,
+  lineCount: z.number().int().nonnegative(),
+});
+export type TripSummary = z.infer<typeof TripSummarySchema>;
+
+/** One trip with its lines, the unplaced total and its visible charges. */
+export const TripDetailSchema = z.strictObject({
+  ...TripCoreShape,
+  lines: z.array(TripLineSchema).max(TRIP_MAX_LINES),
+  unplaced: TripUnplacedSchema,
+  charges: z.array(TripChargeSchema),
+});
+export type TripDetail = z.infer<typeof TripDetailSchema>;
+
+export const TripListResponseSchema = z.strictObject({
+  tab: TripTabSchema,
+  trips: z.array(TripSummarySchema),
+});
+export type TripListResponse = z.infer<typeof TripListResponseSchema>;
+
+export const TripDeleteResponseSchema = z.strictObject({ id: PositiveIdSchema });
+export type TripDeleteResponse = z.infer<typeof TripDeleteResponseSchema>;
+
+/**
+ * The roll-up of one year: the sum of the estimates of trips that START in `year`, beside the Travel
+ * category's CURRENT annual budget. `budget` and `gap` are `null` together when no qualifying Travel
+ * row exists (never "0.00"); `gap` = budget − planned.
+ */
+export const TripRollupResponseSchema = z
+  .strictObject({
+    year: z.number().int().min(TRIP_YEAR_MIN).max(TRIP_YEAR_MAX),
+    planned: TripEstimateMoneyTextSchema,
+    tripCount: z.number().int().nonnegative(),
+    budget: TripMoneyTextSchema.nullable(),
+    gap: TripMoneyTextSchema.nullable(),
+  })
+  .refine((v) => (v.budget === null) === (v.gap === null), 'budget and gap are null together');
+export type TripRollupResponse = z.infer<typeof TripRollupResponseSchema>;
+
+/** A Travel-category charge on no trip. The list is capped at `TRIP_CANDIDATES_CAP`, newest first. */
+export const TripCandidateSchema = z.strictObject({
+  transactionId: PositiveIdSchema,
+  date: DayTextSchema,
+  amount: TripMoneyTextSchema,
+  merchant: z.string().nullable(),
+  mappedCategory: z.string().nullable(),
+});
+export type TripCandidate = z.infer<typeof TripCandidateSchema>;
+
+export const TripCandidatesResponseSchema = z.strictObject({
+  candidates: z.array(TripCandidateSchema).max(TRIP_CANDIDATES_CAP),
+});
+export type TripCandidatesResponse = z.infer<typeof TripCandidatesResponseSchema>;
+
+/** A transaction's current link; `lineId` and `lineLabel` are `null` together (unplaced). */
+export const TripLinkSchema = z
+  .strictObject({
+    tripId: PositiveIdSchema,
+    tripName: z.string().min(1),
+    lineId: PositiveIdSchema.nullable(),
+    lineLabel: z.string().nullable(),
+  })
+  .refine((v) => (v.lineId === null) === (v.lineLabel === null), 'lineId and lineLabel are null together');
+export type TripLink = z.infer<typeof TripLinkSchema>;
+
+export const TripPickerLineSchema = z.strictObject({
+  id: PositiveIdSchema,
+  kind: TripLineKindSchema,
+  label: z.string().min(1),
+});
+export type TripPickerLine = z.infer<typeof TripPickerLineSchema>;
+
+/** One trip in the sheet's picker, with the lines a charge can be placed on. */
+export const TripPickerOptionSchema = z.strictObject({
+  id: PositiveIdSchema,
+  name: z.string().min(1),
+  periodLabel: z.string().min(1),
+  tab: TripTabSchema,
+  lines: z.array(TripPickerLineSchema).max(TRIP_MAX_LINES),
+});
+export type TripPickerOption = z.infer<typeof TripPickerOptionSchema>;
+
+/** `GET /transactions/[id]/trip`: the current link (or `null`) and the picker options, Upcoming first. */
+export const TripLinkReadResponseSchema = z.strictObject({
+  link: TripLinkSchema.nullable(),
+  options: z.array(TripPickerOptionSchema).max(TRIP_PICKER_OPTIONS_CAP),
+});
+export type TripLinkReadResponse = z.infer<typeof TripLinkReadResponseSchema>;
+
+export const TripLinkPutResponseSchema = z.strictObject({ link: TripLinkSchema });
+export type TripLinkPutResponse = z.infer<typeof TripLinkPutResponseSchema>;
+
+/** Deleting a link answers 200 with `link: null`, also when the transaction had none. */
+export const TripLinkDeleteResponseSchema = z.strictObject({ link: z.null() });
+export type TripLinkDeleteResponse = z.infer<typeof TripLinkDeleteResponseSchema>;

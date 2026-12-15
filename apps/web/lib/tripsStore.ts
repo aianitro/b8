@@ -1,0 +1,453 @@
+// Trips (TR1a) — the store: every read and write of `trips`, `trip_lines` and `trip_charges`, and the
+// only place the trip routes and pages touch the ledger.
+//
+// ─── WHICH CHARGES EXIST FOR A VIEWER (SPEC.md S10) ───────────────────────────────────────────────
+//
+// Every charge this module lists, counts or sums comes through `eligibleCharges(viewer)`: the link
+// rows joined to `visibleTransactions(viewer)` — never to the bare table — keeping only rows that
+// are not gift-masked for this viewer, not hidden, not half of a transfer, and on an account whose
+// transactions are tracked (the `/budget` filters, so a trip's actual cannot include money the budget
+// ignores). A link whose row stops qualifying stays stored and simply drops out of every figure until
+// the row qualifies again: a dormant link, not a deleted one.
+//
+// ONE SOURCE FOR THE LIST AND THE TOTALS, on purpose. A masked row left out of the list but counted
+// in `chargeCount` would tell the recipient that a hidden charge exists; reading both through the same
+// fragment is what keeps them from disagreeing.
+//
+// The category's `exclude_from_budget` and the account's landscape are NOT consulted (a trip link
+// feeds no budget figure, the choice P8-42e2c made for stay charges).
+//
+// ─── MONEY ──────────────────────────────────────────────────────────────────────────────────────
+//
+// Postgres sums, in NUMERIC, and prints two decimals (`::numeric(20,2)::text`, so an empty sum's 0 is
+// `0.00` and a sum wider than a column never overflows). Each difference and the roll-up's gap is
+// one exact subtraction in `lib/domain/trips.ts`. The planned figure of a year is the exact sum of the
+// per-trip estimates Postgres already summed, chosen by the domain's start-year rule.
+//
+// ─── NOTHING HERE WRITES THE LEDGER OR THE BUDGET ─────────────────────────────────────────────────
+//
+// No statement in this file inserts, updates or deletes a `transactions` or `budget_categories` row
+// (acceptance #18 greps for it). Deleting a trip cascades to its lines and links only; deleting a line
+// leaves its links on the trip with no line (the migration's `ON DELETE SET NULL (line_id)`).
+
+import type { PoolClient } from 'pg';
+import db from './db';
+import { createLogger } from './logger';
+import { visibleTransactions, type GiftViewer } from './giftReadPath';
+import {
+  TRAVEL_CATEGORY_NAME, TRIP_CANDIDATES_CAP, TRIP_MAX_LINES, TRIP_PICKER_OPTIONS_CAP, tripPeriodProblem,
+  type TripCandidatesResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
+  type TripLineCreateRequest, type TripLinePatchRequest, type TripLink, type TripLinkPutRequest,
+  type TripLinkReadResponse, type TripListResponse, type TripPatchRequest, type TripPrecision,
+  type TripRollupResponse, type TripSummary, type TripTab,
+} from '@b8/contracts/trips';
+import {
+  differenceOf, gapOf, normaliseEstimate, periodEndOf, periodLabel, periodStartOf, pickerOrder,
+  rollupYearOf, sortForTab, spansTwoYears, sumMoney, tripTab,
+} from './domain/trips';
+
+/** Anything that runs a query: the pool, or one client inside a transaction. */
+type Queryable = { query: typeof db.query };
+
+/** A refusal a route turns into a response. The messages are fixed sentences that echo nothing. */
+export type TripFailure = { ok: false; code: 'INVALID_INPUT' | 'NOT_FOUND'; message?: string };
+export type TripResult<T> = { ok: true; value: T } | TripFailure;
+
+const log = createLogger('trips');
+const notFound = (): TripFailure => ({ ok: false, code: 'NOT_FOUND' });
+const invalid = (message: string): TripFailure => ({ ok: false, code: 'INVALID_INPUT', message });
+
+/** Two-decimal text of a NUMERIC expression. */
+const money = (expr: string) => `(${expr})::numeric(20,2)::text`;
+
+/**
+ * The visible, eligible linked charges for `viewer` — a parenthesised row source with the link's
+ * trip and line, and the ledger row's id, date, amount, label and category. See the header.
+ */
+function eligibleCharges(viewer: GiftViewer): string {
+  return `(SELECT tc.trip_id, tc.line_id, t.id AS transaction_id, t.date, t.amount,
+                  COALESCE(t.merchant_name, t.name) AS merchant, t.mapped_category
+             FROM trip_charges tc
+             JOIN ${visibleTransactions(viewer)} t ON t.id = tc.transaction_id
+             JOIN accounts a ON a.id = t.account_id
+            WHERE t.gift_masked = FALSE
+              AND t.hidden = FALSE
+              AND t.transfer_group_id IS NULL
+              AND a.track_transactions = TRUE)`;
+}
+
+/** Today on Postgres's calendar (SPEC.md S3). */
+export async function pgToday(q: Queryable = db): Promise<string> {
+  return (await q.query<{ d: string }>('SELECT CURRENT_DATE::text AS d')).rows[0].d;
+}
+
+async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// ─── Reading trips ──────────────────────────────────────────────────────────────────────────────
+
+interface TripRow {
+  id: number;
+  name: string;
+  note: string | null;
+  precision: TripPrecision;
+  start_text: string;
+  end_text: string;
+  estimate: string;
+  line_count: number;
+  actual: string;
+  charge_count: number;
+}
+
+/** The derived core of a trip: its period as days, its label, its tab and its three figures. */
+function coreOf(r: TripRow, today: string) {
+  const periodStart = periodStartOf(r.precision, r.start_text);
+  const periodEnd = periodEndOf(r.precision, r.end_text);
+  return {
+    id: r.id,
+    name: r.name,
+    note: r.note,
+    precision: r.precision,
+    start: r.start_text,
+    end: r.end_text,
+    periodStart,
+    periodEnd,
+    periodLabel: periodLabel(r.precision, r.start_text, r.end_text),
+    spansTwoYears: spansTwoYears(r.start_text, r.end_text),
+    tab: tripTab(periodEnd, today),
+    estimate: r.estimate,
+    actual: r.actual,
+    difference: differenceOf(r.estimate, r.actual),
+    chargeCount: r.charge_count,
+  };
+}
+
+/**
+ * Every trip (or the one `id`) with its estimate, line count, actual and charge count, in ONE query:
+ * the lines and the charges are each aggregated per trip BEFORE the join, so a trip with three lines
+ * and four charges is never multiplied by either.
+ */
+async function tripRows(viewer: GiftViewer, id: number | null, q: Queryable = db): Promise<TripRow[]> {
+  const r = await q.query<TripRow>(`
+    SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text,
+           ${money('COALESCE(l.estimate, 0)')} AS estimate, COALESCE(l.n, 0)::int AS line_count,
+           ${money('COALESCE(c.actual, 0)')} AS actual, COALESCE(c.n, 0)::int AS charge_count
+      FROM trips tr
+      LEFT JOIN (SELECT trip_id, SUM(estimate) AS estimate, COUNT(*) AS n FROM trip_lines GROUP BY trip_id) l
+             ON l.trip_id = tr.id
+      LEFT JOIN (SELECT trip_id, SUM(amount) AS actual, COUNT(*) AS n FROM ${eligibleCharges(viewer)} ec GROUP BY trip_id) c
+             ON c.trip_id = tr.id
+     WHERE ($1::int IS NULL OR tr.id = $1)`, [id]);
+  return r.rows;
+}
+
+/** `GET /trips?tab=`: the tab's trips in the tab's order, totals and counts, no charge rows. */
+export async function listTrips(viewer: GiftViewer, tab: TripTab): Promise<TripListResponse> {
+  const [rows, today] = await Promise.all([tripRows(viewer, null), pgToday()]);
+  const trips: TripSummary[] = rows
+    .map((r) => ({ ...coreOf(r, today), lineCount: r.line_count }))
+    .filter((t) => t.tab === tab);
+  return { tab, trips: sortForTab(tab, trips) };
+}
+
+/** One trip with its lines, the unplaced figure and its visible charges; null when there is none. */
+export async function tripDetail(viewer: GiftViewer, id: number, q: Queryable = db): Promise<TripDetail | null> {
+  const [row] = await tripRows(viewer, id, q);
+  if (!row) return null;
+  const today = await pgToday(q);
+  const lines = await q.query<{ id: number; kind: TripLine['kind']; label: string; estimate: string; actual: string; n: number }>(`
+    SELECT l.id, l.kind, l.label, l.estimate::text AS estimate,
+           ${money('COALESCE(s.actual, 0)')} AS actual, COALESCE(s.n, 0)::int AS n
+      FROM trip_lines l
+      LEFT JOIN (SELECT line_id, SUM(amount) AS actual, COUNT(*) AS n
+                   FROM ${eligibleCharges(viewer)} ec WHERE ec.trip_id = $1 AND ec.line_id IS NOT NULL GROUP BY line_id) s
+             ON s.line_id = l.id
+     WHERE l.trip_id = $1
+     ORDER BY l.id`, [id]);
+  const unplaced = (await q.query<{ actual: string; n: number }>(`
+    SELECT ${money('COALESCE(SUM(amount), 0)')} AS actual, COUNT(*)::int AS n
+      FROM ${eligibleCharges(viewer)} ec WHERE ec.trip_id = $1 AND ec.line_id IS NULL`, [id])).rows[0];
+  const charges = await q.query<{ transaction_id: number; line_id: number | null; date: string; amount: string; merchant: string | null; mapped_category: string | null }>(`
+    SELECT ec.transaction_id, ec.line_id, ec.date::text AS date, ec.amount::text AS amount, ec.merchant, ec.mapped_category
+      FROM ${eligibleCharges(viewer)} ec WHERE ec.trip_id = $1
+     ORDER BY ec.date DESC, ec.transaction_id DESC`, [id]);
+  return {
+    ...coreOf(row, today),
+    lines: lines.rows.map((l) => ({
+      id: l.id, kind: l.kind, label: l.label, estimate: l.estimate, actual: l.actual,
+      difference: differenceOf(l.estimate, l.actual), chargeCount: l.n,
+    })),
+    unplaced: { actual: unplaced.actual, chargeCount: unplaced.n },
+    charges: charges.rows.map((c): TripCharge => ({
+      transactionId: c.transaction_id, lineId: c.line_id, date: c.date, amount: c.amount,
+      merchant: c.merchant, mappedCategory: c.mapped_category,
+    })),
+  };
+}
+
+const detailOrMissing = async (viewer: GiftViewer, id: number): Promise<TripResult<TripDetail>> => {
+  const d = await tripDetail(viewer, id);
+  return d ? { ok: true, value: d } : notFound();
+};
+
+// ─── Writing trips ──────────────────────────────────────────────────────────────────────────────
+
+/** A CHECK violation is the request's fault; the contract refuses it first, this is the backstop. */
+function fromPgError(err: unknown): TripFailure {
+  const e = err as { code?: string };
+  if (e?.code === '23514') return invalid('A value is outside what this field allows.');
+  throw err;
+}
+
+export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): Promise<TripResult<TripDetail>> {
+  try {
+    const id = (await db.query<{ id: number }>(
+      `INSERT INTO trips (name, note, precision, start_text, end_text) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [body.name, body.note ?? null, body.precision, body.start, body.end])).rows[0].id;
+    log.info('trip created', { count: 1 });
+    return detailOrMissing(viewer, id);
+  } catch (err) {
+    return fromPgError(err);
+  }
+}
+
+/**
+ * A PATCH merged with the stored trip, then validated as a whole: a request carrying only `end`
+ * cannot know the stored precision, so `tripPeriodProblem` runs on the merged triple here (the
+ * contract checks the request alone). The row is locked so two edits cannot interleave.
+ */
+export async function patchTrip(viewer: GiftViewer, id: number, body: TripPatchRequest): Promise<TripResult<TripDetail>> {
+  const outcome = await inTransaction(async (client): Promise<TripResult<null>> => {
+    const cur = (await client.query<{ name: string; note: string | null; precision: TripPrecision; start_text: string; end_text: string }>(
+      'SELECT name, note, precision, start_text, end_text FROM trips WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    if (!cur) return notFound();
+    const precision = body.precision ?? cur.precision;
+    const start = body.start ?? cur.start_text;
+    const end = body.end ?? cur.end_text;
+    const problem = tripPeriodProblem(precision, start, end);
+    if (problem) return invalid(`${problem.field}: ${problem.message}`);
+    const name = body.name ?? cur.name;
+    const note = body.note === undefined ? cur.note : body.note;
+    try {
+      await client.query(
+        `UPDATE trips SET name = $2, note = $3, precision = $4, start_text = $5, end_text = $6, updated_at = NOW() WHERE id = $1`,
+        [id, name, note, precision, start, end]);
+    } catch (err) {
+      return fromPgError(err);
+    }
+    return { ok: true, value: null };
+  });
+  return outcome.ok ? detailOrMissing(viewer, id) : outcome;
+}
+
+/** Deletes the trip, its lines and its links (the foreign keys cascade); no ledger row is touched. */
+export async function deleteTrip(id: number): Promise<TripResult<{ id: number }>> {
+  const r = await db.query<{ id: number }>('DELETE FROM trips WHERE id = $1 RETURNING id', [id]);
+  if (r.rowCount === 0) return notFound();
+  log.info('trip deleted', { count: 1 });
+  return { ok: true, value: { id } };
+}
+
+// ─── Lines ──────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Adds a planned line. The trip row is locked first, so two concurrent adds cannot both count 49
+ * and leave 51; the 51st is refused with nothing stored.
+ */
+export async function addLine(viewer: GiftViewer, tripId: number, body: TripLineCreateRequest): Promise<TripResult<TripDetail>> {
+  const outcome = await inTransaction(async (client): Promise<TripResult<null>> => {
+    const trip = await client.query('SELECT id FROM trips WHERE id = $1 FOR UPDATE', [tripId]);
+    if (trip.rowCount === 0) return notFound();
+    const n = (await client.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM trip_lines WHERE trip_id = $1', [tripId])).rows[0].n;
+    if (n >= TRIP_MAX_LINES) return invalid(`A trip holds at most ${TRIP_MAX_LINES} planned items.`);
+    try {
+      await client.query('INSERT INTO trip_lines (trip_id, kind, label, estimate) VALUES ($1, $2, $3, $4)',
+        [tripId, body.kind, body.label, normaliseEstimate(body.estimate)]);
+    } catch (err) {
+      return fromPgError(err);
+    }
+    return { ok: true, value: null };
+  });
+  return outcome.ok ? detailOrMissing(viewer, tripId) : outcome;
+}
+
+/** Changes a line of THIS trip; a line id of another trip is the same 404 as an unknown one. */
+export async function patchLine(viewer: GiftViewer, tripId: number, lineId: number, body: TripLinePatchRequest): Promise<TripResult<TripDetail>> {
+  try {
+    const r = await db.query(
+      `UPDATE trip_lines
+          SET kind = COALESCE($3, kind), label = COALESCE($4, label), estimate = COALESCE($5::numeric, estimate), updated_at = NOW()
+        WHERE id = $1 AND trip_id = $2`,
+      [lineId, tripId, body.kind ?? null, body.label ?? null, body.estimate === undefined ? null : normaliseEstimate(body.estimate)]);
+    if (r.rowCount === 0) return notFound();
+  } catch (err) {
+    return fromPgError(err);
+  }
+  return detailOrMissing(viewer, tripId);
+}
+
+/**
+ * Deletes a line of THIS trip. Its charges stay on the trip, unplaced: the migration's
+ * `ON DELETE SET NULL (line_id)` nulls the line and nothing else, so no link is released here.
+ */
+export async function deleteLine(viewer: GiftViewer, tripId: number, lineId: number): Promise<TripResult<TripDetail>> {
+  const r = await db.query('DELETE FROM trip_lines WHERE id = $1 AND trip_id = $2', [lineId, tripId]);
+  if (r.rowCount === 0) return notFound();
+  return detailOrMissing(viewer, tripId);
+}
+
+// ─── The roll-up (SPEC.md S5, S6) ───────────────────────────────────────────────────────────────
+
+/**
+ * The planned total of the trips that START in `year`, beside the Travel category's current annual
+ * budget. The budget is the SUM over every qualifying `Travel` row (`UNIQUE (name, landscape)` allows
+ * one per landscape), with `/budget`'s expense filters; no qualifying row is `null`, never `0.00`.
+ * Read only: nothing here writes `budget_categories`.
+ */
+export async function rollup(year: number): Promise<TripRollupResponse> {
+  const trips = await db.query<{ start_text: string; end_text: string; estimate: string }>(`
+    SELECT tr.start_text, tr.end_text, ${money('COALESCE(SUM(l.estimate), 0)')} AS estimate
+      FROM trips tr LEFT JOIN trip_lines l ON l.trip_id = tr.id
+     GROUP BY tr.id, tr.start_text, tr.end_text`);
+  const counted = trips.rows.filter((t) => rollupYearOf(t.start_text, t.end_text) === year);
+  const planned = sumMoney(counted.map((t) => t.estimate));
+  const budget = (await db.query<{ budget: string | null }>(`
+    SELECT ${money('SUM(annual_budget)')} AS budget
+      FROM budget_categories
+     WHERE name = $1 AND exclude_from_budget = FALSE AND is_income = FALSE`, [TRAVEL_CATEGORY_NAME])).rows[0].budget;
+  return { year, planned, tripCount: counted.length, budget, gap: gapOf(budget, planned) };
+}
+
+// ─── Candidates ─────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Travel-category charges this viewer can see, eligible, and on no trip at all, newest first, capped.
+ * Not ranked or filtered by the trip's dates: suggesting by date is TR1b.
+ */
+export async function candidates(viewer: GiftViewer, tripId: number): Promise<TripResult<TripCandidatesResponse>> {
+  const trip = await db.query('SELECT id FROM trips WHERE id = $1', [tripId]);
+  if (trip.rowCount === 0) return notFound();
+  const r = await db.query<{ id: number; date: string; amount: string; merchant: string | null; mapped_category: string | null }>(`
+    SELECT t.id, t.date::text AS date, t.amount::text AS amount, COALESCE(t.merchant_name, t.name) AS merchant, t.mapped_category
+      FROM ${visibleTransactions(viewer)} t
+      JOIN accounts a ON a.id = t.account_id
+     WHERE t.gift_masked = FALSE AND t.hidden = FALSE AND t.transfer_group_id IS NULL AND a.track_transactions = TRUE
+       AND t.mapped_category = $1
+       AND NOT EXISTS (SELECT 1 FROM trip_charges tc WHERE tc.transaction_id = t.id)
+     ORDER BY t.date DESC, t.id DESC
+     LIMIT ${TRIP_CANDIDATES_CAP}`, [TRAVEL_CATEGORY_NAME]);
+  return {
+    ok: true,
+    value: { candidates: r.rows.map((c) => ({ transactionId: c.id, date: c.date, amount: c.amount, merchant: c.merchant, mappedCategory: c.mapped_category })) },
+  };
+}
+
+// ─── A transaction's link (the sheet's picker) ─────────────────────────────────────────────────
+
+/**
+ * How the row `transactionId` stands for `viewer`: missing (no such row, OR masked for this viewer —
+ * the same answer, so a masked row's existence never leaks), ineligible (hidden, a transfer, an
+ * untracked account), or eligible.
+ */
+async function rowStanding(viewer: GiftViewer, transactionId: number, q: Queryable = db): Promise<'missing' | 'ineligible' | 'eligible'> {
+  const r = (await q.query<{ gift_masked: boolean; eligible: boolean }>(`
+    SELECT t.gift_masked,
+           (t.hidden = FALSE AND t.transfer_group_id IS NULL AND a.track_transactions = TRUE) AS eligible
+      FROM ${visibleTransactions(viewer)} t JOIN accounts a ON a.id = t.account_id
+     WHERE t.id = $1`, [transactionId])).rows[0];
+  if (!r || r.gift_masked) return 'missing';
+  return r.eligible ? 'eligible' : 'ineligible';
+}
+
+async function linkOf(transactionId: number, q: Queryable = db): Promise<TripLink | null> {
+  const r = (await q.query<{ trip_id: number; trip_name: string; line_id: number | null; line_label: string | null }>(`
+    SELECT tc.trip_id, tr.name AS trip_name, tc.line_id, l.label AS line_label
+      FROM trip_charges tc JOIN trips tr ON tr.id = tc.trip_id LEFT JOIN trip_lines l ON l.id = tc.line_id
+     WHERE tc.transaction_id = $1`, [transactionId])).rows[0];
+  return r ? { tripId: r.trip_id, tripName: r.trip_name, lineId: r.line_id, lineLabel: r.line_label } : null;
+}
+
+/** The picker's options: every trip with its lines, Upcoming first in S4 order, then Past, capped. */
+async function pickerOptions(): Promise<TripLinkReadResponse['options']> {
+  const [trips, lines, today] = await Promise.all([
+    db.query<{ id: number; name: string; precision: TripPrecision; start_text: string; end_text: string }>(
+      'SELECT id, name, precision, start_text, end_text FROM trips'),
+    db.query<{ id: number; trip_id: number; kind: TripLine['kind']; label: string }>(
+      'SELECT id, trip_id, kind, label FROM trip_lines ORDER BY id'),
+    pgToday(),
+  ]);
+  const byTrip = new Map<number, { id: number; kind: TripLine['kind']; label: string }[]>();
+  for (const l of lines.rows) {
+    const list = byTrip.get(l.trip_id) ?? [];
+    list.push({ id: l.id, kind: l.kind, label: l.label });
+    byTrip.set(l.trip_id, list);
+  }
+  const keyed = trips.rows.map((t) => {
+    const periodEnd = periodEndOf(t.precision, t.end_text);
+    return {
+      id: t.id, periodStart: periodStartOf(t.precision, t.start_text), periodEnd,
+      option: {
+        id: t.id, name: t.name, periodLabel: periodLabel(t.precision, t.start_text, t.end_text),
+        tab: tripTab(periodEnd, today), lines: byTrip.get(t.id) ?? [],
+      },
+    };
+  });
+  return pickerOrder(keyed, today).slice(0, TRIP_PICKER_OPTIONS_CAP).map((k) => k.option);
+}
+
+/** `GET /transactions/[id]/trip`. A link on an ineligible row is still shown: a link is never invisible. */
+export async function readLink(viewer: GiftViewer, transactionId: number): Promise<TripResult<TripLinkReadResponse>> {
+  if ((await rowStanding(viewer, transactionId)) === 'missing') return notFound();
+  const [link, options] = await Promise.all([linkOf(transactionId), pickerOptions()]);
+  return { ok: true, value: { link, options } };
+}
+
+/**
+ * `PUT /transactions/[id]/trip`: link, or MOVE, in one statement. The unique key on `transaction_id`
+ * decides — an upsert, never a read-then-insert, so two concurrent requests cannot leave the row on
+ * two trips. A line of another trip is refused before the write (and the composite foreign key
+ * refuses it again should a line move under the request), leaving the previous link as it was. No
+ * category rule: the server links a row of any category (SPEC.md S9).
+ */
+export async function putLink(viewer: GiftViewer, transactionId: number, body: TripLinkPutRequest): Promise<TripResult<TripLink>> {
+  const standing = await rowStanding(viewer, transactionId);
+  if (standing === 'missing') return notFound();
+  if (standing === 'ineligible') return invalid('A hidden row, a transfer or a row on an untracked account cannot be put on a trip.');
+  const trip = await db.query('SELECT id FROM trips WHERE id = $1', [body.tripId]);
+  if (trip.rowCount === 0) return notFound();
+  if (body.lineId !== null) {
+    const line = await db.query('SELECT 1 FROM trip_lines WHERE id = $1 AND trip_id = $2', [body.lineId, body.tripId]);
+    if (line.rowCount === 0) return invalid('That planned item is not on that trip.');
+  }
+  try {
+    await db.query(
+      `INSERT INTO trip_charges (trip_id, line_id, transaction_id) VALUES ($1, $2, $3)
+       ON CONFLICT (transaction_id) DO UPDATE SET trip_id = EXCLUDED.trip_id, line_id = EXCLUDED.line_id`,
+      [body.tripId, body.lineId, transactionId]);
+  } catch (err) {
+    const e = err as { code?: string };
+    if (e?.code === '23503') return invalid('That planned item is not on that trip.');
+    throw err;
+  }
+  const link = await linkOf(transactionId);
+  return link ? { ok: true, value: link } : notFound();
+}
+
+/** `DELETE /transactions/[id]/trip`: the link goes, the row stays; no link is 200 with nothing changed. */
+export async function deleteLink(viewer: GiftViewer, transactionId: number): Promise<TripResult<{ link: null }>> {
+  if ((await rowStanding(viewer, transactionId)) === 'missing') return notFound();
+  await db.query('DELETE FROM trip_charges WHERE transaction_id = $1', [transactionId]);
+  return { ok: true, value: { link: null } };
+}

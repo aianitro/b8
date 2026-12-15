@@ -54,6 +54,8 @@ import { GET as txReceipt } from '../transactions/[id]/receipt/route';
 import { GET as listReceipts } from '../receipts/route';
 import { GET as receiptImage } from '../receipts/[id]/image/route';
 import { GET as receiptCandidates } from '../receipts/[id]/candidates/route';
+import { GET as tripDetail } from '../trips/[id]/route';
+import { GET as tripCandidates } from '../trips/[id]/candidates/route';
 import { POST as postRule } from '../rules/route';
 import { POST as applyRules } from '../rules/apply/route';
 import RulesPage from '../../../rules/page';
@@ -218,6 +220,10 @@ describe('attach links exactly as the sync does', () => {
 
     // Every text-bearing GET route in the registry, as every non-giver: no canary of the row.
     const token = await readToken(w.two);
+    // TR1a: a trip holding the attached row as a charge (named ZQ41B…, so `clearOwn` removes it).
+    const trip = (await db.query<{ id: number }>(
+      `INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQ41B Attach Trip', 'month', '2099-04', '2099-04') RETURNING id`)).rows[0].id;
+    await db.query('INSERT INTO trip_charges (trip_id, line_id, transaction_id) VALUES ($1, NULL, $2)', [trip, ra]);
     const probes: Record<string, (who: Who) => Promise<Response>> = {
       'app/api/v1/overview/route.ts': (who) => overview(req('/api/v1/overview', who)),
       'app/api/v1/transactions/route.ts': (who) => drill(req(`/api/v1/transactions?category=${encodeURIComponent(GIFT_CATEGORY)}&month=${month}`, who)),
@@ -230,6 +236,8 @@ describe('attach links exactly as the sync does', () => {
       'app/api/v1/receipts/route.ts': (who) => listReceipts(req('/api/v1/receipts', who)),
       'app/api/v1/receipts/[id]/image/route.ts': (who) => receiptImage(req(`/api/v1/receipts/${giverCapture}/image`, who), params(giverCapture)),
       'app/api/v1/receipts/[id]/candidates/route.ts': (who) => receiptCandidates(req(`/api/v1/receipts/${recipientWaiting}/candidates`, who), params(recipientWaiting)),
+      'app/api/v1/trips/[id]/route.ts': (who) => tripDetail(req(`/api/v1/trips/${trip}`, who), params(trip)),
+      'app/api/v1/trips/[id]/candidates/route.ts': (who) => tripCandidates(req(`/api/v1/trips/${trip}/candidates`, who), params(trip)),
     };
     const textGets: string[] = [];
     for (const route of ROUTES.filter((x) => x.classes.includes('text-bearing'))) {

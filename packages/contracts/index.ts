@@ -62,6 +62,8 @@ export * from './envelope';
 // CONTRACT_SCHEMAS: none of its schemas stands against an export of types.ts.
 export * from './gifts';
 export * from './loyalty';
+// TR1a. Per-route request/response surface, like gifts and loyalty: not in CONTRACT_SCHEMAS.
+export * from './trips';
 
 /**
  * Every non-envelope export of shared/types.ts, keyed by the exact name that file exports.

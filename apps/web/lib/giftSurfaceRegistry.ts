@@ -143,9 +143,25 @@ export const ROUTES: Surface[] = [
   // attach and remove, which `transactions/[id]/receipt/receipt.test.ts` pins.
   { file: 'app/api/v1/transactions/[id]/receipt/route.ts', classes: ['text-bearing', 'guarded-write'], scenario: 'X1' },
   { file: 'app/api/v1/transactions/[id]/route.ts', classes: ['text-bearing', 'guarded-write'], scenario: 'X2' },
+  // TR1a: a row's link to a trip, for the sheet's picker. It answers trip names, line labels and ids,
+  // never the row's own text, and writes trip_charges alone (no transactions column). A row masked
+  // from the viewer is the same 404 as a missing one on every method (T1A-I9, H26).
+  { file: 'app/api/v1/transactions/[id]/trip/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/transactions/bulk/route.ts', classes: ['guarded-write'], scenario: 'X12' },
   { file: 'app/api/v1/transactions/route.ts', classes: ['text-bearing'], scenario: 'X3' },
   { file: 'app/api/v1/transfers/route.ts', classes: ['guarded-write'], scenario: 'X12' },
+  // Trips (TR1a). The list and the roll-up carry trip names, the household's estimates and the actual
+  // figures this viewer may see, never a ledger row's text: numeric-only. A trip's detail and its
+  // candidates carry ledger labels read through `visibleTransactions(viewer)`, swept by X1 as every
+  // viewer. The line routes answer the same detail (`tripDetail(viewer, …)`, the builder X1 sweeps
+  // through GET /trips/[id]), so they are text-bearing on the same scenario. Nothing here writes a
+  // transactions row.
+  { file: 'app/api/v1/trips/route.ts', classes: ['numeric-only'] },
+  { file: 'app/api/v1/trips/rollup/route.ts', classes: ['numeric-only'] },
+  { file: 'app/api/v1/trips/[id]/route.ts', classes: ['text-bearing'], scenario: 'X1' },
+  { file: 'app/api/v1/trips/[id]/candidates/route.ts', classes: ['text-bearing'], scenario: 'X1' },
+  { file: 'app/api/v1/trips/[id]/lines/route.ts', classes: ['text-bearing'], scenario: 'X1' },
+  { file: 'app/api/v1/trips/[id]/lines/[lineId]/route.ts', classes: ['text-bearing'], scenario: 'X1' },
 ];
 
 export const PAGES: Surface[] = [
@@ -179,6 +195,10 @@ export const PAGES: Surface[] = [
   // read path, and a state derived from it: a date, never a row's text or amount, and the same for
   // every viewer because a gift-held row is never a fee for anyone (H12).
   { file: 'app/travel/page.tsx', classes: ['numeric-only'] },
+  // Trips (TR1a): the list shows trip names and figures, no ledger text; a trip's page shows its
+  // charges' labels through the read path, proven over HTTP by H26.
+  { file: 'app/trips/page.tsx', classes: ['numeric-only'] },
+  { file: 'app/trips/[id]/page.tsx', classes: ['text-bearing'], scenario: 'H26' },
 ];
 
 /**

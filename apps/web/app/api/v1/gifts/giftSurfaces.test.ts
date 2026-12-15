@@ -66,6 +66,8 @@ import { GET as listGifts } from './route';
 import { GET as getGift } from './[id]/route';
 import { POST as chooseGift } from './[id]/choose/route';
 import { GET as giftCandidates } from './[id]/candidates/route';
+import { GET as tripDetail } from '../trips/[id]/route';
+import { GET as tripCandidates } from '../trips/[id]/candidates/route';
 import RulesPage from '../../../rules/page';
 import { loadOverview } from '@/lib/overviewRead';
 import { loadYearEnd } from '@/lib/yearEndRead';
@@ -176,6 +178,33 @@ function giverCaptureOf(sf: Surface): Promise<number> {
   return id;
 }
 
+/**
+ * Trips (TR1a): a trip holding the held row and the ordinary row as charges, and a second held row
+ * filed under Travel on no trip (a candidate only the giver may see), made once per world on first
+ * use. The second row is linked to the matched gift, so it is masked exactly as the first.
+ */
+const tripWorlds = new WeakMap<Surface, Promise<{ trip: number }>>();
+function tripWorldOf(sf: Surface): Promise<{ trip: number }> {
+  let made = tripWorlds.get(sf);
+  if (!made) {
+    made = (async () => {
+      await db.query(`DELETE FROM trips WHERE name LIKE 'ZQ41B%'`);
+      const trip = (await db.query<{ id: number }>(
+        `INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQ41B Trip', 'month', '2099-04', '2099-04') RETURNING id`)).rows[0].id;
+      await db.query('INSERT INTO trip_charges (trip_id, line_id, transaction_id) VALUES ($1, NULL, $2), ($1, NULL, $3)', [trip, sf.ids.gift, sf.ids.plain]);
+      const candidate = (await db.query<{ id: number }>(
+        `INSERT INTO transactions (plaid_transaction_id, account_id, date, amount, name, merchant_name, mapped_category)
+         VALUES ('zq41b-trip-candidate', $1, CURRENT_DATE, 13.57, 'ZQ41BXGIFT trip POS', 'ZQ41BXGIFT trip', 'Travel') RETURNING id`, [CARD])).rows[0].id;
+      await db.query(
+        `INSERT INTO gift_transactions (transaction_id, gift_id, prior_mapped_category, prior_rule_applied) VALUES ($1, $2, NULL, FALSE)`,
+        [candidate, sf.gifts.matched]);
+      return { trip };
+    })();
+    tripWorlds.set(sf, made);
+  }
+  return made;
+}
+
 /** Every text-bearing GET route's probe: what to ask, and the canary its giver must see. */
 function probes(sf: Surface): Record<string, { call: (who: Who) => Promise<Response>; giverSees: string; nonGiverStatus: number }> {
   return {
@@ -227,6 +256,16 @@ function probes(sf: Surface): Record<string, { call: (who: Who) => Promise<Respo
         return giftCandidates(req(`/api/v1/gifts/${id}/candidates`, who as EnrolledUser), params(id));
       },
       giverSees: 'ZQ41BXPLAIN', nonGiverStatus: 404,
+    },
+    // Trips (TR1a): the held charge is listed, counted and summed for the giver alone; the held
+    // Travel row is the giver's candidate alone. Everyone else gets 200 without either.
+    'app/api/v1/trips/[id]/route.ts': {
+      call: async (who) => { const { trip } = await tripWorldOf(sf); return tripDetail(req(`/api/v1/trips/${trip}`, who as EnrolledUser), params(trip)); },
+      giverSees: 'ZQ41BXGIFT', nonGiverStatus: 200,
+    },
+    'app/api/v1/trips/[id]/candidates/route.ts': {
+      call: async (who) => { const { trip } = await tripWorldOf(sf); return tripCandidates(req(`/api/v1/trips/${trip}/candidates`, who as EnrolledUser), params(trip)); },
+      giverSees: 'ZQ41BXGIFT', nonGiverStatus: 200,
     },
   };
 }
