@@ -60,6 +60,17 @@
 // domain or address (409), so a lost race is the same 409 and never a 500. An entry that stays in a
 // list keeps its row, and with it `last_seen_on`, `added_on` and `last_received_on`.
 //
+// ─── RELEASING UNKNOWN SENDERS (P8-42c5) ──────────────────────────────────────────────────────
+//
+// A message the poller judged unknown is kept only as a key in `loyalty_inbox_unknown_senders`, and
+// a key in that table is "known", so the message is never listed for download again. When a replace
+// ADDS an address or a domain that could now explain such a message, `releaseUnknownSenders` deletes
+// its row in the same transaction, and the next poll judges it again from its envelope (stored if it
+// now matches, recorded unknown once more if not). This is the only DELETE of that table here: it
+// never touches stored mail, never the `(unreadable)` sentinel, and never runs on a removal or an
+// unchanged list, because only an entry that was not stored just before the replace can explain
+// anything new. Nothing is fetched at save time; the mailbox is the poll's alone.
+//
 // ─── READING THE INBOX (P8-42c2) ──────────────────────────────────────────────────────────────
 //
 // The overview's `inboxRead` panel is `loyaltyInboxRead.ts`'s (`loadReadOverview`), like the inbox
@@ -91,7 +102,7 @@ import {
   parseBalance,
   sortInstruments,
 } from './domain/loyalty';
-import { LOYALTY_BENEFIT_DEFAULT_WINDOW_DAYS } from '@b8/contracts/loyalty';
+import { LOYALTY_BENEFIT_DEFAULT_WINDOW_DAYS, LOYALTY_INBOX_UNREADABLE } from '@b8/contracts/loyalty';
 import type {
   LoyaltyBenefit,
   LoyaltyCardAccount,
@@ -517,6 +528,30 @@ export async function loadOverview(q: Queryable = db): Promise<LoyaltyOverview> 
   };
 }
 
+/**
+ * P8-42c5: deletes the unknown-senders rows a newly added forwarding address or sender domain could
+ * now explain, and returns how many went (a whole number, for the log; never returned to a client).
+ *
+ * `address` is exact equality on the domain: an address at `example.com` says nothing about mail
+ * from `mail.example.com`, since the poller compares the envelope address itself, not its parent.
+ * `domain` is the poller's own `matchSenderDomain` rule written in SQL: equal, or ending in a dot
+ * followed by the domain. `right()` rather than `LIKE`, so no character of a hostname can act as a
+ * wildcard and `notexample.test` is never a subdomain of `example.test`. The sentinel is excluded
+ * by name even though it is not a hostname and neither rule can match it today, so a later change
+ * to the matching cannot release it.
+ */
+async function releaseUnknownSenders(client: PoolClient, rule: 'address' | 'domain', domains: string[]): Promise<number> {
+  if (domains.length === 0) return 0;
+  const match = rule === 'address'
+    ? 'u.domain = ANY($1::text[])'
+    : `EXISTS (SELECT 1 FROM unnest($1::text[]) AS s WHERE u.domain = s OR right(u.domain, length(s) + 1) = '.' || s)`;
+  const r = await client.query(
+    `DELETE FROM loyalty_inbox_unknown_senders u WHERE u.domain <> $2 AND ${match}`,
+    [domains, LOYALTY_INBOX_UNREADABLE]
+  );
+  return r.rowCount ?? 0;
+}
+
 // ─── Members ───────────────────────────────────────────────────────────────────────────────────
 
 const memberFrom = (r: { id: number; display_name: string; user_id: number | null }): LoyaltyMember => ({
@@ -542,7 +577,9 @@ export async function createMember(body: LoyaltyMemberCreateRequest): Promise<Lo
  * inserted, kept ones untouched (so their `added_on` and `last_received_on` survive). An address
  * another member holds is the unique constraint's 409 `ADDRESS_TAKEN` and nothing changes. Then, in
  * that transaction still, the retained messages not yet matched to anyone are re-attributed with the
- * new addresses; a matched message is never changed.
+ * new addresses; a matched message is never changed. An address that was not stored before this
+ * replace also releases the unknown-senders rows of its exact domain (P8-42c5), so the next poll
+ * judges that mail again.
  */
 export async function patchMember(id: number, body: LoyaltyMemberPatchRequest): Promise<LoyaltyResult<LoyaltyMember>> {
   let addresses: string[] | null = null;
@@ -552,6 +589,8 @@ export async function patchMember(id: number, body: LoyaltyMemberPatchRequest): 
     if (stored.some((a) => a === null)) return fail('INVALID_INPUT', 'A forwarding address must be a plain email address.');
     addresses = stored as string[];
   }
+  // Rows of `loyalty_inbox_unknown_senders` this save released; 0 when it released none.
+  let released = 0;
   try {
     const row = await inTransaction(async (client) => {
       // A field absent from the body keeps its value; `userId: null` is an explicit unlink, so the
@@ -566,6 +605,11 @@ export async function patchMember(id: number, body: LoyaltyMemberPatchRequest): 
       );
       if (r.rows.length === 0) return null;
       if (addresses !== null) {
+        // P8-42c5: what was stored BEFORE this replace, read before it changes anything, so a re-save
+        // of the same list adds nothing and an address removed in an earlier save counts as new.
+        const before = new Set((await client.query<{ address: string }>(
+          'SELECT address FROM household_member_addresses WHERE member_id = $1', [id]
+        )).rows.map((x) => x.address));
         await client.query('DELETE FROM household_member_addresses WHERE member_id = $1 AND address <> ALL($2::text[])', [id, addresses]);
         await client.query(
           `INSERT INTO household_member_addresses (member_id, address)
@@ -573,12 +617,17 @@ export async function patchMember(id: number, body: LoyaltyMemberPatchRequest): 
             WHERE NOT EXISTS (SELECT 1 FROM household_member_addresses x WHERE x.member_id = $1 AND x.address = a)`,
           [id, addresses]
         );
+        // After the INSERT, so an address another member holds has already thrown (409) and the
+        // rollback leaves every unknown row where it was. The domain is what follows the last `@`,
+        // the poller's own reading of an address (`senderDomainOf`).
+        const added = addresses.filter((a) => !before.has(a));
+        released = await releaseUnknownSenders(client, 'address', [...new Set(added.map((a) => a.slice(a.lastIndexOf('@') + 1)))]);
         await reattributeInbox(client);
       }
       return r.rows[0];
     });
     if (row === null) return notFound();
-    if (addresses !== null) log.info('loyalty forwarding addresses replaced', { count: addresses.length });
+    if (addresses !== null) log.info('loyalty forwarding addresses replaced', { count: addresses.length, released: released });
     return { ok: true, value: memberFrom(row) };
   } catch (err) {
     return fromPgError(err);
@@ -626,6 +675,8 @@ export async function createProgram(body: LoyaltyProgramCreateRequest): Promise<
  * Edits a program. `aliases`, when present, REPLACES the whole list: each normalised, duplicates
  * collapsed, at least one left. The delete and the inserts share one transaction, so an alias another
  * program holds refuses the request (409) with the old list exactly as it was — never half-applied.
+ * A sender domain that was not stored before this replace releases the unknown-senders rows of that
+ * domain and its subdomains (P8-42c5), so the next poll judges that mail again.
  */
 export async function patchProgram(id: number, body: LoyaltyProgramPatchRequest): Promise<LoyaltyResult<LoyaltyProgram>> {
   let aliases: string[] | null = null;
@@ -641,6 +692,8 @@ export async function patchProgram(id: number, body: LoyaltyProgramPatchRequest)
     if (stored.some((d) => d === null)) return fail('INVALID_INPUT', 'A sender domain cannot be allowlisted.');
     senderDomains = stored as string[];
   }
+  // Rows of `loyalty_inbox_unknown_senders` this save released; 0 when it released none.
+  let released = 0;
   try {
     const program = await inTransaction(async (client) => {
       const r = await client.query(
@@ -661,6 +714,10 @@ export async function patchProgram(id: number, body: LoyaltyProgramPatchRequest)
       // `last_seen_on`; a domain another program holds is the unique constraint's 409 DOMAIN_TAKEN,
       // which rolls back this whole transaction, the other fields included.
       if (senderDomains !== null) {
+        // P8-42c5: this program's domains before the replace (see `releaseUnknownSenders`).
+        const before = new Set((await client.query<{ domain: string }>(
+          'SELECT domain FROM loyalty_sender_domains WHERE program_id = $1', [id]
+        )).rows.map((x) => x.domain));
         await client.query('DELETE FROM loyalty_sender_domains WHERE program_id = $1 AND domain <> ALL($2::text[])', [id, senderDomains]);
         await client.query(
           `INSERT INTO loyalty_sender_domains (program_id, domain)
@@ -668,10 +725,12 @@ export async function patchProgram(id: number, body: LoyaltyProgramPatchRequest)
             WHERE NOT EXISTS (SELECT 1 FROM loyalty_sender_domains x WHERE x.program_id = $1 AND x.domain = d)`,
           [id, senderDomains]
         );
+        // After the INSERT, so a domain another program holds has already thrown (409 DOMAIN_TAKEN).
+        released = await releaseUnknownSenders(client, 'domain', senderDomains.filter((d) => !before.has(d)));
       }
       return programById(client, id);
     });
-    if (program !== null && senderDomains !== null) log.info('loyalty sender domains replaced', { count: senderDomains.length });
+    if (program !== null && senderDomains !== null) log.info('loyalty sender domains replaced', { count: senderDomains.length, released: released });
     return program === null ? notFound() : { ok: true, value: program };
   } catch (err) {
     return fromPgError(err);
