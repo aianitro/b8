@@ -17,7 +17,8 @@ const NAV = [
   { href: '/budget',       label: 'Budget',        icon: PieChart },
   { href: '/accounts',     label: 'Accounts',      icon: Building2 },
   { href: '/profit-loss',  label: 'Profit & Loss', icon: TrendingUp },
-  { href: '/transactions', label: 'Transactions',  icon: ArrowLeftRight },
+  // Receipts opens from the Transactions header rather than its own nav line, so it lights this one.
+  { href: '/transactions', label: 'Transactions',  icon: ArrowLeftRight, also: ['/receipts'] },
   { href: '/net-worth',    label: 'Net Worth',     icon: Wallet },
   { href: '/properties',   label: 'Properties',    icon: Home },
   // P8-42a. Loyalty balances sit beside the household's other holdings but are never money in the
@@ -36,10 +37,13 @@ const CONFIGURATION = [
   { href: '/categories',   label: 'Categories',    icon: Tag },
 ];
 
-function NavItem({ href, label, icon: Icon, pathname, onNavigate }: {
+function NavItem({ href, label, icon: Icon, pathname, onNavigate, also = [] }: {
   href: string; label: string; icon: React.ElementType; pathname: string; onNavigate?: () => void;
+  /** Pages reached from this one instead of from the nav, which keep it highlighted. */
+  also?: string[];
 }) {
-  const active = pathname === href || (href !== '/' && pathname.startsWith(href));
+  const matches = (h: string) => pathname === h || (h !== '/' && pathname.startsWith(h));
+  const active = matches(href) || also.some(matches);
   return (
     <Link
       href={href}
