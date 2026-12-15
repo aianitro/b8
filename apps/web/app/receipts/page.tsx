@@ -3,6 +3,8 @@
 // linked charge is read through the read path, so a gift-held row shows as Gift.
 export const dynamic = 'force-dynamic';
 
+import Link from 'next/link';
+import { ArrowLeft } from 'lucide-react';
 import { pageViewer } from '@/lib/giftViewer';
 import { listCaptures } from '@/lib/receiptCaptureStore';
 import ReceiptSnap from '@/components/ReceiptSnap';
@@ -15,6 +17,11 @@ export default async function ReceiptsPage() {
 
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
+      {/* Reached from the Transactions page header, not the nav, so it says how to get back. */}
+      <Link href="/transactions" className="mb-4 inline-flex items-center gap-1 text-sm text-slate-400 transition-colors hover:text-slate-600">
+        <ArrowLeft size={14} />
+        Transactions
+      </Link>
       <div className="mb-6">
         <h1 className="text-2xl font-semibold text-slate-900">Receipts</h1>
         <p className="text-sm text-gray-400 mt-1">

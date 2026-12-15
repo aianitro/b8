@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic';
 import { loadSuggestions } from '@/lib/categorySuggester';
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { Upload } from 'lucide-react';
+import { ReceiptText, Upload } from 'lucide-react';
 import db from '@/lib/db';
 import type { Transaction } from '@b8/contracts/types';
 import { loadCategoryOptions } from '@/lib/categoryOptionsRead';
@@ -494,13 +494,29 @@ export default async function TransactionsPage({
             NOT ON A DRILLDOWN, at the owner's request: opened from the dashboard to check one
             category's month, the page is a reading of figures, and an import has nothing to do
             with it. The account's own page carries the same button, with that account chosen. */}
-        {!isDrilldown && <Link
-          href="/import"
-          className="shrink-0 inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
-        >
-          <Upload size={16} className="shrink-0" />
-          Import CSV
-        </Link>}
+        {/* Receipts sits beside it for the same reason: photographed receipts wait for a charge in
+            this ledger, so the way in is here rather than a line of its own in the nav. On a phone
+            both buttons shrink to their icons so the heading keeps the width. */}
+        {!isDrilldown && <div className="shrink-0 flex items-center gap-2">
+          <Link
+            href="/receipts"
+            aria-label="Receipts"
+            title="Receipts"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 sm:px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <ReceiptText size={16} className="shrink-0" />
+            <span className="hidden sm:inline">Receipts</span>
+          </Link>
+          <Link
+            href="/import"
+            aria-label="Import CSV"
+            title="Import CSV"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 sm:px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <Upload size={16} className="shrink-0" />
+            <span className="hidden sm:inline">Import CSV</span>
+          </Link>
+        </div>}
       </div>
 
       {isDrilldown && drillBudget && (
