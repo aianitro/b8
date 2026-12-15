@@ -117,6 +117,7 @@ the item that justified it.
 | UX1-categories-pwa | outside §5 ([ITEM.md](tasks/UX1-categories-pwa/ITEM.md)) | **MERGED** 2026-12-11 `ce2d653` — Categories page: Add behind a button, phone list with per-row edit dialog, no horizontal scroll | — | none |
 | UX1a-categories-ios-zoom | outside §5 ([ITEM.md](tasks/UX1a-categories-ios-zoom/ITEM.md)) | **MERGED** 2026-12-11 `be88ff4` — iOS zoom after adding a category: phone fields at 16 px | UX1 (merged) | none |
 | UX2-gift-mark-transactions | outside §5 ([ITEM.md](tasks/UX2-gift-mark-transactions/ITEM.md)) | **G4** 2026-12-11 (G0 ✅ G1 n/a G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅) — giver sees a gift mark on held rows in /transactions; recipient sees nothing new | — | possible |
+| AI1-suggest-precedents | outside §5 ([ITEM.md](tasks/AI1-suggest-precedents/ITEM.md)) | **G4** 2026-12-15 (G0 ✅ G1 n/a G2 ✅ after one cycle G3 ACCEPT_WITH_NITS G4 ✅; nits N1–N5) — Full tier; precedents + corrections in the suggester prompt, bias line removed, suggester eval | — | none expected |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.
