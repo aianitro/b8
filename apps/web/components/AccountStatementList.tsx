@@ -124,11 +124,11 @@ export default function AccountStatementList({ months, categories }: {
                 >
                   {/* The mark and the name each open the detail sheet. Two buttons rather than one
                       around both, because the grid gives them separate tracks. */}
-                  <TransactionDetailButton transactionId={t.id} className="col-start-1 row-start-1 row-span-2 sm:row-span-1">
+                  <TransactionDetailButton transactionId={t.id} className="col-start-1 row-start-1 row-span-2 sm:row-span-1" categories={categories}>
                     <MerchantMark logoUrl={t.logo_url} title={title} />
                   </TransactionDetailButton>
                   <div className="col-start-2 row-start-1 min-w-0">
-                    <TransactionDetailButton transactionId={t.id} className="block max-w-full">
+                    <TransactionDetailButton transactionId={t.id} className="block max-w-full" categories={categories}>
                       <p className="detail-title font-medium text-sm text-slate-800 truncate transition-colors">
                         {title ?? <span className="text-slate-300">—</span>}
                         {t.has_receipt && <ReceiptMark />}

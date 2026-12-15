@@ -68,7 +68,7 @@ export default function UncategorizedCard({ items, total, categories, suggestion
                 // an edit button do not fit 358px on one line, and the label is what would lose.
                 <div key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0">
                   <span className="text-[10px] font-mono text-slate-300 w-11 shrink-0">{dayLabel(t.date)}</span>
-                  <TransactionDetailButton transactionId={t.id} className="flex-1 truncate">
+                  <TransactionDetailButton transactionId={t.id} className="flex-1 truncate" categories={categories} suggested={suggestions[t.id]?.category}>
                     <span className="detail-title text-sm text-slate-700">{t.label}</span>
                   </TransactionDetailButton>
                   <span className={`text-xs font-mono shrink-0 w-20 text-right ${inbound ? 'text-emerald-600' : 'text-slate-700'}`}>

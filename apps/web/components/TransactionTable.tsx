@@ -821,7 +821,7 @@ export default function TransactionTable({ transactions, categories, accounts, p
                       box, so the name after it does too. */}
                   <td className="col-start-2 col-span-2 row-start-2 min-w-0 sm:table-cell sm:px-4 sm:py-3.5">
                     {/* The mark and name open the detail sheet; the rest of the row keeps its controls. */}
-                    <TransactionDetailButton transactionId={t.id} className="flex items-center gap-2.5">
+                    <TransactionDetailButton transactionId={t.id} className="flex items-center gap-2.5" categories={categories} suggested={suggestions[t.id]?.category}>
                       <MerchantMark logoUrl={t.logo_url} title={t.merchant_name ?? t.name} />
                       <div className="min-w-0">
                         <span className="detail-title font-medium text-slate-800 transition-colors">

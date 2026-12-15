@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { X, MapPin, ExternalLink, Plus, Camera } from 'lucide-react';
 import MerchantMark from './MerchantMark';
 import type { TransactionDetail } from '@/lib/transactionDetail';
-import { setDate, setNote } from '@/lib/transactionEdits';
+import { GROUP_LABELS, groupCategories, setCategory, setDate, setNote, type CategoryOption } from '@/lib/transactionEdits';
 import { attachReceipt, receiptUrl, removeReceipt } from '@/lib/receiptUpload';
 import { localIsoDate } from '@/lib/localDate';
 import { MAX_WATCH_NOTE as MAX_NOTE } from '@b8/contracts/overview';
@@ -32,11 +32,19 @@ const host = (url: string) => new URL(url).hostname.replace(/^www\./, '');
  * THE NAME, NOT THE ROW. Both lists put controls in every row — a category picker, toggles, a
  * swipe to delete — so a whole-row tap would compete with every one of them. The name is the one
  * part of a row that did nothing when tapped, and it is where the eye already goes.
+ *
+ * `categories` makes the sheet's category editable. A list that already holds them passes them
+ * (the dashboard's Uncategorized and Watchlist cards, Transactions, an account's statement); one
+ * that does not leaves the category read-only rather than fetching the list for a sheet that may
+ * never be opened.
  */
-export function TransactionDetailButton({ transactionId, children, className = '' }: {
+export function TransactionDetailButton({ transactionId, children, className = '', categories, suggested }: {
   transactionId: number;
   children: ReactNode;
   className?: string;
+  categories?: CategoryOption[];
+  /** The suggester's category for this row, shown first in "Suggested" and marked ✨. */
+  suggested?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -48,7 +56,7 @@ export function TransactionDetailButton({ transactionId, children, className = '
       >
         {children}
       </button>
-      {open && <TransactionDetailSheet transactionId={transactionId} onClose={() => setOpen(false)} />}
+      {open && <TransactionDetailSheet transactionId={transactionId} categories={categories} suggested={suggested} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -60,11 +68,16 @@ export function TransactionDetailButton({ transactionId, children, className = '
  * the detail of almost none of them is ever looked at. Everything shown comes from the curated
  * `TransactionDetail`, so a section with nothing in it is simply not rendered.
  */
-export default function TransactionDetailSheet({ transactionId, onClose: close }: { transactionId: number; onClose: () => void }) {
+export default function TransactionDetailSheet({ transactionId, onClose: close, categories, suggested }: {
+  transactionId: number;
+  onClose: () => void;
+  categories?: CategoryOption[];
+  suggested?: string | null;
+}) {
   const router = useRouter();
   const [detail, setDetail] = useState<TransactionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Whether a note or a date was saved while open. The list behind shows both, so it is refetched on the way
+  // Whether a category, a note or a date was saved while open. The list behind shows both, so it is refetched on the way
   // out — not on save, which would re-render the list under a sheet that is still being read. A ref,
   // because it is only ever read from a handler, never to render.
   const dirty = useRef(false);
@@ -154,14 +167,19 @@ export default function TransactionDetailSheet({ transactionId, onClose: close }
 
         {error && <p className="px-5 py-6 text-sm text-red-500">{error}</p>}
         {!detail && !error && <div className="px-5 py-10" />}
-        {detail && <DetailBody d={detail} onChanged={() => { dirty.current = true; }} />}
+        {detail && <DetailBody d={detail} categories={categories} suggested={suggested} onChanged={() => { dirty.current = true; }} />}
       </div>
     </div>,
     document.body
   );
 }
 
-function DetailBody({ d, onChanged }: { d: TransactionDetail; onChanged: () => void }) {
+function DetailBody({ d, onChanged, categories, suggested }: {
+  d: TransactionDetail;
+  onChanged: () => void;
+  categories?: CategoryOption[];
+  suggested?: string | null;
+}) {
   const income = d.amount < 0;
   const loc = d.location;
   const cityLine = loc ? [[loc.city, loc.region].filter(Boolean).join(', '), loc.postalCode].filter(Boolean).join(' ') : '';
@@ -231,7 +249,11 @@ function DetailBody({ d, onChanged }: { d: TransactionDetail; onChanged: () => v
       )}
 
       <Section title="Category">
-        <Field label="Budget">{d.budgetCategory ?? <span className="text-amber-600">Uncategorized</span>}</Field>
+        {categories ? (
+          <CategoryPicker d={d} categories={categories} suggested={suggested} onSaved={onChanged} />
+        ) : (
+          <Field label="Budget">{d.budgetCategory ?? <span className="text-amber-600">Uncategorized</span>}</Field>
+        )}
         {plaidCategory && (
           <Field label="Bank says">
             {plaidCategory}
@@ -594,6 +616,82 @@ function ReceiptEditor({ transactionId, initial }: { transactionId: number; init
         </div>,
         document.body
       )}
+    </div>
+  );
+}
+
+/**
+ * File the row from the sheet, so a list's "what is this?" tap ends in filing it without closing
+ * the sheet and finding the row's pencil (owner, 2026-12-14).
+ *
+ * SAVES ON CHANGE, REFRESHES ON CLOSE. The list behind is refetched only when the sheet closes
+ * (`dirty`), as for the note and the date. Refreshing on save would drop the row from the
+ * Uncategorized card, and the sheet is mounted inside that row's button, so it would vanish while
+ * still being read: the same trap `TransactionEditButton` documents for its own dialog.
+ *
+ * The plain picker only. The merchant rule, transfer pairing and wallet funding stay in the row's
+ * pencil dialog, which is where a filing that needs a second step is finished.
+ */
+function CategoryPicker({ d, categories, suggested, onSaved }: {
+  d: TransactionDetail;
+  categories: CategoryOption[];
+  suggested?: string | null;
+  onSaved: () => void;
+}) {
+  const [value, setValue] = useState(d.budgetCategory ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const groups = groupCategories(categories, d.bankDescription ?? d.title, d.budgetCategory ? null : suggested);
+
+  async function change(next: string) {
+    const previous = value;
+    setValue(next);
+    setBusy(true);
+    setError(null);
+    try {
+      await setCategory(d.id, next || null);
+      onSaved();
+    } catch (e) {
+      // The route says why (a gift-held row, for one), so show its words and put the old value back.
+      setValue(previous);
+      setError(e instanceof Error ? e.message : 'That did not work. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <label className="flex items-center justify-between gap-4">
+        <span className="text-slate-500 shrink-0">Budget</span>
+        <select
+          value={value}
+          disabled={busy}
+          onChange={(e) => void change(e.target.value)}
+          className={`min-w-0 max-w-[14rem] text-base sm:text-sm border border-slate-200 rounded-lg px-2 py-1 bg-white
+                      disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-slate-900/10
+                      ${value ? 'text-slate-800' : 'text-amber-600'}`}
+        >
+          <option value="">Uncategorized</option>
+          {/* A saved name no longer in the list (renamed or removed since) is still shown as what
+              it is. Without it the select would read "Uncategorized" for a filed row. */}
+          {d.budgetCategory && !categories.some((c) => c.name === d.budgetCategory) && (
+            <option value={d.budgetCategory}>{d.budgetCategory}</option>
+          )}
+          {(['suggested', 'operational', 'capital', 'excluded'] as const).map((key) =>
+            groups[key].length > 0 ? (
+              <optgroup key={key} label={GROUP_LABELS[key]}>
+                {groups[key].map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {key === 'suggested' && !d.budgetCategory && suggested && c.name.toLowerCase() === suggested.toLowerCase() ? `✨ ${c.name}` : c.name}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null
+          )}
+        </select>
+      </label>
+      {error && <p className="text-xs text-red-500 mt-1 text-right">{error}</p>}
     </div>
   );
 }
