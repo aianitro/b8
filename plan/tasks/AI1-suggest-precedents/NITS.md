@@ -1,6 +1,6 @@
 # AI1-suggest-precedents — open nits (from REVIEW-1, accepted at G3 2026-12-15)
 
-- **N1** Corrections de-duplicate by proposal, not by subject: a row whose Transfer proposal lapsed
+- **N1 — FIXED 2026-12-15 (tweak lane, owner's call).** Corrections de-duplicate by proposal, not by subject: a row whose Transfer proposal lapsed
   weekly for three weeks before being filed fills all three correction slots with the same fact.
   This is the owner's own pattern. Follow-up: de-duplicate by subject id.
 - **N2** The corrections read's `hidden = FALSE` and tracked-account filters have no test (the code has

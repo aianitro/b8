@@ -217,6 +217,17 @@ describe('AI1 precedents and corrections', () => {
     expect(selectCorrections(zelle(), [k(20), k(20)], CATSET, NOW)).toHaveLength(1);
   });
 
+  it('AI1-N1 a row whose suggestion lapsed weekly before it was filed counts as one correction, its newest', () => {
+    // Subject 30: three lapsed proposals, the newest suggesting Dining; subject 31: one other correction.
+    const out = selectCorrections(zelle(), [
+      k(30, { proposalId: 'zq-lapse-a', decidedAt: '2026-11-06T10:00:00.000Z' }),
+      k(30, { proposalId: 'zq-lapse-b', decidedAt: '2026-11-13T10:00:00.000Z' }),
+      k(30, { proposalId: 'zq-lapse-c', suggested: 'Dining', decidedAt: '2026-11-20T10:00:00.000Z' }),
+      k(31, { filedAs: 'Gifts', decidedAt: '2026-10-01T10:00:00.000Z' }),
+    ], CATSET, NOW);
+    expect(out.map((x) => [x.suggested, x.filedAs])).toEqual([['Dining', 'Tutoring'], ['Transfer', 'Gifts']]);
+  });
+
   it('AI1-U9 each row carries its own precedents and corrections beside it, and [] when it has none', () => {
     const rowA = u({ id: 1, name: 'Fabricated Alpha', amount: 10.1, accountId: ACCT });
     const rowB = u({ id: 2, name: 'Fabricated Bravo', amount: 20.2, accountId: ACCT2 });

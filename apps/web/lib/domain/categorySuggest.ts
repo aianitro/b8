@@ -397,11 +397,17 @@ export function selectCorrections(
       || b.decided - a.decided || b.c.subjectId - a.c.subjectId
       || (a.c.proposalId < b.c.proposalId ? -1 : a.c.proposalId > b.c.proposalId ? 1 : 0));
 
-  const seen = new Set<string>();
+  // ONE CORRECTION PER TRANSACTION, not per proposal (AI1 nit N1). A row left unfiled for weeks has
+  // its suggestion lapse and be re-made each week, and every lapse is closed as `rejected`; once the
+  // owner files it, each of those proposals reads as a correction of the same row. Keyed by proposal,
+  // one slow row filled all three slots with the same fact and pushed out every other correction.
+  // The ranking above puts a subject's newest decision first (its flags are identical across its
+  // proposals), so the one kept is the latest thing the suggester got wrong about it.
+  const seen = new Set<number>();
   const out: Correction[] = [];
   for (const r of ranked) {
-    if (seen.has(r.c.proposalId)) continue;
-    seen.add(r.c.proposalId);
+    if (seen.has(r.c.subjectId)) continue;
+    seen.add(r.c.subjectId);
     out.push({
       suggested: r.c.suggested as string, filedAs: r.c.filedAs, date: r.c.date, amount: r.c.amount,
       description: cut(r.c.name), sameAccount: r.account, sameAmount: r.amount,

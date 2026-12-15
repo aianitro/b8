@@ -36,3 +36,12 @@ Unit `Test Files 144 passed (144)`, `Tests 1550 passed (1550)`; tsc exit 0; lint
 Subagents: spec-writer 11 calls (avg ctx ~75K), implementer 79 calls over two cycles (avg ~152K,
 peak ~234K), adversarial-reviewer 15 calls (avg ~98K). Orchestrator session shared with UX3 and the
 token audit: 111 calls, avg ~143K, peak ~241K. RUNAWAY list empty. Live eval: 3 runs × 30 Haiku calls.
+
+## Follow-up N1 — tweak lane (owner's call, 2026-12-15)
+Owner overrode the Light tier ("tweak lane"): a one-line change in a pure function. `selectCorrections`
+now keeps one correction per subject (its newest decision) instead of one per proposal. New test
+AI1-N1; with the old line restored it fails (`1 failed`), with the fix it passes. tsc exit 0, eslint on
+both files exit 0, unit `144 / 1551`, build exit 0, cases hash unchanged (84d02ab3…), dry eval exit 0,
+one live eval: all five after-cases pass (rent Rent×3, own-account Transfer×3, one-off null×3,
+ambiguous null×3, correction Tutoring×3).
+`/code-review low`: no findings.
