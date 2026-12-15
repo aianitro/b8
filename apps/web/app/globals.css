@@ -22,3 +22,17 @@ body {
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
+
+/* iOS Safari zooms the page when a focused field's text is under 16px, and the installed app stays
+   zoomed after the field is left (a sideways scroll). On a touch screen every typed-into field is
+   therefore at least 16px, whatever size its utility class asks for; a mouse-driven screen keeps
+   the designed sizes. Unlayered on purpose: it must beat Tailwind's `text-xs`/`text-sm`, which live
+   in the utilities layer. Fields drawn larger than 16px are left alone. Never solve this with
+   `maximum-scale` in the viewport: that also takes pinch zoom away. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"], [class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"]),
+  select:not([class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"]),
+  textarea:not([class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"]) {
+    font-size: 16px;
+  }
+}

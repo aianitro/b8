@@ -121,6 +121,7 @@ the item that justified it.
 | P8-42c5-loyalty-unknown-recheck | 42c (follow-up, [ITEM.md](tasks/P8-42c5-loyalty-unknown-recheck/ITEM.md)) | **G4** 2026-12-15 (G0 ✅ G1 n/a G2 ✅ G3 skipped (Light) G4 ✅) — Light tier; adding a forwarding address or sender domain releases matching unknown-sender rows so the next poll re-judges them | P8-42c1 (merged) | none expected |
 | P8-42i15-travel-balance-history | 42i (follow-up, [ITEM.md](tasks/P8-42i15-travel-balance-history/ITEM.md)) | **G4** 2026-12-15 (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; nits N3 + H-42i15-a open) — Full tier; per-membership balance history dialog with a step chart and a table, source per reading | P8-42c5 (merged) | `packages/contracts/loyalty.ts` (additive) |
 | UX5-transaction-filter-zoom | outside §5 ([GATES.md](tasks/UX5-transaction-filter-zoom/GATES.md)) | **MERGED** 2026-12-15 — tweak lane; Transactions filter fields 16 px on phone so iOS does not zoom | — | none |
+| UX5a-touch-field-16px | outside §5 ([GATES.md](tasks/UX5a-touch-field-16px/GATES.md)) | **MERGED** 2026-12-15 — tweak lane; every typed-into field 16px on touch screens (one CSS rule) | UX5 | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.
