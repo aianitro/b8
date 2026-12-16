@@ -1327,10 +1327,51 @@ CREATE TABLE household_members (
                     display_name = btrim(display_name, E' \t\n\r\f\x0B')
                     AND char_length(display_name) BETWEEN 1 AND 100),
   user_id       INTEGER UNIQUE REFERENCES users(id),    -- no ON DELETE: users rows are never deleted
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  -- PL1 (migrations/1794100000000_places.sql): the member's map-pin colour, a palette KEY and never a
+  -- hex, so the palette's hex values can change without a migration; keys are never removed. Order of
+  -- the 8 keys: blue, orange, green, violet, red, teal, gold, pink. Never NULL as read: the trigger
+  -- below fills an insert that omits it (first key no member holds; all 8 held = key at member count
+  -- mod 8), so no existing insert path changes. NOT unique in the database (the API refuses a
+  -- duplicate on a person's PATCH; more than 8 members cycle).
+  pin_color     TEXT NOT NULL
+                  CONSTRAINT household_members_pin_color_check CHECK (
+                    pin_color IN ('blue', 'orange', 'green', 'violet', 'red', 'teal', 'gold', 'pink'))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS household_members_display_name_ci ON household_members (lower(display_name));
+
+-- The pin_color insert rule (PL1). A BEFORE INSERT row trigger, not a DEFAULT, because it must read the
+-- other members. The advisory lock makes two concurrent inserts pick different keys; under a stricter
+-- isolation level a duplicate is harmless because colours are not unique. Declared NOT NULL above
+-- although the column is added nullable by the migration: a BEFORE trigger runs before NOT NULL is
+-- checked, so no insert that omits the column can fail.
+CREATE FUNCTION household_members_default_pin_color() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  palette TEXT[] := ARRAY['blue', 'orange', 'green', 'violet', 'red', 'teal', 'gold', 'pink'];
+  picked  TEXT;
+  taken   BIGINT;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('household_members.pin_color'));
+  SELECT p.key INTO picked
+    FROM unnest(palette) WITH ORDINALITY AS p(key, ord)
+   WHERE NOT EXISTS (SELECT 1 FROM household_members m WHERE m.pin_color = p.key)
+   ORDER BY p.ord
+   LIMIT 1;
+  IF picked IS NULL THEN
+    SELECT count(*) INTO taken FROM household_members;
+    picked := palette[(taken % 8)::int + 1];
+  END IF;
+  NEW.pin_color := picked;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER household_members_pin_color_default
+  BEFORE INSERT ON household_members
+  FOR EACH ROW WHEN (NEW.pin_color IS NULL)
+  EXECUTE FUNCTION household_members_default_pin_color();
 
 -- The program catalog. default_unit is only what an unlabelled balance takes; each observation
 -- carries its own unit. The import never creates a program.
@@ -2780,3 +2821,38 @@ CREATE TABLE trip_dismissals (
 
 -- Serves the ON DELETE CASCADE from transactions; the primary key serves the per-trip read.
 CREATE INDEX trip_dismissals_transaction ON trip_dismissals (transaction_id);
+
+-- ─── Places (PL1, migrations/1794100000000_places.sql has the argument) ─────────────────────
+-- Which household member has visited which country, US state or US national park. A ROW MEANS VISITED;
+-- there is no visited flag. The place is (place_kind, place_code) text with NO foreign key to a catalog:
+-- the catalogs live in code (packages/contracts/placesCatalog.ts), so a catalog change needs no
+-- migration, and a row naming a code a later catalog drops (an orphan) is invisible to the app but can
+-- still be deleted. Nothing derived is stored: no count, no cached position, no hex colour. No visit is
+-- ever seeded: the rows are the household's own data and this repository is public.
+--   first_year — year of FIRST visit, 1900 to 2100. NULL = visited, year unknown; NEVER 0. The "not later
+--                than the current year" ceiling is the route's rule (a CHECK reading the date is not
+--                immutable and can break a restore).
+--   place_code — country and state: two upper-case letters; park: four lower-case letters (NPS unit
+--                code). Shape only, not membership.
+-- UNIQUE (member_id, place_kind, place_code) decides concurrent upserts and, leading with member_id, also
+-- serves per-member reads, so there is no separate member index. Deleting a member deletes only that
+-- member's visits. updated_at has no trigger (as trips): the upsert sets it.
+CREATE TABLE place_visits (
+  id          SERIAL PRIMARY KEY,
+  member_id   INTEGER NOT NULL REFERENCES household_members(id) ON DELETE CASCADE,
+  place_kind  TEXT NOT NULL
+                CONSTRAINT place_visits_kind_check CHECK (place_kind IN ('country', 'state', 'park')),
+  place_code  TEXT NOT NULL,
+  first_year  SMALLINT
+                CONSTRAINT place_visits_year_range CHECK (first_year BETWEEN 1900 AND 2100),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT place_visits_code_shape CHECK (
+    CASE place_kind
+      WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'state'   THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'park'    THEN place_code ~ '^[a-z]{4}$'
+      ELSE false
+    END),
+  CONSTRAINT place_visits_member_place_key UNIQUE (member_id, place_kind, place_code)
+);

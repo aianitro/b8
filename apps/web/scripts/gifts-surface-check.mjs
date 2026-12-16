@@ -178,6 +178,8 @@ const PAGES = {
   'app/travel/page.tsx': { cls: 'numeric-only', url: () => '/travel' },
   'app/trips/page.tsx': { cls: 'numeric-only', url: () => '/trips' },
   'app/trips/[id]/page.tsx': { cls: 'text-bearing', url: (w) => `/trips/${w.trip}` },
+  // PL1: visits and pin colours only; reads no ledger row.
+  'app/places/page.tsx': { cls: 'no-transaction-data', url: () => '/places' },
 };
 
 /** The pages H3 and H4 expect the held row's label on. */

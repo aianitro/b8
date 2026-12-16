@@ -156,6 +156,11 @@ export const ROUTES: Surface[] = [
   // viewer. The line routes answer the same detail (`tripDetail(viewer, …)`, the builder X1 sweeps
   // through GET /trips/[id]), so they are text-bearing on the same scenario. Nothing here writes a
   // transactions row.
+  // Places (PL1). Household members' visits to countries, US states and national parks, and their pin
+  // colours: no ledger row is read or written, so nothing here can carry a gift.
+  { file: 'app/api/v1/places/route.ts', classes: ['no-transaction-data'] },
+  { file: 'app/api/v1/places/visits/[memberId]/[kind]/[code]/route.ts', classes: ['no-transaction-data'] },
+  { file: 'app/api/v1/places/members/[id]/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/trips/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/rollup/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/[id]/route.ts', classes: ['text-bearing'], scenario: 'X1' },
@@ -204,6 +209,8 @@ export const PAGES: Surface[] = [
   // Trips (TR1a): the list shows trip names and figures, no ledger text; a trip's page shows its
   // charges' labels through the read path, proven over HTTP by H26.
   { file: 'app/trips/page.tsx', classes: ['numeric-only'] },
+  // Places (PL1): visits and pin colours only; no ledger data.
+  { file: 'app/places/page.tsx', classes: ['no-transaction-data'] },
   { file: 'app/trips/[id]/page.tsx', classes: ['text-bearing'], scenario: 'H26' },
 ];
 

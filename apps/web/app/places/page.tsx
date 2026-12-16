@@ -1,0 +1,71 @@
+export const dynamic = 'force-dynamic';
+
+// Places (PL1) — /places: which household member has visited which country, US state and US national
+// park, on a bundled map with the three lists below it.
+//
+// TWO URL PARAMETERS, both optional: `map` (`world` or `us`) and `bucket` (`countries`, `states` or
+// `parks`). An absent or unknown value falls back to `world` and `countries` through
+// `resolvePlacesParams`; a page has nobody to refuse a bad value to, so it never errors on one.
+//
+// THE PAYLOAD IS THE API'S. The page reads exactly what `GET /api/v1/places` answers, from the same
+// store function, so the two cannot disagree; the map, the member strip and the lists are drawn from
+// it and nothing on the page counts or reorders anything (SPEC.md S12).
+//
+// NO LEDGER DATA. Visits and pin colours are household data, the same for both people; the page reads
+// nothing of the ledger, so the gift surface check classifies it `no-transaction-data`.
+//
+// A FAILED LOAD SAYS SO in one line rather than drawing zeros: a count of 0 is a real count here, and
+// it must never stand in for "could not be read". The failure also goes to the server log
+// (REVIEW-1 N2) as the error's class and Postgres code only: never its message, which could quote a
+// stored value, and never a member's name. The page tier has no logger of its own, so this is a
+// plain `console.error` with one JSON line, the shape `lib/logger.ts` writes.
+//
+// THE ORDER IS THE OWNER'S (option C, A6): the title, the map with its World/US switch, the members
+// as one row of chips, then the bucket tabs and the list, at every width, so the pins are on the
+// first screen of a phone.
+
+import { loadPlaces } from '@/lib/placesStore';
+import { resolvePlacesParams, type PlacesSearchParams } from '@/lib/places/params';
+import type { PlacesResponse } from '@b8/contracts/places';
+import PlacesMembers from '@/components/PlacesMembers';
+import PlacesMap from '@/components/PlacesMap';
+import PlacesList from '@/components/PlacesList';
+import { PlacesBucketTabs, PlacesMapSwitch } from '@/components/PlacesTabs';
+
+type PageProps = { searchParams?: Promise<PlacesSearchParams> };
+
+export default async function PlacesPage({ searchParams }: PageProps = {}) {
+  const { map, bucket, kind } = resolvePlacesParams(await searchParams);
+  let data: PlacesResponse | null = null;
+  try {
+    data = await loadPlaces();
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : undefined;
+    console.error(JSON.stringify({ level: 'error', scope: 'places', message: 'places page load failed', error: err instanceof Error ? err.name : typeof err, code }));
+    data = null;
+  }
+  return (
+    <div className="p-4 sm:p-8 max-w-5xl mx-auto">
+      <div className="mb-4">
+        <h1 className="text-2xl font-semibold text-gray-900">Places</h1>
+        <p className="text-xs text-gray-400 mt-1">Tick the countries, states and national parks each of you has visited.</p>
+      </div>
+      {data === null ? (
+        <p className="text-red-500 text-sm">Places could not be loaded. Reload the page to try again.</p>
+      ) : (
+        <>
+          <PlacesMapSwitch map={map} bucket={bucket} />
+          <PlacesMap view={map} members={data.members} visits={data.visits} />
+          <PlacesMembers members={data.members} />
+          <PlacesBucketTabs map={map} bucket={bucket} />
+          <PlacesList
+            key={bucket}
+            kind={kind}
+            members={data.members.map((m) => ({ id: m.id, displayName: m.displayName }))}
+            visits={data.visits.filter((v) => v.kind === kind)}
+          />
+        </>
+      )}
+    </div>
+  );
+}

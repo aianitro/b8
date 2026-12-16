@@ -64,6 +64,10 @@ export * from './gifts';
 export * from './loyalty';
 // TR1a. Per-route request/response surface, like gifts and loyalty: not in CONTRACT_SCHEMAS.
 export * from './trips';
+// PL1. Per-route request/response surface plus the three bundled catalogs, like trips: not in
+// CONTRACT_SCHEMAS.
+export * from './places';
+export * from './placesCatalog';
 
 /**
  * Every non-envelope export of shared/types.ts, keyed by the exact name that file exports.

@@ -8,6 +8,8 @@ import { ArrowLeftRight, Building2, FlaskConical, Gift, Home, LayoutDashboard, M
 import { Plane } from 'lucide-react';
 // TR1a, the same way: its own line, so the change only adds to the file.
 import { Luggage } from 'lucide-react';
+// PL1, the same way: its own line, so the change only adds to the file.
+import { MapPin } from 'lucide-react';
 import type { Me } from '@b8/contracts/auth';
 import { mayInvite } from '@/lib/invitationLink';
 import InviteControl from './InviteControl';
@@ -32,6 +34,9 @@ const NAV = [
   // TR1a. Planning trips against the Travel budget. Its own entry, not a tab of Nights & Miles: that
   // page is loyalty and stays as it is, and its order is pinned (/travel between Properties and Gifts).
   { href: '/trips',        label: 'Trips',         icon: Luggage },
+  // PL1. Which household member has visited which country, US state and national park. Last, after
+  // Trips: it shares no data with the pages above and the /travel position stays pinned.
+  { href: '/places',       label: 'Places',        icon: MapPin },
 ];
 
 // WHAT SHAPES THE LEDGER, not places you go to read it — so these sit under their own
