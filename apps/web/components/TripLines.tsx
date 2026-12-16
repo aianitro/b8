@@ -27,6 +27,13 @@ function Figures({ estimate, actual, difference, count, planned }: { estimate: s
   );
 }
 
+// THE NAME IS OPTIONAL (owner 2026-12-15: "it could be only one car rental, no need for extra info").
+// The contract still requires a label, so a blank name is sent as the kind's own word ("Car rental").
+// Such a line is shown once, not as "Car rental / Car rental", and its edit form opens with the name
+// blank again, so changing the kind later renames it too. A typed name is kept as typed.
+const nameOrKind = (label: string, kind: TripLineKind) => (label.trim() === '' ? KIND_LABEL[kind] : label.trim());
+const isKindName = (line: TripLine) => line.label === KIND_LABEL[line.kind];
+
 function LineForm({ initial, submitLabel, onSubmit, onCancel }: {
   initial: { kind: TripLineKind; label: string; estimate: string };
   submitLabel: string;
@@ -42,13 +49,13 @@ function LineForm({ initial, submitLabel, onSubmit, onCancel }: {
         e.preventDefault();
         setBusy(true);
         setError(null);
-        try { await onSubmit({ ...v, estimate: v.estimate.trim() }); } catch (err) { setError(err instanceof Error ? err.message : 'That did not work. Try again.'); } finally { setBusy(false); }
+        try { await onSubmit({ ...v, label: nameOrKind(v.label, v.kind), estimate: v.estimate.trim() }); } catch (err) { setError(err instanceof Error ? err.message : 'That did not work. Try again.'); } finally { setBusy(false); }
       }}>
       <select value={v.kind} disabled={busy} aria-label="Kind" onChange={(e) => setV({ ...v, kind: e.target.value as TripLineKind })}
         className="min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-2 py-1.5 bg-white text-gray-800 disabled:opacity-50">
         {TRIP_LINE_KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
       </select>
-      <input value={v.label} disabled={busy} aria-label="Label" placeholder="What" maxLength={80} required onChange={(e) => setV({ ...v, label: e.target.value })}
+      <input value={v.label} disabled={busy} aria-label="Label" placeholder="Name (optional)" maxLength={80} onChange={(e) => setV({ ...v, label: e.target.value })}
         className="min-w-0 flex-1 basis-32 text-base sm:text-sm border border-gray-200 rounded-lg px-2 py-1.5 bg-white text-gray-800 disabled:opacity-50" />
       <input value={v.estimate} disabled={busy} aria-label="Estimate" placeholder="Estimate" inputMode="decimal" required onChange={(e) => setV({ ...v, estimate: e.target.value })}
         className="w-28 min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-2 py-1.5 bg-white text-right font-mono text-gray-800 disabled:opacity-50" />
@@ -67,7 +74,7 @@ function LineRow({ trip, line }: { trip: TripDetail; line: TripLine }) {
   if (editing) {
     return (
       <tr><td colSpan={4}>
-        <LineForm initial={{ kind: line.kind, label: line.label, estimate: line.estimate }} submitLabel="Save" onCancel={() => setEditing(false)}
+        <LineForm initial={{ kind: line.kind, label: isKindName(line) ? '' : line.label, estimate: line.estimate }} submitLabel="Save" onCancel={() => setEditing(false)}
           onSubmit={async (v) => { await tripRequest('PATCH', path, v); setEditing(false); router.refresh(); }} />
       </td></tr>
     );
@@ -77,7 +84,7 @@ function LineRow({ trip, line }: { trip: TripDetail; line: TripLine }) {
       <td className="py-2 min-w-0">
         <p className="break-words text-gray-900">{line.label}</p>
         <p className="text-xs text-gray-400">
-          {KIND_LABEL[line.kind]} · {line.chargeCount} charge{line.chargeCount === 1 ? '' : 's'} ·{' '}
+          {isKindName(line) ? '' : `${KIND_LABEL[line.kind]} · `}{line.chargeCount} charge{line.chargeCount === 1 ? '' : 's'} ·{' '}
           <button type="button" onClick={() => setEditing(true)} className="underline hover:text-gray-700">Edit</button>{' '}
           <button type="button" className="underline hover:text-red-600"
             onClick={async () => { try { await tripRequest('DELETE', path); router.refresh(); } catch (e) { setError(e instanceof Error ? e.message : 'That did not work.'); } }}>Remove</button>
