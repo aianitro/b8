@@ -124,7 +124,8 @@ the item that justified it.
 | UX5a-touch-field-16px | outside §5 ([GATES.md](tasks/UX5a-touch-field-16px/GATES.md)) | **MERGED** 2026-12-15 — tweak lane; every typed-into field 16px on touch screens (one CSS rule) | UX5 | none |
 | TR1a-trips | outside §5 ([ITEM.md](tasks/TR1a-trips/ITEM.md)) | **MERGED** 2026-12-15 `593e64e` (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; nits N1–N9) — Full tier; /trips page (Upcoming/Past), trip folders with planned lines and assigned Travel charges, estimate vs actual, yearly roll-up vs the Travel budget | — | new contracts + migration |
 | TR1b-trips-suggest | outside §5 ([ITEM.md](tasks/TR1b-trips-suggest/ITEM.md)) | **MERGED** 2026-12-15 `caa453f` (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; nits N1–N6) — Full tier; suggest unassigned Travel charges near a trip's dates, one-tap confirm | TR1a | possible |
-| TR1c-trip-budget | outside §5 ([ITEM.md](tasks/TR1c-trip-budget/ITEM.md)) | **G4** 2026-12-15 (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; nits N1–N4) — Full tier; optional trip Budget on create/edit; roll-up uses it when set, else item estimates | TR1b (merged) | contracts + migration |
+| TR1c-trip-budget | outside §5 ([ITEM.md](tasks/TR1c-trip-budget/ITEM.md)) | **MERGED** 2026-12-15 `c6158e9` (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; nits N1–N4) — Full tier; optional trip Budget on create/edit; roll-up uses it when set, else item estimates | TR1b (merged) | contracts + migration |
+| TR1d-trip-month-field | outside §5 ([GATES.md](tasks/TR1d-trip-month-field/GATES.md)) | **MERGED** 2026-12-15 — tweak lane, review clean; a month trip is one Month field (month list + year), end opt-in | TR1c (merged) | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.
