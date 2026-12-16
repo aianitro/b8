@@ -15,6 +15,7 @@ import { useRouter } from 'next/navigation';
 import type { TripCandidate, TripDetail, TripSuggestionsResponse } from '@b8/contracts/trips';
 import { dayLabel, formatMoney, isNegative } from '@/lib/domain/trips';
 import { tripRequest } from '@/lib/tripsClient';
+import { TransactionDetailButton } from './TransactionDetailSheet';
 
 const BUTTON = 'px-3 py-1 rounded-lg border border-gray-200 text-sm text-gray-700 hover:border-gray-300 disabled:opacity-50';
 
@@ -37,11 +38,17 @@ function useAction() {
   return { busy, error, run };
 }
 
+// The merchant opens the transaction's detail sheet (owner 2026-12-15: see a charge before adding or
+// dismissing it). The name, not the row: the row's select and buttons stay their own targets, as in
+// the other lists. The sheet can link the row to a trip itself, so the page refreshes when it closes.
 function Head({ c }: { c: TripCandidate }) {
+  const router = useRouter();
   return (
     <div className="flex items-baseline justify-between gap-3">
       <div className="min-w-0">
-        <p className="break-words text-gray-900">{c.merchant ?? 'Transaction'}</p>
+        <TransactionDetailButton transactionId={c.transactionId} onClosed={() => router.refresh()} className="block max-w-full">
+          <span data-detail-open className="detail-title break-words text-gray-900 underline decoration-gray-300 underline-offset-2">{c.merchant ?? 'Transaction'}</span>
+        </TransactionDetailButton>
         <p className="text-xs text-gray-400">{dayLabel(c.date)}</p>
       </div>
       <span className={`shrink-0 font-mono text-sm ${isNegative(c.amount) ? 'text-green-600' : 'text-gray-900'}`}>

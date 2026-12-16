@@ -39,13 +39,16 @@ const host = (url: string) => new URL(url).hostname.replace(/^www\./, '');
  * that does not leaves the category read-only rather than fetching the list for a sheet that may
  * never be opened.
  */
-export function TransactionDetailButton({ transactionId, children, className = '', categories, suggested }: {
+export function TransactionDetailButton({ transactionId, children, className = '', categories, suggested, onClosed }: {
   transactionId: number;
   children: ReactNode;
   className?: string;
   categories?: CategoryOption[];
   /** The suggester's category for this row, shown first in "Suggested" and marked ✨. */
   suggested?: string | null;
+  /** Called after the sheet closes, for a page whose own data the sheet can change (a trip, when the
+   *  sheet's Trip picker links the row). */
+  onClosed?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -57,7 +60,7 @@ export function TransactionDetailButton({ transactionId, children, className = '
       >
         {children}
       </button>
-      {open && <TransactionDetailSheet transactionId={transactionId} categories={categories} suggested={suggested} onClose={() => setOpen(false)} />}
+      {open && <TransactionDetailSheet transactionId={transactionId} categories={categories} suggested={suggested} onClose={() => { setOpen(false); onClosed?.(); }} />}
     </>
   );
 }
