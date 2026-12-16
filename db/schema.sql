@@ -2690,6 +2690,11 @@ CREATE TABLE trips (
                 CONSTRAINT trips_precision_check CHECK (precision IN ('day', 'month', 'year')),
   start_text  TEXT NOT NULL,
   end_text    TEXT NOT NULL,
+  -- TR1c (migrations/1794000000000_trip_budget.sql): the typed budget. NULL = no budget; zero is a
+  -- real budget of zero and is NOT the same as NULL, so there is no DEFAULT and no NOT NULL. Never
+  -- negative. The difference from what was spent is derived per viewer at read time, never stored.
+  budget      NUMERIC(12, 2)
+                CONSTRAINT trips_budget_nonnegative CHECK (budget >= 0),
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT trips_start_text_shape CHECK (

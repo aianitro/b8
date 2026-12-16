@@ -216,7 +216,7 @@ describe('trips (TR1a)', () => {
       expect([read.periodStart, read.periodEnd, read.periodLabel]).toEqual([...c.period, c.label]);
       expect(read.tab).toBe(c.period[1] < '2050-01-01' ? 'past' : 'upcoming');
       expect(read.name).toBe(c.body.name.trim());
-      expect(Object.keys(read).sort()).toEqual(['actual', 'chargeCount', 'charges', 'difference', 'end', 'estimate', 'id', 'lines', 'name', 'note',
+      expect(Object.keys(read).sort()).toEqual(['actual', 'budget', 'budgetDifference', 'chargeCount', 'charges', 'difference', 'end', 'estimate', 'id', 'lines', 'name', 'note',
         'periodEnd', 'periodLabel', 'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', 'unplaced'].sort());
       expect([read.estimate, read.actual, read.difference, read.chargeCount, read.lines, read.charges]).toEqual(['0.00', '0.00', '0.00', 0, [], []]);
     }
@@ -647,7 +647,7 @@ describe('trips (TR1a)', () => {
 
     const stored = async () => (await one('SELECT row_to_json(t)::text AS r FROM trips t WHERE id = $1', [t])).r;
     const was = await stored();
-    for (const body of [{ end: '2099-02' }, { precision: 'day', start: '2099-03', end: '2099-04' }, { precision: 'year' }, { start: '2099-03-01' }, { budget: '5' }, {}]) {
+    for (const body of [{ end: '2099-02' }, { precision: 'day', start: '2099-03', end: '2099-04' }, { precision: 'year' }, { start: '2099-03-01' }, {}]) {
       const r = await api.patch(t, body);
       expect([r.status, r.body.error?.code], JSON.stringify(body)).toEqual([400, 'INVALID_INPUT']);
       expect(await stored()).toBe(was);

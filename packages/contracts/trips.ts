@@ -44,9 +44,17 @@
 // `periodEnd` as `YYYY-MM-DD` computed from them by the server (the first day of the start unit and
 // the last day of the end unit). The helpers below do integer arithmetic only.
 //
-// STRICT OBJECTS throughout, the gifts precedent: a stray key — a typed trip-level `budget`, for
-// instance, which a trip must not have because its estimate is exactly the sum of its lines — is
-// exactly the key that must be refused, never carried through.
+// TRIP BUDGET (TR1c). A trip has an optional typed `budget`: NULL means no budget, "0.00" is a real
+// budget of zero, and the two are never conflated. It is a separate figure from `estimate`, which is
+// still exactly the sum of the trip's lines. A request budget follows the estimate text rule
+// (`TripEstimateTextSchema`) and is nullable: on create absent and null both mean none; on PATCH
+// absent means unchanged and null clears it. A response carries `budget` and `budgetDifference`
+// (= budget − actual, so positive means room left), both null or both set, never one without the
+// other. The roll-up's own `budget` is the Travel CATEGORY's annual budget, a different figure.
+//
+// STRICT OBJECTS throughout, the gifts precedent: a stray key — an `estimate` on a trip, for
+// instance, since a trip's estimate is exactly the sum of its lines — is exactly the key that must
+// be refused, never carried through.
 //
 // Layering as gifts.ts: `zod` only. No `next/*`, no `pg`, no `lib/**`.
 
@@ -178,6 +186,12 @@ export const TripEstimateTextSchema = z
   .string()
   .regex(TRIP_ESTIMATE_PATTERN, 'must be a plain amount with at most two decimals');
 
+/**
+ * A request trip budget: the estimate text rule, or `null` for "no budget". An empty string is
+ * refused (the UI sends `null` for a blank field), and zero is a real budget, not "none".
+ */
+export const TripBudgetRequestSchema = TripEstimateTextSchema.nullable();
+
 /** A response money figure that may be negative: exactly two decimals, no leading zero, never `-0.00`. */
 export const TripMoneyTextSchema = z
   .string()
@@ -201,6 +215,7 @@ export const TripCreateRequestSchema = z
   .strictObject({
     name: TripNameSchema,
     note: TripNoteSchema.optional(),
+    budget: TripBudgetRequestSchema.optional(),
     precision: TripPrecisionSchema,
     start: z.string(),
     end: z.string(),
@@ -215,13 +230,15 @@ export type TripCreateRequest = z.infer<typeof TripCreateRequestSchema>;
  * `PATCH /trips/[id]`: every field optional, at least one present. `precision` travels with BOTH
  * `start` and `end` (a precision change restates the whole period, validated here); `start` or
  * `end` without `precision` keep the stored precision, which only the handler can check, so the
- * handler validates the merged triple with `tripPeriodProblem`. A trip-level `budget` is refused:
- * the strict object has no such key.
+ * handler validates the merged triple with `tripPeriodProblem`. `budget` absent leaves the stored
+ * budget unchanged; `budget: null` clears it and counts as a change (so `{ budget: null }` alone is
+ * accepted); a text sets it.
  */
 export const TripPatchRequestSchema = z
   .strictObject({
     name: TripNameSchema.optional(),
     note: TripNoteSchema.optional(),
+    budget: TripBudgetRequestSchema.optional(),
     precision: TripPrecisionSchema.optional(),
     start: z.string().optional(),
     end: z.string().optional(),
@@ -337,22 +354,33 @@ const TripCoreShape = {
   actual: TripMoneyTextSchema,
   difference: TripMoneyTextSchema,
   chargeCount: z.number().int().nonnegative(),
+  /** The typed budget, never negative; `null` = no budget (not zero; "0.00" is a budget of zero). */
+  budget: TripEstimateMoneyTextSchema.nullable(),
+  /** `budget − actual` (positive = room left); `null` exactly when `budget` is `null`. */
+  budgetDifference: TripMoneyTextSchema.nullable(),
 };
 
+const budgetNullTogether = (v: { budget: string | null; budgetDifference: string | null }) =>
+  (v.budget === null) === (v.budgetDifference === null);
+
 /** One trip in a list: totals and counts, no charge rows. */
-export const TripSummarySchema = z.strictObject({
-  ...TripCoreShape,
-  lineCount: z.number().int().nonnegative(),
-});
+export const TripSummarySchema = z
+  .strictObject({
+    ...TripCoreShape,
+    lineCount: z.number().int().nonnegative(),
+  })
+  .refine(budgetNullTogether, 'budget and budgetDifference are null together');
 export type TripSummary = z.infer<typeof TripSummarySchema>;
 
 /** One trip with its lines, the unplaced total and its visible charges. */
-export const TripDetailSchema = z.strictObject({
-  ...TripCoreShape,
-  lines: z.array(TripLineSchema).max(TRIP_MAX_LINES),
-  unplaced: TripUnplacedSchema,
-  charges: z.array(TripChargeSchema),
-});
+export const TripDetailSchema = z
+  .strictObject({
+    ...TripCoreShape,
+    lines: z.array(TripLineSchema).max(TRIP_MAX_LINES),
+    unplaced: TripUnplacedSchema,
+    charges: z.array(TripChargeSchema),
+  })
+  .refine(budgetNullTogether, 'budget and budgetDifference are null together');
 export type TripDetail = z.infer<typeof TripDetailSchema>;
 
 export const TripListResponseSchema = z.strictObject({

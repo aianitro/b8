@@ -1,5 +1,7 @@
-// Trips (TR1a) — the year's roll-up on /trips: the estimates of the trips that START in the chosen
-// year, beside the Travel category's budget, and the gap between them (SPEC.md S5, S6).
+// Trips (TR1a) — the year's roll-up on /trips: the planned total of the trips that START in the chosen
+// year, beside the Travel category's budget, and the gap between them (SPEC.md S5, S6). Since TR1c a
+// trip counts at its own budget when it has one, else at its planned items; the server decides, and
+// the footnote says so in words.
 //
 // THE BUDGET IS ONE FIGURE WITH NO YEAR. `budget_categories.annual_budget` is the category's current
 // annual figure, so the block says so in words rather than implying a budget for the year chosen.
@@ -40,7 +42,7 @@ export default function TripRollup({ r, tab }: { r: TripRollupResponse; tab: Tri
           {gapText}
         </p>
       </div>
-      <p className="mt-2 text-xs text-gray-400">A trip counts in the year it starts, with its whole estimate.</p>
+      <p className="mt-2 text-xs text-gray-400">A trip counts in the year it starts, with its budget when it has one, otherwise its planned items.</p>
     </section>
   );
 }

@@ -18,7 +18,8 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * `POST /api/v1/trips` — a new trip with no lines and no charges; answers 201 with its detail. A
+ * `POST /api/v1/trips` — a new trip with no lines and no charges; answers 201 with its detail. An
+ * optional `budget` (TR1c) is stored as typed; absent and `null` both mean no budget, never zero. A
  * read-scope token is refused by `callerOf` before the body is read.
  */
 export async function POST(req: NextRequest) {

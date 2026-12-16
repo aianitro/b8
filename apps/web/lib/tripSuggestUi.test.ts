@@ -30,6 +30,7 @@ const DETAIL: TripDetail = {
   id: 7, name: 'ZQ1B Trip Harbour', note: null, precision: 'month', start: '2027-04', end: '2027-04',
   periodStart: '2027-04-01', periodEnd: '2027-04-30', periodLabel: 'April 2027', spansTwoYears: false, tab: 'upcoming',
   estimate: '100.00', actual: '0.00', difference: '100.00', chargeCount: 0,
+  budget: null, budgetDifference: null,
   lines: [{ id: 1, kind: 'hotel', label: 'ZQ1B Hotel', estimate: '100.00', actual: '0.00', difference: '100.00', chargeCount: 0 }],
   unplaced: { actual: '0.00', chargeCount: 0 },
   charges: [],

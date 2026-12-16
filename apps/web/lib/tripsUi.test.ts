@@ -30,6 +30,7 @@ const TRIP_COMPONENTS = [
   'components/TripForm.tsx', 'components/TripAddControl.tsx', 'components/TripsTabs.tsx', 'components/TripRollup.tsx',
   'components/TripsList.tsx', 'components/TripHeader.tsx', 'components/TripLines.tsx', 'components/TripCharges.tsx',
   'components/TripCandidates.tsx', 'components/TripPicker.tsx', 'components/TripSuggestions.tsx',
+  'components/TripFigures.tsx',
 ];
 const TRIP_PAGES = ['app/trips/page.tsx', 'app/trips/[id]/page.tsx'];
 
@@ -70,6 +71,7 @@ const DETAIL: TripDetail = {
   id: 7, name: 'ZQ1A Trip Harbour', note: null, precision: 'month', start: '2099-04', end: '2099-04',
   periodStart: '2099-04-01', periodEnd: '2099-04-30', periodLabel: 'April 2099', spansTwoYears: false, tab: 'upcoming',
   estimate: '350.00', actual: '60.00', difference: '290.00', chargeCount: 2,
+  budget: null, budgetDifference: null,
   lines: [LINE(1), LINE(2, { kind: 'flight', estimate: '250.00', actual: '60.00', difference: '190.00', chargeCount: 2 })],
   unplaced: { actual: '0.00', chargeCount: 0 },
   charges: [],

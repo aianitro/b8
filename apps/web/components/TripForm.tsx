@@ -1,12 +1,18 @@
 'use client';
 
-// Trips (TR1a) — the trip's own fields: a name, a period in ONE precision, an optional note. Used to
-// add a trip on /trips and to edit one on /trips/[id].
+// Trips (TR1a) — the trip's own fields: a name, a period in ONE precision, an optional budget (TR1c)
+// and an optional note. Used to add a trip on /trips and to edit one on /trips/[id].
 //
 // THE PRECISION DECIDES THE FIELDS. Exact days are date fields, a month is a month field and a year
 // is four digits: a trip planned as "April 2027" is stored as `2027-04`, never as the first of April,
 // so it is not mistaken later for a one-day trip (SPEC.md S1). Changing the precision clears the two
 // ends rather than guessing a conversion. The server checks the period again either way.
+//
+// THE BUDGET IS TEXT, AND A BLANK IS NO BUDGET. The field holds what was typed; `budgetForRequest`
+// turns a blank into `null` — never `""` (the contract refuses it) and never `"0"` (a zero budget is a
+// real decision, distinct from none). The server checks the amount and stores it to two decimals; the
+// form never parses it, so no float ever touches it. Changing the precision clears the two dates and
+// leaves the budget alone.
 //
 // Every field is `text-base sm:text-sm`: 16px on a phone, so iOS does not zoom into it.
 
@@ -19,6 +25,14 @@ export interface TripFormValue {
   precision: TripPrecision;
   start: string;
   end: string;
+  /** The Budget field as typed; `''` is no budget. */
+  budget: string;
+}
+
+/** The Budget field as the request's `budget`: a blank (or only spaces) is `null`, anything else as typed. */
+export function budgetForRequest(text: string): string | null {
+  const t = text.trim();
+  return t === '' ? null : t;
 }
 
 const PRECISION_LABEL: Record<TripPrecision, string> = { day: 'Exact days', month: 'Months', year: 'Year' };
@@ -79,6 +93,14 @@ export default function TripForm({ initial, submitLabel, onSubmit, onCancel }: {
             aria-label="To" placeholder={v.precision === 'year' ? 'YYYY' : v.precision === 'month' ? 'YYYY-MM' : 'YYYY-MM-DD'}
             inputMode={v.precision === 'year' ? 'numeric' : undefined} maxLength={v.precision === 'year' ? 4 : undefined}
             className="mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50" />
+        </label>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label className="block min-w-0">
+          <span className="text-xs font-medium text-gray-500">Budget <span className="font-normal text-gray-400">(optional)</span></span>
+          <input type="text" value={v.budget} onChange={(e) => set({ budget: e.target.value })} disabled={busy}
+            aria-label="Budget" inputMode="decimal" placeholder="0.00" autoComplete="off" maxLength={13}
+            className="mt-1 w-full min-w-0 text-base sm:text-sm font-mono border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50" />
         </label>
       </div>
       <label className="block">

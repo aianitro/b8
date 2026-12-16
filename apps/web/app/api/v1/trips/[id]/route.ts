@@ -20,9 +20,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 }
 
 /**
- * `PATCH /api/v1/trips/[id]` — name, note or period. The store validates the MERGED period (a request
- * with only `end` cannot know the stored precision), so an end moved before the start is 400 with the
- * stored trip unchanged. No trip-level budget: the strict schema refuses the key.
+ * `PATCH /api/v1/trips/[id]` — name, note, period or budget. The store validates the MERGED period (a
+ * request with only `end` cannot know the stored precision), so an end moved before the start is 400
+ * with the stored trip unchanged. `budget` (TR1c): absent keeps the stored one, `null` clears it, a
+ * text sets it; `{ budget: null }` alone is a real change and answers 200.
  */
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   const caller = await callerOf(req);

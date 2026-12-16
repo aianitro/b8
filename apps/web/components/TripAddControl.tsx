@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import type { TripDetail } from '@b8/contracts/trips';
 import { TRIP_ADD_STYLE, tripRequest } from '@/lib/tripsClient';
-import TripForm from './TripForm';
+import TripForm, { budgetForRequest } from './TripForm';
 
 export function TripAddButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
@@ -23,12 +23,12 @@ export function TripAddForm({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   return (
     <TripForm
-      initial={{ name: '', note: '', precision: 'month', start: '', end: '' }}
+      initial={{ name: '', note: '', precision: 'month', start: '', end: '', budget: '' }}
       submitLabel="Add trip"
       onCancel={onClose}
       onSubmit={async (v) => {
         const trip = await tripRequest<TripDetail>('POST', '/api/v1/trips', {
-          name: v.name, note: v.note, precision: v.precision, start: v.start, end: v.end,
+          name: v.name, note: v.note, precision: v.precision, start: v.start, end: v.end, budget: budgetForRequest(v.budget),
         });
         router.push(`/trips/${trip.id}`);
       }}

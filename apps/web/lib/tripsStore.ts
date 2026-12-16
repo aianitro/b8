@@ -22,7 +22,13 @@
 // Postgres sums, in NUMERIC, and prints two decimals (`::numeric(20,2)::text`, so an empty sum's 0 is
 // `0.00` and a sum wider than a column never overflows). Each difference and the roll-up's gap is
 // one exact subtraction in `lib/domain/trips.ts`. The planned figure of a year is the exact sum of the
-// per-trip estimates Postgres already summed, chosen by the domain's start-year rule.
+// per-trip contributions, chosen by the domain's start-year rule.
+//
+// THE TRIP'S OWN BUDGET (TR1c) is read as stored — `budget::text`, two decimals, or NULL for none —
+// and never summed with anything here. Its difference against the viewer's actual is one exact
+// subtraction in `lib/domain/tripBudget.ts`, made from the same `actual` this module already derives
+// through `eligibleCharges(viewer)`, so a recipient's budget difference excludes a held gift exactly
+// as their actual does, and no budget figure ever reads the ledger a second way.
 //
 // ─── NOTHING HERE WRITES THE LEDGER OR THE BUDGET ─────────────────────────────────────────────────
 //
@@ -43,8 +49,9 @@ import {
 } from '@b8/contracts/trips';
 import {
   differenceOf, gapOf, normaliseEstimate, periodEndOf, periodLabel, periodStartOf, pickerOrder,
-  rollupYearOf, sortForTab, spansTwoYears, sumMoney, tripTab,
+  sortForTab, spansTwoYears, tripTab,
 } from './domain/trips';
+import { budgetDifferenceOf, plannedForYear } from './domain/tripBudget';
 import { tripSuggestionWindow } from './domain/tripWindow';
 
 /** Anything that runs a query: the pool, or one client inside a transaction. */
@@ -106,13 +113,14 @@ interface TripRow {
   precision: TripPrecision;
   start_text: string;
   end_text: string;
+  budget: string | null;
   estimate: string;
   line_count: number;
   actual: string;
   charge_count: number;
 }
 
-/** The derived core of a trip: its period as days, its label, its tab and its three figures. */
+/** The derived core of a trip: its period as days, its label, its tab, its three figures and its budget pair. */
 function coreOf(r: TripRow, today: string) {
   const periodStart = periodStartOf(r.precision, r.start_text);
   const periodEnd = periodEndOf(r.precision, r.end_text);
@@ -132,6 +140,8 @@ function coreOf(r: TripRow, today: string) {
     actual: r.actual,
     difference: differenceOf(r.estimate, r.actual),
     chargeCount: r.charge_count,
+    budget: r.budget,
+    budgetDifference: budgetDifferenceOf(r.budget, r.actual),
   };
 }
 
@@ -142,7 +152,7 @@ function coreOf(r: TripRow, today: string) {
  */
 async function tripRows(viewer: GiftViewer, id: number | null, q: Queryable = db): Promise<TripRow[]> {
   const r = await q.query<TripRow>(`
-    SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text,
+    SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text, tr.budget::text AS budget,
            ${money('COALESCE(l.estimate, 0)')} AS estimate, COALESCE(l.n, 0)::int AS line_count,
            ${money('COALESCE(c.actual, 0)')} AS actual, COALESCE(c.n, 0)::int AS charge_count
       FROM trips tr
@@ -212,11 +222,19 @@ function fromPgError(err: unknown): TripFailure {
   throw err;
 }
 
+/**
+ * A request budget as the column takes it: `null` stays `null` (no budget), a text becomes exact
+ * two-decimal text (`"1200.5"` → `"1200.50"`, `"0"` → `"0.00"`). The contract has already refused
+ * `""` and every malformed text, so there is no third case.
+ */
+const budgetForColumn = (budget: string | null): string | null => (budget === null ? null : normaliseEstimate(budget));
+
 export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): Promise<TripResult<TripDetail>> {
   try {
+    // An absent budget and an explicit `null` are the same on create: no budget, stored as NULL.
     const id = (await db.query<{ id: number }>(
-      `INSERT INTO trips (name, note, precision, start_text, end_text) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [body.name, body.note ?? null, body.precision, body.start, body.end])).rows[0].id;
+      `INSERT INTO trips (name, note, precision, start_text, end_text, budget) VALUES ($1, $2, $3, $4, $5, $6::numeric) RETURNING id`,
+      [body.name, body.note ?? null, body.precision, body.start, body.end, budgetForColumn(body.budget ?? null)])).rows[0].id;
     log.info('trip created', { count: 1 });
     return detailOrMissing(viewer, id);
   } catch (err) {
@@ -231,8 +249,8 @@ export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): P
  */
 export async function patchTrip(viewer: GiftViewer, id: number, body: TripPatchRequest): Promise<TripResult<TripDetail>> {
   const outcome = await inTransaction(async (client): Promise<TripResult<null>> => {
-    const cur = (await client.query<{ name: string; note: string | null; precision: TripPrecision; start_text: string; end_text: string }>(
-      'SELECT name, note, precision, start_text, end_text FROM trips WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    const cur = (await client.query<{ name: string; note: string | null; precision: TripPrecision; start_text: string; end_text: string; budget: string | null }>(
+      'SELECT name, note, precision, start_text, end_text, budget::text AS budget FROM trips WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!cur) return notFound();
     const precision = body.precision ?? cur.precision;
     const start = body.start ?? cur.start_text;
@@ -241,10 +259,15 @@ export async function patchTrip(viewer: GiftViewer, id: number, body: TripPatchR
     if (problem) return invalid(`${problem.field}: ${problem.message}`);
     const name = body.name ?? cur.name;
     const note = body.note === undefined ? cur.note : body.note;
+    // THREE STATES, decided here and not by SQL: absent keeps the stored budget, `null` clears it,
+    // a text sets it. A `COALESCE($7, budget)` would make "clear" impossible, and writing the request
+    // value unconditionally would null the budget on a rename, so the merged value is computed first
+    // and written whole, as the other fields are.
+    const budget = body.budget === undefined ? cur.budget : budgetForColumn(body.budget);
     try {
       await client.query(
-        `UPDATE trips SET name = $2, note = $3, precision = $4, start_text = $5, end_text = $6, updated_at = NOW() WHERE id = $1`,
-        [id, name, note, precision, start, end]);
+        `UPDATE trips SET name = $2, note = $3, precision = $4, start_text = $5, end_text = $6, budget = $7::numeric, updated_at = NOW() WHERE id = $1`,
+        [id, name, note, precision, start, end, budget]);
     } catch (err) {
       return fromPgError(err);
     }
@@ -313,22 +336,24 @@ export async function deleteLine(viewer: GiftViewer, tripId: number, lineId: num
 
 /**
  * The planned total of the trips that START in `year`, beside the Travel category's current annual
- * budget. The budget is the SUM over every qualifying `Travel` row (`UNIQUE (name, landscape)` allows
+ * budget. Each trip counts at its own budget when it has one, else at the sum of its lines (TR1c
+ * SPEC.md B6, `plannedForYear`). The lines are summed PER TRIP in a subquery before the join, so the
+ * trip row — and the budget on it — appears once, never once per line. The budget is the SUM over every qualifying `Travel` row (`UNIQUE (name, landscape)` allows
  * one per landscape), with `/budget`'s expense filters; no qualifying row is `null`, never `0.00`.
  * Read only: nothing here writes `budget_categories`.
  */
 export async function rollup(year: number): Promise<TripRollupResponse> {
-  const trips = await db.query<{ start_text: string; end_text: string; estimate: string }>(`
-    SELECT tr.start_text, tr.end_text, ${money('COALESCE(SUM(l.estimate), 0)')} AS estimate
-      FROM trips tr LEFT JOIN trip_lines l ON l.trip_id = tr.id
-     GROUP BY tr.id, tr.start_text, tr.end_text`);
-  const counted = trips.rows.filter((t) => rollupYearOf(t.start_text, t.end_text) === year);
-  const planned = sumMoney(counted.map((t) => t.estimate));
+  const trips = await db.query<{ start_text: string; end_text: string; budget: string | null; estimate: string }>(`
+    SELECT tr.start_text, tr.end_text, tr.budget::text AS budget, ${money('COALESCE(l.estimate, 0)')} AS estimate
+      FROM trips tr
+      LEFT JOIN (SELECT trip_id, SUM(estimate) AS estimate FROM trip_lines GROUP BY trip_id) l ON l.trip_id = tr.id`);
+  const { planned, tripCount } = plannedForYear(
+    trips.rows.map((t) => ({ start: t.start_text, end: t.end_text, budget: t.budget, estimate: t.estimate })), year);
   const budget = (await db.query<{ budget: string | null }>(`
     SELECT ${money('SUM(annual_budget)')} AS budget
       FROM budget_categories
      WHERE name = $1 AND exclude_from_budget = FALSE AND is_income = FALSE`, [TRAVEL_CATEGORY_NAME])).rows[0].budget;
-  return { year, planned, tripCount: counted.length, budget, gap: gapOf(budget, planned) };
+  return { year, planned, tripCount, budget, gap: gapOf(budget, planned) };
 }
 
 // ─── Candidates ─────────────────────────────────────────────────────────────────────────────────

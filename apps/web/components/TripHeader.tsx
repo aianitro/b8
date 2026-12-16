@@ -1,7 +1,8 @@
 'use client';
 
 // Trips (TR1a) — the head of /trips/[id]: the trip's name, period and note, an Edit that opens the
-// trip form, and Delete BEHIND A CONFIRMATION (a trip holds planning nobody can rebuild, so one tap
+// trip form (the budget too, since TR1c: it opens with the stored budget, and an emptied field
+// clears it), and Delete BEHIND A CONFIRMATION (a trip holds planning nobody can rebuild, so one tap
 // never deletes it). Deleting a trip removes its lines and releases its charges; the ledger rows
 // themselves stay exactly as they were, which the confirmation says.
 
@@ -10,7 +11,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import type { TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
-import TripForm from './TripForm';
+import TripForm, { budgetForRequest } from './TripForm';
 
 export default function TripHeader({ trip }: { trip: TripDetail }) {
   const router = useRouter();
@@ -37,11 +38,14 @@ export default function TripHeader({ trip }: { trip: TripDetail }) {
       {editing ? (
         <div className="mt-3">
           <TripForm
-            initial={{ name: trip.name, note: trip.note ?? '', precision: trip.precision, start: trip.start, end: trip.end }}
+            initial={{ name: trip.name, note: trip.note ?? '', precision: trip.precision, start: trip.start, end: trip.end, budget: trip.budget ?? '' }}
             submitLabel="Save trip"
             onCancel={() => setEditing(false)}
             onSubmit={async (v) => {
-              await tripRequest('PATCH', `/api/v1/trips/${trip.id}`, { name: v.name, note: v.note, precision: v.precision, start: v.start, end: v.end });
+              // The budget always travels: an emptied field sends `null`, which clears a stored budget.
+              await tripRequest('PATCH', `/api/v1/trips/${trip.id}`, {
+                name: v.name, note: v.note, precision: v.precision, start: v.start, end: v.end, budget: budgetForRequest(v.budget),
+              });
               setEditing(false);
               router.refresh();
             }}

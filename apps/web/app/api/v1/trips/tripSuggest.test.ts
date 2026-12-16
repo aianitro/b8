@@ -568,7 +568,7 @@ describe('trip suggestions (TR1b)', () => {
     }
     // The list rows carry exactly TR1a's keys and no word "suggest".
     const SUMMARY_KEYS = ['actual', 'chargeCount', 'difference', 'end', 'estimate', 'id', 'lineCount', 'name', 'note', 'periodEnd', 'periodLabel',
-      'periodStart', 'precision', 'spansTwoYears', 'start', 'tab'].sort();
+      'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', 'budget', 'budgetDifference'].sort();
     for (const tab of ['upcoming', 'past']) {
       const r = await api.list(tab);
       const trips = apiSuccessResponseSchema(TripListResponseSchema).parse(r.body).data.trips;

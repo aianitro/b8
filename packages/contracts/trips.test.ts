@@ -68,6 +68,8 @@ const core = {
   actual: '60.00',
   difference: '440.00',
   chargeCount: 2,
+  budget: null,
+  budgetDifference: null,
 };
 const summary = { ...core, lineCount: 1 };
 const detail = {
@@ -119,8 +121,7 @@ describe('T1A-C1 trip create body and periods', () => {
     expect(TripCreateRequestSchema.safeParse({ ...year, start: '2000', end: '2100' }).success).toBe(true);
   });
 
-  it('refuses a trip-level budget and any other stray key', () => {
-    expect(TripCreateRequestSchema.safeParse({ ...day, budget: '100.00' }).success).toBe(false);
+  it('refuses an estimate and any other stray key (a budget is accepted since TR1c, see T1C-C1)', () => {
     expect(TripCreateRequestSchema.safeParse({ ...day, estimate: '100.00' }).success).toBe(false);
   });
 
@@ -151,7 +152,6 @@ describe('T1A-C1 trip create body and periods', () => {
     expect(TripPatchRequestSchema.safeParse({ precision: 'month' }).success).toBe(false);
     expect(TripPatchRequestSchema.safeParse({ precision: 'month', start: '2027-04-01', end: '2027-04-09' }).success).toBe(false);
     expect(TripPatchRequestSchema.safeParse({ precision: 'month', start: '2027-04', end: '2027-05' }).success).toBe(true);
-    expect(TripPatchRequestSchema.safeParse({ budget: '1.00' }).success).toBe(false);
   });
 
   it('path ids: a positive int4 with no sign, fraction or leading zero', () => {
@@ -257,7 +257,6 @@ describe('T1A-C4 strict response schemas', () => {
   });
 
   it('refuses an extra key on a trip, a line and a charge', () => {
-    expect(TripSummarySchema.safeParse({ ...summary, budget: '100.00' }).success).toBe(false);
     expect(TripDetailSchema.safeParse({ ...detail, plaid_raw: {} }).success).toBe(false);
     expect(TripLineSchema.safeParse({ ...line, extra: 1 }).success).toBe(false);
     expect(TripChargeSchema.safeParse({ ...charge, accountNumber: '0000' }).success).toBe(false);
@@ -435,5 +434,139 @@ describe('T1B-C4 TR1a shapes are unchanged', () => {
     const cand = (n: number) => Array.from({ length: n }, (_, i) => ({ ...sugg, transactionId: i + 1 }));
     expect(TripCandidatesResponseSchema.safeParse({ candidates: cand(100) }).success).toBe(true);
     expect(TripCandidatesResponseSchema.safeParse({ candidates: cand(101) }).success).toBe(false);
+  });
+});
+
+// TR1c contract cases T1C-C1 to T1C-C4 (plan/tasks/TR1c-trip-budget/SPEC.md, "Named test cases").
+// The comma-grouped text is built at runtime, never a literal (TR1a A0.1).
+const groupedBudget = ['1', '200'].join(',');
+const badBudgets: Array<[string, unknown]> = [
+  ['empty', ''],
+  ['leading space', ' 5'],
+  ['trailing space', '5 '],
+  ['leading plus', '+5'],
+  ['negative', '-1'],
+  ['negative zero', '-0'],
+  ['exponent', '1e3'],
+  ['comma-grouped (built at runtime)', groupedBudget],
+  ['three decimals', '1.005'],
+  ['eleven whole digits', '12345678901'],
+  ['a JSON number', 5],
+  ['a JSON boolean', false],
+];
+
+describe('T1C-C1 create budget', () => {
+  it('parses absent, null and every accepted text', () => {
+    expect(TripCreateRequestSchema.safeParse(day).success).toBe(true);
+    for (const budget of [null, '0', '0.00', '1200', '1200.5', '1200.50', '9999999999.99']) {
+      expect(TripCreateRequestSchema.safeParse({ ...day, budget }).success).toBe(true);
+    }
+  });
+
+  it('keeps null as null and absent as absent (no budget is never zero)', () => {
+    expect(TripCreateRequestSchema.parse({ ...day, budget: null }).budget).toBeNull();
+    expect(TripCreateRequestSchema.parse(day).budget).toBeUndefined();
+    expect(TripCreateRequestSchema.parse({ ...day, budget: '0' }).budget).toBe('0');
+  });
+
+  it.each(badBudgets)('refuses %s', (_label, budget) => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, budget }).success).toBe(false);
+  });
+});
+
+describe('T1C-C2 patch budget', () => {
+  it('a budget of null is a real change, and so is zero', () => {
+    expect(TripPatchRequestSchema.safeParse({ budget: null }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ budget: '0' }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ budget: '5', name: 'x' }).success).toBe(true);
+  });
+
+  it('an empty patch, or one whose only key is undefined, still has nothing to change', () => {
+    expect(TripPatchRequestSchema.safeParse({}).success).toBe(false);
+    expect(TripPatchRequestSchema.safeParse({ budget: undefined }).success).toBe(false);
+  });
+
+  it.each(badBudgets)('refuses %s', (_label, budget) => {
+    expect(TripPatchRequestSchema.safeParse({ budget }).success).toBe(false);
+  });
+
+  it('a precision change still needs both ends with a budget present', () => {
+    expect(TripPatchRequestSchema.safeParse({ budget: '5', precision: 'month' }).success).toBe(false);
+    expect(
+      TripPatchRequestSchema.safeParse({ budget: '5', precision: 'month', start: '2027-04', end: '2027-05' }).success,
+    ).toBe(true);
+  });
+});
+
+describe('T1C-C3 response shape', () => {
+  const withBudget = (budget: unknown, budgetDifference: unknown) => ({ ...core, budget, budgetDifference });
+  const sum = (b: unknown, d: unknown) => ({ ...withBudget(b, d), lineCount: 1 });
+  const det = (b: unknown, d: unknown) => ({ ...detail, ...withBudget(b, d) });
+
+  it('parses null and null, a set budget, and a zero budget with a negative difference', () => {
+    for (const [b, d] of [
+      [null, null],
+      ['300.00', '180.00'],
+      ['0.00', '-10.00'],
+    ]) {
+      expect(TripSummarySchema.safeParse(sum(b, d)).success).toBe(true);
+      expect(TripDetailSchema.safeParse(det(b, d)).success).toBe(true);
+    }
+  });
+
+  it('refuses a missing budget key and a missing budgetDifference key', () => {
+    for (const key of ['budget', 'budgetDifference']) {
+      const s: Record<string, unknown> = { ...summary };
+      delete s[key];
+      const d: Record<string, unknown> = { ...detail };
+      delete d[key];
+      expect(TripSummarySchema.safeParse(s).success).toBe(false);
+      expect(TripDetailSchema.safeParse(d).success).toBe(false);
+    }
+  });
+
+  it('refuses a negative, one-decimal, whole or numeric budget', () => {
+    for (const bad of ['-1.00', '5', '5.0', 5, '-0.00']) {
+      expect(TripSummarySchema.safeParse(sum(bad, '1.00')).success).toBe(false);
+      expect(TripDetailSchema.safeParse(det(bad, '1.00')).success).toBe(false);
+    }
+  });
+
+  it('refuses a budgetDifference that is not two-decimal text or is negative zero', () => {
+    for (const bad of ['5', 5, '-0.00']) {
+      expect(TripSummarySchema.safeParse(sum('10.00', bad)).success).toBe(false);
+    }
+  });
+
+  it('budget and budgetDifference are null together', () => {
+    expect(TripSummarySchema.safeParse(sum(null, '1.00')).success).toBe(false);
+    expect(TripSummarySchema.safeParse(sum('1.00', null)).success).toBe(false);
+    expect(TripDetailSchema.safeParse(det(null, '1.00')).success).toBe(false);
+    expect(TripDetailSchema.safeParse(det('1.00', null)).success).toBe(false);
+  });
+
+  it('still refuses an extra key', () => {
+    expect(TripSummarySchema.safeParse({ ...sum('10.00', '5.00'), budgetLeft: '5.00' }).success).toBe(false);
+    expect(TripDetailSchema.safeParse({ ...det('10.00', '5.00'), budgetLeft: '5.00' }).success).toBe(false);
+  });
+});
+
+describe('T1C-C4 nothing else moved', () => {
+  it('the roll-up response has exactly its five keys and refuses an extra', () => {
+    const ok = { year: 2098, planned: '750.50', tripCount: 3, budget: '2000.00', gap: '1249.50' };
+    expect(TripRollupResponseSchema.safeParse(ok).success).toBe(true);
+    expect(Object.keys(ok)).toEqual(['year', 'planned', 'tripCount', 'budget', 'gap']);
+    expect(TripRollupResponseSchema.safeParse({ ...ok, budgetedTrips: 1 }).success).toBe(false);
+  });
+
+  it('create and patch still refuse an estimate key and an unknown key', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, estimate: '100.00' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, unknown: 1 }).success).toBe(false);
+    expect(TripPatchRequestSchema.safeParse({ estimate: '100.00' }).success).toBe(false);
+  });
+
+  it('the suggestions response and a candidate still refuse a budget key', () => {
+    expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, budget: '1.00' }).success).toBe(false);
+    expect(TripCandidatesResponseSchema.safeParse({ candidates: [{ ...sugg, budget: '1.00' }] }).success).toBe(false);
   });
 });
