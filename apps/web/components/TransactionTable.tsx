@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useTransition } from 'react';
+import { useState, useEffect, useRef, useTransition, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Trash2, Eye, EyeOff, Copy, Flag, X } from 'lucide-react';
 import CategorySelect from './CategorySelect';
@@ -11,6 +11,7 @@ import ReceiptMark from './ReceiptMark';
 import GiftHoldMark from './GiftHoldMark';
 import type { GiftHold } from '@/lib/giftReadPath';
 import TransferLinkButton from './TransferLinkButton';
+import { tripInitial, type TripBadgeRef } from '@/lib/domain/tripBadge';
 import { detailLine, enrichmentDetail } from '@/lib/enrichedDisplay';
 import { useVisibleViewport } from '@/lib/useVisibleViewport';
 
@@ -53,6 +54,12 @@ type TxRow = {
    * ask, which reads as no mark.
    */
   gift_hold?: GiftHold;
+  /**
+   * The trip this row is linked to (TR1g). /transactions always sends the key, `null` when there is
+   * no link or the row is gift-masked for the viewer; the other pages that reuse this table do not
+   * send it at all. Absent and `null` both render no badge.
+   */
+  trip?: TripBadgeRef | null;
 };
 
 type PropertyOption = { id: number; nickname: string };
@@ -92,6 +99,68 @@ const UNDO_WINDOW_MS = 5000;
 const ROW_ICON_HIT = 'p-2 sm:p-0';
 
 type BulkUndo = { prevById: Map<number, string | null>; category: string | null; count: number };
+
+/**
+ * The trip badge (TR1g): the trip name's first character in a small fixed box, linking to the trip,
+ * laid over the bottom-right corner of the row's merchant mark like a badge on an avatar.
+ *
+ * SAME FAMILY AS `ReceiptMark` AND `GiftHoldMark` — muted slate, the palette of this table, because
+ * a link to a trip is a fact about the row and not a warning. One style for every trip: no colour or
+ * icon per trip. The visible character is `tripInitial`'s, never `name[0]`, which splits an emoji or
+ * drops a combining accent (see `lib/domain/tripBadge.ts`). The white ring separates it from a logo
+ * image underneath, which can be any colour. One step darker than the mark (slate-200 on slate-100)
+ * because a merchant with no logo shows its own initial in a slate-100 box, and two letters in the
+ * same grey read as one mark.
+ *
+ * NAMED TWICE, like the marks: `aria-label` is what a screen reader and a phone get, `title` is the
+ * desktop tooltip. Both carry the full name, which React escapes as an attribute and as text, so a
+ * trip called `<b>` is shown as those three characters and never parsed as markup.
+ *
+ * A 16 px box with a 24 px hit area. The extra is an absolutely positioned pseudo-element
+ * (`before:-inset-1`), so the target grows without anything else moving. A plain `<a>`, as the
+ * account link in this row is, so a page of linked rows does not prefetch every trip it mentions.
+ *
+ * WHERE THE CORNER IS. `MerchantMark` is `size-7` (28 px) at every width and is the button's first
+ * child, at its left edge (preflight zeroes a button's padding), centred vertically by the button's
+ * `items-center`. Its right edge is therefore 28 px from the left, and its bottom edge 14 px below
+ * the middle of the button. The badge overhangs both by 4 px: left 28 − 16 + 4 = 16 px (`left-4`),
+ * top 50% + 14 − 16 + 4 = 50% + 2 px. Measured from the middle rather than the top because the
+ * button grows when the name block has a detail line or a note under it, and the mark stays centred.
+ */
+function TripBadge({ trip }: { trip: TripBadgeRef }) {
+  return (
+    <a
+      href={`/trips/${trip.id}`}
+      aria-label={trip.name}
+      title={trip.name}
+      className="absolute left-4 top-[calc(50%+2px)] inline-flex size-4 items-center justify-center rounded bg-slate-200 text-[10px] font-semibold leading-none text-slate-600 ring-2 ring-white transition-colors before:absolute before:-inset-1 before:content-[''] hover:bg-slate-300 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-blue-500"
+    >
+      {tripInitial(trip.name)}
+    </a>
+  );
+}
+
+/**
+ * The merchant cell's content with its trip badge on the merchant mark's corner. No trip (a `null`
+ * key, or a page that never sends one) returns the children untouched, so an unlinked row's markup
+ * is byte-identical to what it was before the badge existed.
+ *
+ * TAKES NO SPACE. The badge is absolutely positioned against a `relative` wrapper whose only in-flow
+ * child is the sheet's button, so a linked row's merchant cell lays out exactly like an unlinked
+ * row's: the name has the full column width to fit on one line. (A first version put the badge
+ * beside the name on a flex line; it took about 22 px from the Merchant column and wrapped names that
+ * fit on the unlinked rows.) The button is display `flex`, so it is block-level either way, and
+ * wrapping it in a block `div` moves nothing.
+ */
+function TripBadgeCorner({ trip, children }: { trip: TripBadgeRef | null | undefined; children: ReactNode }) {
+  if (!trip) return <>{children}</>;
+  return (
+    <div className="relative">
+      {children}
+      <TripBadge trip={trip} />
+    </div>
+  );
+}
 
 function DeleteButton({ transactionId }: { transactionId: number }) {
   const [confirming, setConfirming] = useState(false);
@@ -820,47 +889,55 @@ export default function TransactionTable({ transactions, categories, accounts, p
                       nothing. The cell starts at the same x on every row, and the mark is a fixed
                       box, so the name after it does too. */}
                   <td className="col-start-2 col-span-2 row-start-2 min-w-0 sm:table-cell sm:px-4 sm:py-3.5">
-                    {/* The mark and name open the detail sheet; the rest of the row keeps its controls. */}
-                    <TransactionDetailButton transactionId={t.id} className="flex items-center gap-2.5" categories={categories} suggested={suggestions[t.id]?.category}>
-                      <MerchantMark logoUrl={t.logo_url} title={t.merchant_name ?? t.name} />
-                      <div className="min-w-0">
-                        <span className="detail-title font-medium text-slate-800 transition-colors">
-                          {t.merchant_name ?? t.name ?? <span className="text-slate-300">—</span>}
-                        </span>
-                        {/* The giver's mark comes first: it is the reason the row looks unlike
-                            what the other person sees. Absent key, no element — so a row with no
-                            hold renders exactly what it rendered before the mark existed. */}
-                        {t.gift_hold && <GiftHoldMark hold={t.gift_hold} />}
-                        {t.has_receipt && <ReceiptMark />}
-                        {t.name && t.merchant_name && t.name !== t.merchant_name && (
-                          <div className="hidden sm:block text-xs text-slate-400 mt-0.5">{t.name}</div>
-                        )}
-                        {/* Shown on a phone too, unlike the raw name above: it is the only place
-                            these two facts appear, and there is no hover to reveal them. Wraps
-                            ANYWHERE rather than at word breaks only: in the desktop table's auto
-                            layout only `anywhere` lowers a cell's minimum width, so one very long
-                            city name cannot widen the Merchant column for every row. */}
-                        {detail !== null && <div className="text-xs text-slate-400 mt-0.5 wrap-anywhere">{detail}</div>}
-                        {/* THE NOTE, ON THE ROW. It used to live only in the flag's `title`,
-                            which is a tooltip, which is a hover — and the phone this feature is
-                            used from has no hover. The one thing the owner wrote by hand about
-                            this transaction was the one thing the installed app could not show.
-                            Shown for EVERY row with a note, not only flagged ones: a note is
-                            not a flag, and the detail sheet now writes one without flagging.
-                            Amber when the row is also flagged, the colour the flag beside it
-                            uses; slate otherwise. `wrap-anywhere` for the Merchant column. */}
-                        {t.note && (
-                          // ONE LINE IN THE TABLE, all of it on a phone. The desktop Merchant
-                          // column is narrow enough that a note ran to three lines and dragged
-                          // the row's height with it; there the flag's tooltip still holds the
-                          // whole thing, so an ellipsis loses nothing. On a phone there is no
-                          // tooltip and the cell is the full width of the card, so it wraps.
-                          <div className={`text-xs mt-0.5 wrap-anywhere sm:line-clamp-1 ${t.watched_at !== null ? 'text-amber-600' : 'text-slate-500'}`} title={t.note}>
-                            {t.note}
-                          </div>
-                        )}
-                      </div>
-                    </TransactionDetailButton>
+                    {/* The mark and name open the detail sheet; the rest of the row keeps its controls.
+                        A linked row wraps the button in a positioned box and lays its trip badge
+                        over the merchant mark's corner, taking no width; an unlinked row renders
+                        the button alone, exactly the markup it had before the badge existed.
+                        The badge is the button's SIBLING, never its child: it
+                        is a link, a link inside a button is invalid HTML, and a click on it
+                        would bubble to the button and open the sheet instead of the trip. */}
+                    <TripBadgeCorner trip={t.trip}>
+                      <TransactionDetailButton transactionId={t.id} className="flex items-center gap-2.5" categories={categories} suggested={suggestions[t.id]?.category}>
+                        <MerchantMark logoUrl={t.logo_url} title={t.merchant_name ?? t.name} />
+                        <div className="min-w-0">
+                          <span className="detail-title font-medium text-slate-800 transition-colors">
+                            {t.merchant_name ?? t.name ?? <span className="text-slate-300">—</span>}
+                          </span>
+                          {/* The giver's mark comes first: it is the reason the row looks unlike
+                              what the other person sees. Absent key, no element — so a row with no
+                              hold renders exactly what it rendered before the mark existed. */}
+                          {t.gift_hold && <GiftHoldMark hold={t.gift_hold} />}
+                          {t.has_receipt && <ReceiptMark />}
+                          {t.name && t.merchant_name && t.name !== t.merchant_name && (
+                            <div className="hidden sm:block text-xs text-slate-400 mt-0.5">{t.name}</div>
+                          )}
+                          {/* Shown on a phone too, unlike the raw name above: it is the only place
+                              these two facts appear, and there is no hover to reveal them. Wraps
+                              ANYWHERE rather than at word breaks only: in the desktop table's auto
+                              layout only `anywhere` lowers a cell's minimum width, so one very long
+                              city name cannot widen the Merchant column for every row. */}
+                          {detail !== null && <div className="text-xs text-slate-400 mt-0.5 wrap-anywhere">{detail}</div>}
+                          {/* THE NOTE, ON THE ROW. It used to live only in the flag's `title`,
+                              which is a tooltip, which is a hover — and the phone this feature is
+                              used from has no hover. The one thing the owner wrote by hand about
+                              this transaction was the one thing the installed app could not show.
+                              Shown for EVERY row with a note, not only flagged ones: a note is
+                              not a flag, and the detail sheet now writes one without flagging.
+                              Amber when the row is also flagged, the colour the flag beside it
+                              uses; slate otherwise. `wrap-anywhere` for the Merchant column. */}
+                          {t.note && (
+                            // ONE LINE IN THE TABLE, all of it on a phone. The desktop Merchant
+                            // column is narrow enough that a note ran to three lines and dragged
+                            // the row's height with it; there the flag's tooltip still holds the
+                            // whole thing, so an ellipsis loses nothing. On a phone there is no
+                            // tooltip and the cell is the full width of the card, so it wraps.
+                            <div className={`text-xs mt-0.5 wrap-anywhere sm:line-clamp-1 ${t.watched_at !== null ? 'text-amber-600' : 'text-slate-500'}`} title={t.note}>
+                              {t.note}
+                            </div>
+                          )}
+                        </div>
+                      </TransactionDetailButton>
+                    </TripBadgeCorner>
                   </td>
                   <td className="col-start-2 col-span-2 row-start-3 min-w-0 sm:table-cell sm:px-4 sm:py-3.5">
                     <div className="flex flex-wrap items-center gap-1.5">

@@ -11,6 +11,7 @@ import TransactionFilter from '@/components/TransactionFilter';
 import TransactionTable from '@/components/TransactionTable';
 import { giftHoldSql, visibleTransactions, type GiftHold, type GiftViewer } from '@/lib/giftReadPath';
 import { pageViewer } from '@/lib/giftViewer';
+import { tripBadgeSql, type TripBadgeRef } from '@/lib/transactionTripBadge';
 
 type GroupPeer = { account_name: string; amount: string };
 
@@ -35,6 +36,12 @@ type TxRow = Transaction & {
    * a row with no hold reaches the table with no `gift_hold` key at all — see the note there.
    */
   gift_hold?: GiftHold;
+  /**
+   * The trip this row is linked to (TR1g), for the badge beside the merchant. ALWAYS PRESENT, unlike
+   * `gift_hold`: `null` on a row with no link and `null` on a row gift-masked for this viewer, the
+   * same value in both cases, so the key itself says nothing about gifts. See `tripBadgeSql`.
+   */
+  trip: TripBadgeRef | null;
 };
 
 type AccountOption = { id: string; name: string; landscape: string };
@@ -182,7 +189,11 @@ async function getData(
               -- — the masking's own clock, in the masking's own statement. NULL for everyone else,
               -- who is therefore never sent the name. Last in the list, so removing it below leaves
               -- every other key where it was.
-              ${giftHoldSql('t', viewer)} AS gift_hold
+              ${giftHoldSql('t', viewer)} AS gift_hold,
+              -- The linked trip for the row's badge (TR1g): a scalar subquery over the masked relation,
+              -- so a masked row selects NULL here and the trip's id and name never reach the payload.
+              -- Never removed below, unlike gift_hold, which getData still moves to the end.
+              ${tripBadgeSql('t')} AS trip
        FROM ${rowsSource} t
        JOIN accounts a ON a.id = t.account_id
        WHERE 1=1 AND a.track_transactions = TRUE ${where} ORDER BY t.date DESC, t.id DESC`,

@@ -128,6 +128,7 @@ the item that justified it.
 | TR1d-trip-month-field | outside §5 ([GATES.md](tasks/TR1d-trip-month-field/GATES.md)) | **MERGED** 2026-12-15 — tweak lane, review clean; a month trip is one Month field (month list + year), end opt-in | TR1c (merged) | none |
 | TR1e-suggestion-detail | outside §5 ([GATES.md](tasks/TR1e-suggestion-detail/GATES.md)) | **MERGED** 2026-12-15 — tweak lane, review clean; a suggested charge's merchant opens the transaction detail sheet | TR1b (merged) | none |
 | TR1f-line-name-optional | outside §5 ([GATES.md](tasks/TR1f-line-name-optional/GATES.md)) | **MERGED** 2026-12-15 — tweak lane, review clean; a planned item's name is optional, a blank name is its kind | TR1a (merged) | none |
+| TR1g-trip-badge | outside §5 ([ITEM.md](tasks/TR1g-trip-badge/ITEM.md)) | **G4** 2026-12-15 (G0 ✅ G1 n/a G2 ✅ (A1) G3 skipped (Light) G4 ✅) — Light tier; trip initial badge on the merchant logo corner of linked /transactions rows, links to the trip | TR1a (merged) | none |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.
