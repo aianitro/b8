@@ -56,6 +56,7 @@ import { GET as receiptImage } from '../receipts/[id]/image/route';
 import { GET as receiptCandidates } from '../receipts/[id]/candidates/route';
 import { GET as tripDetail } from '../trips/[id]/route';
 import { GET as tripCandidates } from '../trips/[id]/candidates/route';
+import { GET as tripSuggestions } from '../trips/[id]/suggestions/route';
 import { POST as postRule } from '../rules/route';
 import { POST as applyRules } from '../rules/apply/route';
 import RulesPage from '../../../rules/page';
@@ -224,6 +225,10 @@ describe('attach links exactly as the sync does', () => {
     const trip = (await db.query<{ id: number }>(
       `INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQ41B Attach Trip', 'month', '2099-04', '2099-04') RETURNING id`)).rows[0].id;
     await db.query('INSERT INTO trip_charges (trip_id, line_id, transaction_id) VALUES ($1, NULL, $2)', [trip, ra]);
+    // TR1b: a year trip from 2000 to 2100, whose suggestion window holds any fixture date, for the
+    // suggestions probe (named ZQ41B…, so `clearOwn` removes it too).
+    const wide = (await db.query<{ id: number }>(
+      `INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQ41B Attach Wide Trip', 'year', '2000', '2100') RETURNING id`)).rows[0].id;
     const probes: Record<string, (who: Who) => Promise<Response>> = {
       'app/api/v1/overview/route.ts': (who) => overview(req('/api/v1/overview', who)),
       'app/api/v1/transactions/route.ts': (who) => drill(req(`/api/v1/transactions?category=${encodeURIComponent(GIFT_CATEGORY)}&month=${month}`, who)),
@@ -238,6 +243,7 @@ describe('attach links exactly as the sync does', () => {
       'app/api/v1/receipts/[id]/candidates/route.ts': (who) => receiptCandidates(req(`/api/v1/receipts/${recipientWaiting}/candidates`, who), params(recipientWaiting)),
       'app/api/v1/trips/[id]/route.ts': (who) => tripDetail(req(`/api/v1/trips/${trip}`, who), params(trip)),
       'app/api/v1/trips/[id]/candidates/route.ts': (who) => tripCandidates(req(`/api/v1/trips/${trip}/candidates`, who), params(trip)),
+      'app/api/v1/trips/[id]/suggestions/route.ts': (who) => tripSuggestions(req(`/api/v1/trips/${wide}/suggestions`, who), params(wide)),
     };
     const textGets: string[] = [];
     for (const route of ROUTES.filter((x) => x.classes.includes('text-bearing'))) {

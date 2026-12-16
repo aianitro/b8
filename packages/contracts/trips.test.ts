@@ -9,9 +9,15 @@ import {
   TRIP_LINE_KINDS,
   TRIP_MAX_LINES,
   TRIP_PICKER_OPTIONS_CAP,
+  TRIP_SUGGESTIONS_CAP,
+  TRIP_SUGGESTION_DAYS_AFTER,
+  TRIP_SUGGESTION_MONTHS_BEFORE,
+  TripCandidatesResponseSchema,
   TripChargeSchema,
   TripCreateRequestSchema,
   TripDetailSchema,
+  TripDismissalResponseSchema,
+  TripSuggestionsResponseSchema,
   TripIdSchema,
   TripLineCreateRequestSchema,
   TripLinePatchRequestSchema,
@@ -309,5 +315,125 @@ describe('T1A-C5 exported caps and the Travel name', () => {
 
   it('the Travel category name is the exact string Travel', () => {
     expect(TRAVEL_CATEGORY_NAME).toBe('Travel');
+  });
+});
+
+// TR1b contract cases T1B-C1 to T1B-C4 (plan/tasks/TR1b-trips-suggest/SPEC.md, "Named test cases").
+const sugg = {
+  transactionId: 11,
+  date: '2093-06-05',
+  amount: '-40.00',
+  merchant: 'ZQ1B Trip merchant',
+  mappedCategory: 'Travel',
+};
+const suggestionsBody = {
+  windowFrom: '2092-06-10',
+  windowTo: '2093-06-19',
+  total: 0,
+  suggestions: [] as unknown[],
+  dismissed: [] as unknown[],
+};
+const manySuggestions = (n: number) => Array.from({ length: n }, (_, i) => ({ ...sugg, transactionId: i + 1 }));
+
+describe('T1B-C1 suggestions response', () => {
+  it('parses empty lists with total 0, and 25 items with total 30', () => {
+    expect(TripSuggestionsResponseSchema.safeParse(suggestionsBody).success).toBe(true);
+    const full = { ...suggestionsBody, total: 30, suggestions: manySuggestions(25), dismissed: manySuggestions(25) };
+    expect(TripSuggestionsResponseSchema.safeParse(full).success).toBe(true);
+  });
+
+  it('refuses an extra key at the top level and on an item', () => {
+    expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, suggestionCount: 1 }).success).toBe(false);
+    expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, plaidRaw: {} }).success).toBe(false);
+    const item = { ...suggestionsBody, total: 1, suggestions: [{ ...sugg, plaidRaw: {} }] };
+    expect(TripSuggestionsResponseSchema.safeParse(item).success).toBe(false);
+    const dis = { ...suggestionsBody, dismissed: [{ ...sugg, suggestionCount: 1 }] };
+    expect(TripSuggestionsResponseSchema.safeParse(dis).success).toBe(false);
+  });
+
+  it('refuses a window end that is not YYYY-MM-DD', () => {
+    for (const bad of ['2092-06', '2092', '06/10/2092', '2092-6-10', '', null, 20920610]) {
+      expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, windowFrom: bad }).success).toBe(false);
+      expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, windowTo: bad }).success).toBe(false);
+    }
+  });
+
+  it('refuses a negative, fractional, text or missing total', () => {
+    for (const bad of [-1, 1.5, '3', null]) {
+      expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, total: bad }).success).toBe(false);
+    }
+    const rest: Record<string, unknown> = { ...suggestionsBody };
+    delete rest.total;
+    expect(TripSuggestionsResponseSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it('refuses a list of 26, a null list and a missing list', () => {
+    expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, suggestions: manySuggestions(26) }).success).toBe(false);
+    expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, dismissed: manySuggestions(26) }).success).toBe(false);
+    expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, suggestions: null }).success).toBe(false);
+    expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, dismissed: null }).success).toBe(false);
+    const rest: Record<string, unknown> = { ...suggestionsBody };
+    delete rest.dismissed;
+    expect(TripSuggestionsResponseSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it('refuses an item amount that is not two-decimal text', () => {
+    for (const bad of ['40', '40.0', '40.000', 40, null, '-0.00']) {
+      const body = { ...suggestionsBody, total: 1, suggestions: [{ ...sugg, amount: bad }] };
+      expect(TripSuggestionsResponseSchema.safeParse(body).success).toBe(false);
+    }
+  });
+});
+
+describe('T1B-C2 dismissal response', () => {
+  const ok = { tripId: 3, transactionId: 11, dismissed: true };
+
+  it('parses dismissed true and false', () => {
+    expect(TripDismissalResponseSchema.safeParse(ok).success).toBe(true);
+    expect(TripDismissalResponseSchema.safeParse({ ...ok, dismissed: false }).success).toBe(true);
+  });
+
+  it('refuses a missing field', () => {
+    for (const key of ['tripId', 'transactionId', 'dismissed']) {
+      const rest: Record<string, unknown> = { ...ok };
+      delete rest[key];
+      expect(TripDismissalResponseSchema.safeParse(rest).success).toBe(false);
+    }
+  });
+
+  it('refuses a non-boolean dismissed, a zero or non-integer id and an extra key', () => {
+    for (const bad of ['true', 1, 0, null]) {
+      expect(TripDismissalResponseSchema.safeParse({ ...ok, dismissed: bad }).success).toBe(false);
+    }
+    for (const bad of [0, -1, 1.5, '3']) {
+      expect(TripDismissalResponseSchema.safeParse({ ...ok, tripId: bad }).success).toBe(false);
+      expect(TripDismissalResponseSchema.safeParse({ ...ok, transactionId: bad }).success).toBe(false);
+    }
+    expect(TripDismissalResponseSchema.safeParse({ ...ok, link: null }).success).toBe(false);
+  });
+});
+
+describe('T1B-C3 suggestion constants', () => {
+  it('are 25, 12 and 7, and the TR1a caps are unchanged', () => {
+    expect(TRIP_SUGGESTIONS_CAP).toBe(25);
+    expect(TRIP_SUGGESTION_MONTHS_BEFORE).toBe(12);
+    expect(TRIP_SUGGESTION_DAYS_AFTER).toBe(7);
+    expect(TRIP_CANDIDATES_CAP).toBe(100);
+    expect(TRIP_PICKER_OPTIONS_CAP).toBe(200);
+  });
+});
+
+describe('T1B-C4 TR1a shapes are unchanged', () => {
+  it('a trip summary refuses a suggestionCount key and a detail refuses a suggestions key', () => {
+    expect(TripSummarySchema.safeParse({ ...summary, suggestionCount: 2 }).success).toBe(false);
+    expect(TripDetailSchema.safeParse({ ...detail, suggestions: [] }).success).toBe(false);
+    expect(TripSummarySchema.safeParse(summary).success).toBe(true);
+    expect(TripDetailSchema.safeParse(detail).success).toBe(true);
+  });
+
+  it('the candidates response still holds 100 and refuses 101', () => {
+    const cand = (n: number) => Array.from({ length: n }, (_, i) => ({ ...sugg, transactionId: i + 1 }));
+    expect(TripCandidatesResponseSchema.safeParse({ candidates: cand(100) }).success).toBe(true);
+    expect(TripCandidatesResponseSchema.safeParse({ candidates: cand(101) }).success).toBe(false);
   });
 });

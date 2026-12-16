@@ -162,6 +162,12 @@ export const ROUTES: Surface[] = [
   { file: 'app/api/v1/trips/[id]/candidates/route.ts', classes: ['text-bearing'], scenario: 'X1' },
   { file: 'app/api/v1/trips/[id]/lines/route.ts', classes: ['text-bearing'], scenario: 'X1' },
   { file: 'app/api/v1/trips/[id]/lines/[lineId]/route.ts', classes: ['text-bearing'], scenario: 'X1' },
+  // TR1b. The suggestions carry ledger labels read through `visibleTransactions(viewer)` (the same item
+  // shape as the candidates), swept by X1 and C1 as every viewer and by H27 over HTTP. The dismissal
+  // routes answer ids and a boolean only and write `trip_dismissals` alone, never a transactions column
+  // (the `transactions/[id]/trip` precedent); a masked row is the same 404 as a missing one (H27 probe 4).
+  { file: 'app/api/v1/trips/[id]/suggestions/route.ts', classes: ['text-bearing'], scenario: 'X1' },
+  { file: 'app/api/v1/trips/[id]/dismissals/[transactionId]/route.ts', classes: ['numeric-only'] },
 ];
 
 export const PAGES: Surface[] = [

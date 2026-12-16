@@ -395,6 +395,46 @@ export const TripCandidatesResponseSchema = z.strictObject({
 });
 export type TripCandidatesResponse = z.infer<typeof TripCandidatesResponseSchema>;
 
+// ─── Suggestions and dismissals (TR1b) ───────────────────────────────────────────────────────
+//
+//   GET    /trips/[id]/suggestions                    —  → TripSuggestionsResponseSchema
+//   PUT    /trips/[id]/dismissals/[transactionId]     —  → TripDismissalResponseSchema (dismissed: true)
+//   DELETE /trips/[id]/dismissals/[transactionId]     —  → TripDismissalResponseSchema (dismissed: false)
+//
+// Ids are validated by `TripIdSchema`. Both writes are idempotent and refuse a read-scope token. A
+// suggestion is a `TripCandidate` (a Travel charge on no trip); the window is twelve calendar months
+// before `periodStart` through seven days after `periodEnd`, both ends inclusive, computed by the server
+// as text arithmetic. Empty lists are `[]` and `total` is 0, never null. `total` is a COUNT of the
+// qualifying charges before the cap (no money arithmetic exists here), never counting a masked row.
+
+/** `GET /trips/[id]/suggestions` returns at most this many rows in each list, newest first. */
+export const TRIP_SUGGESTIONS_CAP = 25;
+/** The suggestion window starts this many calendar months before the trip's `periodStart`. */
+export const TRIP_SUGGESTION_MONTHS_BEFORE = 12;
+/** The suggestion window ends this many calendar days after the trip's `periodEnd`. */
+export const TRIP_SUGGESTION_DAYS_AFTER = 7;
+
+/**
+ * `suggestions`: charges that qualify and are not dismissed for this trip. `dismissed`: charges dismissed
+ * for this trip that would otherwise qualify. `total`: qualifying, undismissed charges before the cap.
+ */
+export const TripSuggestionsResponseSchema = z.strictObject({
+  windowFrom: DayTextSchema,
+  windowTo: DayTextSchema,
+  total: z.number().int().nonnegative(),
+  suggestions: z.array(TripCandidateSchema).max(TRIP_SUGGESTIONS_CAP),
+  dismissed: z.array(TripCandidateSchema).max(TRIP_SUGGESTIONS_CAP),
+});
+export type TripSuggestionsResponse = z.infer<typeof TripSuggestionsResponseSchema>;
+
+/** `PUT` answers `dismissed: true`, `DELETE` answers `dismissed: false`; both 200, also when nothing changed. */
+export const TripDismissalResponseSchema = z.strictObject({
+  tripId: PositiveIdSchema,
+  transactionId: PositiveIdSchema,
+  dismissed: z.boolean(),
+});
+export type TripDismissalResponse = z.infer<typeof TripDismissalResponseSchema>;
+
 /** A transaction's current link; `lineId` and `lineLabel` are `null` together (unplaced). */
 export const TripLinkSchema = z
   .strictObject({

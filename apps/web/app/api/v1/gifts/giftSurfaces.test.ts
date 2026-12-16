@@ -68,6 +68,7 @@ import { POST as chooseGift } from './[id]/choose/route';
 import { GET as giftCandidates } from './[id]/candidates/route';
 import { GET as tripDetail } from '../trips/[id]/route';
 import { GET as tripCandidates } from '../trips/[id]/candidates/route';
+import { GET as tripSuggestions } from '../trips/[id]/suggestions/route';
 import RulesPage from '../../../rules/page';
 import { loadOverview } from '@/lib/overviewRead';
 import { loadYearEnd } from '@/lib/yearEndRead';
@@ -182,9 +183,13 @@ function giverCaptureOf(sf: Surface): Promise<number> {
  * Trips (TR1a): a trip holding the held row and the ordinary row as charges, and a second held row
  * filed under Travel on no trip (a candidate only the giver may see), made once per world on first
  * use. The second row is linked to the matched gift, so it is masked exactly as the first.
+ *
+ * TR1b: a second trip, a year trip from 2000 to 2100, whose suggestion window (1999-01-01 to
+ * 2101-01-07) holds the held Travel row whatever today's date is, so the giver's suggestions list it
+ * and nobody else's do. Named with the ZQ41B prefix, so the same cleanup removes it.
  */
-const tripWorlds = new WeakMap<Surface, Promise<{ trip: number }>>();
-function tripWorldOf(sf: Surface): Promise<{ trip: number }> {
+const tripWorlds = new WeakMap<Surface, Promise<{ trip: number; wide: number }>>();
+function tripWorldOf(sf: Surface): Promise<{ trip: number; wide: number }> {
   let made = tripWorlds.get(sf);
   if (!made) {
     made = (async () => {
@@ -198,7 +203,9 @@ function tripWorldOf(sf: Surface): Promise<{ trip: number }> {
       await db.query(
         `INSERT INTO gift_transactions (transaction_id, gift_id, prior_mapped_category, prior_rule_applied) VALUES ($1, $2, NULL, FALSE)`,
         [candidate, sf.gifts.matched]);
-      return { trip };
+      const wide = (await db.query<{ id: number }>(
+        `INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQ41B Wide Trip', 'year', '2000', '2100') RETURNING id`)).rows[0].id;
+      return { trip, wide };
     })();
     tripWorlds.set(sf, made);
   }
@@ -265,6 +272,11 @@ function probes(sf: Surface): Record<string, { call: (who: Who) => Promise<Respo
     },
     'app/api/v1/trips/[id]/candidates/route.ts': {
       call: async (who) => { const { trip } = await tripWorldOf(sf); return tripCandidates(req(`/api/v1/trips/${trip}/candidates`, who as EnrolledUser), params(trip)); },
+      giverSees: 'ZQ41BXGIFT', nonGiverStatus: 200,
+    },
+    // Trips (TR1b): the held Travel row is suggested for the wide trip to the giver alone.
+    'app/api/v1/trips/[id]/suggestions/route.ts': {
+      call: async (who) => { const { wide } = await tripWorldOf(sf); return tripSuggestions(req(`/api/v1/trips/${wide}/suggestions`, who as EnrolledUser), params(wide)); },
       giverSees: 'ZQ41BXGIFT', nonGiverStatus: 200,
     },
   };

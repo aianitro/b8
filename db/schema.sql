@@ -2758,3 +2758,20 @@ CREATE TABLE trip_charges (
 
 CREATE INDEX trip_charges_trip_line ON trip_charges (trip_id, line_id);
 CREATE INDEX trip_charges_line ON trip_charges (line_id) WHERE line_id IS NOT NULL;
+
+-- ─── Trip suggestion dismissals (TR1b, migrations/1793900000000_trip_dismissals.sql has the argument) ──
+-- "Not this trip": one row per (trip, transaction) pair. Household-wide: NO user column, and none may be
+-- added. The primary key makes the pair unique (the PUT route is idempotent and race-safe because the key
+-- decides). Deleting a trip deletes its rows; deleting a transaction (a sync removal) deletes its rows
+-- without error; nothing cascades towards transactions or other trips' rows. Nothing from the ledger or
+-- the suggestion window is copied here: whether the charge is still Travel, eligible, unlinked, visible and
+-- in the window is read-time. A row for a charge that does not qualify now stays stored and dormant.
+CREATE TABLE trip_dismissals (
+  trip_id         INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  transaction_id  INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT trip_dismissals_pkey PRIMARY KEY (trip_id, transaction_id)
+);
+
+-- Serves the ON DELETE CASCADE from transactions; the primary key serves the per-trip read.
+CREATE INDEX trip_dismissals_transaction ON trip_dismissals (transaction_id);

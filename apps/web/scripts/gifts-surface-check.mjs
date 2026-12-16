@@ -69,6 +69,13 @@
 // figures for both people on a trip with no gift charge), so the final line is now `OK H1-H26`. The
 // seeded trip lives in the base world (`w.trip`), because H1 and H2 fetch every page and
 // `app/trips/[id]/page.tsx` needs an id.
+// TR1b added H27 (trip suggestions: a year trip from 2000 to 2100, `ZQ1B Surface Trip`, whose window
+// holds any date, so no probe depends on the calendar; the Suggested section of its page and
+// `GET /api/v1/trips/<id>/suggestions` for the recipient by cookie and by read token and for the giver,
+// the page and the route agreeing row for row; "Not this trip" PUT and DELETE on the held row refused
+// with the body of a missing row and nothing stored; the reveal date moved and moved back; a giver's
+// dismissal of an ordinary row seen by the recipient, undone by the recipient; 401 with no credential
+// and 403 for a read token's write), so the final line is now `OK H1-H27`.
 // P8-42i made /travel four tabs (Balances by default, then `?tab=trips`, `?tab=certificates`,
 // `?tab=inbox`) with the balances as one table, so each step reads the tab its content moved to: H14
 // and H15 the inbox tab, H17 to H21 the trips tab. H16 counts the amber dots (`data-attention=
@@ -2245,7 +2252,130 @@ try {
     pass('H26', `the Past trip with no gift charge: the /trips card and the API figures (actual ${listOwner.actual}, estimate ${listOwner.estimate}) are byte-identical for both people; ${anonymous.length + 1} probed routes answer 401 with no credential`);
   }
 
-  console.log('OK H1-H26');
+  current = 'H27';
+  {
+    // Trips (TR1b): suggestions over real HTTP. A year trip from 2000 to 2100 (window 1999-01-01 to
+    // 2101-01-07) holds every seeded date whatever today is. H26's held Travel row on no trip
+    // (`zq1a-check-gift-candidate`, carrying the canary) is the gift row here; one ordinary Travel row
+    // on no trip, `ZQ1BPLAIN`, is added beside it.
+    psql(`
+      INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQ1B Surface Trip', 'year', '2000', '2100');
+      INSERT INTO transactions (plaid_transaction_id, account_id, date, amount, name, merchant_name, mapped_category, rule_applied)
+        VALUES ('zq1b-check-plain', 'zq41b_check_card', CURRENT_DATE, 9.87, 'ZQ1BPLAIN POS', 'ZQ1BPLAIN Goods', 'Travel', FALSE);`);
+    const wide = Number(psql(`SELECT id FROM trips WHERE name = 'ZQ1B Surface Trip'`));
+    const heldId = Number(psql(`SELECT id FROM transactions WHERE plaid_transaction_id = 'zq1a-check-gift-candidate'`));
+    const plainId = Number(psql(`SELECT id FROM transactions WHERE plaid_transaction_id = 'zq1b-check-plain'`));
+    const readToken = randomBytes(32).toString('base64url');
+    psql(`INSERT INTO auth_sessions (token_hash, credential_id, kind, scope, label, expires_at)
+      VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq1b trips read token', NOW() + interval '2 hours')`);
+    const api = async (path, headers, init = {}) => {
+      requested.add(path);
+      const res = await fetch(`${ORIGIN}${path}`, { headers: { 'content-type': 'application/json', ...headers }, ...init });
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* reported by the status checks */ }
+      return { status: res.status, text, json };
+    };
+    const asOwner = { cookie: `b8_session=${w.owner}` };
+    const asTwo = { cookie: `b8_session=${w.two}` };
+    const asRead = { authorization: `Bearer ${readToken}` };
+    const tripPage = `/trips/${wide}`;
+    const suggestPath = `/api/v1/trips/${wide}/suggestions`;
+    const dismissPath = (id) => `/api/v1/trips/${wide}/dismissals/${id}`;
+    const dismissals = (id) => psql(`SELECT COUNT(*) FROM trip_dismissals WHERE transaction_id = ${id}`);
+    /** The Suggested section of a page as served, split into its suggestion rows and its Dismissed list. */
+    const suggestedOf = (html) => {
+      const at = html.indexOf('data-section="suggested"');
+      const section = at < 0 ? '' : html.slice(at, html.indexOf('</section>', at));
+      const cut = section.indexOf('<details');
+      const rows = cut < 0 ? section : section.slice(0, cut);
+      return {
+        section, rows, dismissed: cut < 0 ? '' : section.slice(cut),
+        ids: [...rows.matchAll(/data-suggestion-id="(\d+)"/g)].map((m) => Number(m[1])).sort((a, b) => a - b),
+      };
+    };
+    const idsOf = (list) => (list ?? []).map((c) => c.transactionId).sort((a, b) => a - b);
+
+    // (1) The recipient's page: 200, no canary, the ordinary row in Suggested.
+    const recipientPage = await get(tripPage, w.owner);
+    const rs = suggestedOf(recipientPage.text);
+    check('H27', recipientPage.status === 200, `${tripPage} as the recipient answered ${recipientPage.status}`);
+    check('H27', !holds(recipientPage.text, CANARY), `${tripPage} as the recipient holds the canary`);
+    check('H27', rs.section !== '' && holds(rs.rows, 'ZQ1BPLAIN') && rs.ids.includes(plainId), `${tripPage} as the recipient lacks ZQ1BPLAIN in Suggested`);
+    pass('H27', `recipient: ${tripPage} answers 200 with no ${CANARY}; ZQ1BPLAIN is in the Suggested section (${rs.ids.length} rows)`);
+
+    // (2) The giver's page holds the held row in Suggested.
+    const giverPage = await get(tripPage, w.two);
+    const gs = suggestedOf(giverPage.text);
+    check('H27', giverPage.status === 200 && holds(gs.rows, CANARY) && gs.ids.includes(heldId), `${tripPage} as the giver lacks the held row in Suggested`);
+    pass('H27', `giver: ${tripPage} shows the held row in the Suggested section`);
+
+    // (3) The recipient's route by cookie and by read token agrees with the page; the giver's total is one higher.
+    let recipientTotal = null;
+    for (const [label, headers] of [['cookie', asOwner], ['read token', asRead]]) {
+      const r = await api(suggestPath, headers);
+      const d = r.json?.data;
+      check('H27', r.status === 200 && r.json?.success === true, `${suggestPath} by ${label} answered ${r.status}`);
+      check('H27', !holds(r.text, CANARY), `${suggestPath} by ${label} holds the canary`);
+      check('H27', d.total === d.suggestions.length && JSON.stringify(idsOf(d.suggestions)) === JSON.stringify(rs.ids),
+        `${suggestPath} by ${label}: total ${d.total}, ids ${JSON.stringify(idsOf(d.suggestions))} vs the page's ${JSON.stringify(rs.ids)}`);
+      recipientTotal = d.total;
+    }
+    const giverApi = await api(suggestPath, asTwo);
+    check('H27', giverApi.status === 200 && holds(giverApi.text, CANARY) && giverApi.json?.data?.total === recipientTotal + 1,
+      `the giver's total is ${giverApi.json?.data?.total}, the recipient's ${recipientTotal}`);
+    pass('H27', `recipient: GET ${suggestPath} by cookie and by read token answers 200 with no ${CANARY}, total ${recipientTotal} equal to the page's Suggested rows; the giver's total is ${giverApi.json?.data?.total}`);
+
+    // (4) The recipient cannot dismiss or undismiss the held row: the body of a missing row, nothing stored.
+    const missing = await api(dismissPath(2 ** 30), asOwner, { method: 'PUT' });
+    const maskedPut = await api(dismissPath(heldId), asOwner, { method: 'PUT' });
+    const maskedDelete = await api(dismissPath(heldId), asOwner, { method: 'DELETE' });
+    check('H27', missing.status === 404 && maskedPut.status === 404 && maskedPut.text === missing.text,
+      `the held row's PUT answered ${maskedPut.status} ${maskedPut.text.slice(0, 80)} vs missing ${missing.status}`);
+    check('H27', maskedDelete.status === 404 && maskedDelete.text === missing.text, `the held row's DELETE answered ${maskedDelete.status}`);
+    check('H27', dismissals(heldId) === '0', 'a dismissal was stored for the held row');
+    pass('H27', `recipient: PUT and DELETE ${dismissPath('<held row>')} answer 404 with a body byte-identical to a missing transaction's; 0 dismissal rows for the held row`);
+
+    // (5) The reveal date moved to yesterday: the recipient sees it; moved back, masked again.
+    psql(`UPDATE gifts SET reveal_date = CURRENT_DATE - 1 WHERE id = ${w.gift}`);
+    const revealedPage = await get(tripPage, w.owner);
+    const revealedApi = await api(suggestPath, asOwner);
+    check('H27', holds(suggestedOf(revealedPage.text).rows, CANARY) && holds(revealedApi.text, CANARY) && revealedApi.json?.data?.total === recipientTotal + 1,
+      'after the reveal date the recipient still does not see the held row suggested');
+    psql(`UPDATE gifts SET reveal_date = CURRENT_DATE + 30 WHERE id = ${w.gift}`);
+    const remaskedPage = await get(tripPage, w.owner);
+    const remaskedApi = await api(suggestPath, asOwner);
+    check('H27', !holds(remaskedPage.text, CANARY) && !holds(remaskedApi.text, CANARY) && remaskedApi.json?.data?.total === recipientTotal,
+      'the held row did not mask again when the reveal date moved back');
+    pass('H27', `with the reveal date yesterday the recipient's ${tripPage} and ${suggestPath} suggest the held row (total ${revealedApi.json?.data?.total}); moved back, masked again (total ${remaskedApi.json?.data?.total})`);
+
+    // (6) The giver dismisses the ordinary row: the recipient sees it under Dismissed only; the
+    // recipient undoes it for both. No credential is 401 everywhere; a read token cannot write.
+    const giverPut = await api(dismissPath(plainId), asTwo, { method: 'PUT' });
+    check('H27', giverPut.status === 200 && giverPut.json?.data?.dismissed === true, `the giver's PUT answered ${giverPut.status}`);
+    const afterDismiss = (await api(suggestPath, asOwner)).json?.data;
+    check('H27', !idsOf(afterDismiss?.suggestions).includes(plainId) && idsOf(afterDismiss?.dismissed).includes(plainId),
+      'the recipient does not see the giver\'s dismissal');
+    const dismissedPage = suggestedOf((await get(tripPage, w.owner)).text);
+    check('H27', !holds(dismissedPage.rows, 'ZQ1BPLAIN') && holds(dismissedPage.dismissed, 'ZQ1BPLAIN') && dismissedPage.dismissed.includes(`data-dismissed-id="${plainId}"`),
+      `${tripPage} as the recipient does not show ZQ1BPLAIN only under Dismissed`);
+    const recipientDelete = await api(dismissPath(plainId), asOwner, { method: 'DELETE' });
+    check('H27', recipientDelete.status === 200 && recipientDelete.json?.data?.dismissed === false, `the recipient's DELETE answered ${recipientDelete.status}`);
+    for (const headers of [asOwner, asTwo]) {
+      const d = (await api(suggestPath, headers)).json?.data;
+      check('H27', idsOf(d?.suggestions).includes(plainId) && !idsOf(d?.dismissed).includes(plainId), 'the undo did not restore the row for both');
+    }
+    for (const [path, method] of [[suggestPath, 'GET'], [dismissPath(plainId), 'PUT'], [dismissPath(plainId), 'DELETE']]) {
+      const r = await api(path, {}, { method });
+      check('H27', r.status === 401, `${method} ${path} with no credential answered ${r.status}`);
+    }
+    const readPut = await api(dismissPath(plainId), asRead, { method: 'PUT' });
+    check('H27', readPut.status === 403 && readPut.json?.error?.code === 'INSUFFICIENT_SCOPE' && dismissals(plainId) === '0',
+      `a read token's PUT answered ${readPut.status} and left ${dismissals(plainId)} rows`);
+    pass('H27', `the giver's dismissal of ZQ1BPLAIN shows under Dismissed only for the recipient, whose DELETE restores it for both; GET, PUT and DELETE answer 401 with no credential; a read token's PUT answers 403 and stores nothing`);
+  }
+
+  console.log('OK H1-H27');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

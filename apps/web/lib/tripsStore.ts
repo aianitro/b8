@@ -1,5 +1,5 @@
-// Trips (TR1a) — the store: every read and write of `trips`, `trip_lines` and `trip_charges`, and the
-// only place the trip routes and pages touch the ledger.
+// Trips (TR1a) — the store: every read and write of `trips`, `trip_lines` and `trip_charges` (and,
+// since TR1b, `trip_dismissals`), and the only place the trip routes and pages touch the ledger.
 //
 // ─── WHICH CHARGES EXIST FOR A VIEWER (SPEC.md S10) ───────────────────────────────────────────────
 //
@@ -35,8 +35,8 @@ import db from './db';
 import { createLogger } from './logger';
 import { visibleTransactions, type GiftViewer } from './giftReadPath';
 import {
-  TRAVEL_CATEGORY_NAME, TRIP_CANDIDATES_CAP, TRIP_MAX_LINES, TRIP_PICKER_OPTIONS_CAP, tripPeriodProblem,
-  type TripCandidatesResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
+  TRAVEL_CATEGORY_NAME, TRIP_CANDIDATES_CAP, TRIP_MAX_LINES, TRIP_PICKER_OPTIONS_CAP, TRIP_SUGGESTIONS_CAP,
+  tripPeriodProblem, type TripCandidate, type TripCandidatesResponse, type TripDismissalResponse, type TripSuggestionsResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
   type TripLineCreateRequest, type TripLinePatchRequest, type TripLink, type TripLinkPutRequest,
   type TripLinkReadResponse, type TripListResponse, type TripPatchRequest, type TripPrecision,
   type TripRollupResponse, type TripSummary, type TripTab,
@@ -45,6 +45,7 @@ import {
   differenceOf, gapOf, normaliseEstimate, periodEndOf, periodLabel, periodStartOf, pickerOrder,
   rollupYearOf, sortForTab, spansTwoYears, sumMoney, tripTab,
 } from './domain/trips';
+import { tripSuggestionWindow } from './domain/tripWindow';
 
 /** Anything that runs a query: the pool, or one client inside a transaction. */
 type Queryable = { query: typeof db.query };
@@ -352,6 +353,110 @@ export async function candidates(viewer: GiftViewer, tripId: number): Promise<Tr
     ok: true,
     value: { candidates: r.rows.map((c) => ({ transactionId: c.id, date: c.date, amount: c.amount, merchant: c.merchant, mappedCategory: c.mapped_category })) },
   };
+}
+
+// ─── Suggestions and dismissals (TR1b) ──────────────────────────────────────────────────────────
+
+/**
+ * `GET /trips/[id]/suggestions` (TR1b SPEC.md S4, S5): the Travel charges this viewer can see,
+ * eligible, on no trip at all and dated inside the trip's window, split by whether a dismissal exists
+ * for THIS trip. Both lists are newest first (date, then id, descending — never ranked by closeness to
+ * the trip) and capped; `total` counts the undismissed ones before the cap.
+ *
+ * ONE QUERY, ONE READ PATH. The qualifying rows are read once, through `visibleTransactions(viewer)`
+ * with `gift_masked = FALSE`, and the lists and the count are window functions over that one set, so
+ * the count can never include a row the list leaves out (a masked row counted would disclose it). The
+ * cap is applied per list AFTER the split, so dismissed rows never eat the suggestions' 25 slots.
+ * Membership tests (on a trip, dismissed for this trip) are `EXISTS`, never a join, so no row is
+ * repeated and `total` is never inflated.
+ *
+ * The eligibility predicate repeats `candidates`' (TR1a nit N5, deliberately not fixed here): the same
+ * four conditions in the same words, so a row suggested here is one `PUT /transactions/[id]/trip`
+ * accepts. Landscape and `exclude_from_budget` are not consulted, as TR1a S10.
+ */
+export async function suggestions(viewer: GiftViewer, tripId: number): Promise<TripResult<TripSuggestionsResponse>> {
+  const trip = (await db.query<{ precision: TripPrecision; start_text: string; end_text: string }>(
+    'SELECT precision, start_text, end_text FROM trips WHERE id = $1', [tripId])).rows[0];
+  if (!trip) return notFound();
+  const { windowFrom, windowTo } = tripSuggestionWindow(trip.precision, trip.start_text, trip.end_text);
+  const r = await db.query<{ id: number; date: string; amount: string; merchant: string | null; mapped_category: string | null; dismissed: boolean; n: number }>(`
+    WITH waiting AS (
+      SELECT t.id, t.date, t.amount, COALESCE(t.merchant_name, t.name) AS merchant, t.mapped_category,
+             EXISTS (SELECT 1 FROM trip_dismissals d WHERE d.trip_id = $2 AND d.transaction_id = t.id) AS dismissed
+        FROM ${visibleTransactions(viewer)} t
+        JOIN accounts a ON a.id = t.account_id
+       WHERE t.gift_masked = FALSE AND t.hidden = FALSE AND t.transfer_group_id IS NULL AND a.track_transactions = TRUE
+         AND t.mapped_category = $1
+         AND NOT EXISTS (SELECT 1 FROM trip_charges tc WHERE tc.transaction_id = t.id)
+         AND t.date BETWEEN $3::date AND $4::date
+    ), ranked AS (
+      SELECT w.*, ROW_NUMBER() OVER (PARTITION BY w.dismissed ORDER BY w.date DESC, w.id DESC) AS rn,
+             COUNT(*) OVER (PARTITION BY w.dismissed)::int AS n
+        FROM waiting w
+    )
+    SELECT id, date::text AS date, amount::text AS amount, merchant, mapped_category, dismissed, n
+      FROM ranked
+     WHERE rn <= ${TRIP_SUGGESTIONS_CAP}
+     ORDER BY date DESC, id DESC`, [TRAVEL_CATEGORY_NAME, tripId, windowFrom, windowTo]);
+  const item = (c: (typeof r.rows)[number]): TripCandidate =>
+    ({ transactionId: c.id, date: c.date, amount: c.amount, merchant: c.merchant, mappedCategory: c.mapped_category });
+  const open = r.rows.filter((c) => !c.dismissed);
+  return {
+    ok: true,
+    value: {
+      windowFrom, windowTo,
+      total: open.length === 0 ? 0 : open[0].n,
+      suggestions: open.map(item),
+      dismissed: r.rows.filter((c) => c.dismissed).map(item),
+    },
+  };
+}
+
+/**
+ * Whether the pair may be touched by `viewer`: an unknown trip, and an unknown OR gift-masked row,
+ * are one and the same 404 (whichever is checked, the answer is byte-identical), so the order of the
+ * two lookups cannot reveal a masked row. Both run before any eligibility rule (SPEC.md S6).
+ */
+async function dismissalStanding(viewer: GiftViewer, tripId: number, transactionId: number): Promise<'missing' | 'ineligible' | 'eligible'> {
+  const [trip, standing] = await Promise.all([
+    db.query('SELECT 1 FROM trips WHERE id = $1', [tripId]),
+    rowStanding(viewer, transactionId),
+  ]);
+  return trip.rowCount === 0 ? 'missing' : standing;
+}
+
+/**
+ * `PUT /trips/[id]/dismissals/[transactionId]`: "Not this trip". The primary key decides — an insert
+ * that does nothing on conflict, never a read-then-insert — so a repeat or five concurrent requests
+ * leave exactly one row and all answer 200. A visible row that is hidden, a transfer or untracked is
+ * refused (it could never be suggested); there is no category rule, as TR1a has none for links.
+ */
+export async function putDismissal(viewer: GiftViewer, tripId: number, transactionId: number): Promise<TripResult<TripDismissalResponse>> {
+  const standing = await dismissalStanding(viewer, tripId, transactionId);
+  if (standing === 'missing') return notFound();
+  if (standing === 'ineligible') return invalid('A hidden row, a transfer or a row on an untracked account cannot be dismissed.');
+  try {
+    await db.query(
+      'INSERT INTO trip_dismissals (trip_id, transaction_id) VALUES ($1, $2) ON CONFLICT (trip_id, transaction_id) DO NOTHING',
+      [tripId, transactionId]);
+  } catch (err) {
+    // The trip or the row was deleted between the check and the write: the foreign key refuses it,
+    // and the answer is the one an unknown id gets.
+    if ((err as { code?: string })?.code === '23503') return notFound();
+    throw err;
+  }
+  return { ok: true, value: { tripId, transactionId, dismissed: true } };
+}
+
+/**
+ * `DELETE /trips/[id]/dismissals/[transactionId]`: "Suggest again". Removes this one pair and nothing
+ * else; 200 also when there was nothing to remove. No eligibility rule, so a dormant dismissal of a row
+ * that later became ineligible can still be cleared.
+ */
+export async function deleteDismissal(viewer: GiftViewer, tripId: number, transactionId: number): Promise<TripResult<TripDismissalResponse>> {
+  if ((await dismissalStanding(viewer, tripId, transactionId)) === 'missing') return notFound();
+  await db.query('DELETE FROM trip_dismissals WHERE trip_id = $1 AND transaction_id = $2', [tripId, transactionId]);
+  return { ok: true, value: { tripId, transactionId, dismissed: false } };
 }
 
 // ─── A transaction's link (the sheet's picker) ─────────────────────────────────────────────────

@@ -29,7 +29,7 @@ const textOf = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, '
 const TRIP_COMPONENTS = [
   'components/TripForm.tsx', 'components/TripAddControl.tsx', 'components/TripsTabs.tsx', 'components/TripRollup.tsx',
   'components/TripsList.tsx', 'components/TripHeader.tsx', 'components/TripLines.tsx', 'components/TripCharges.tsx',
-  'components/TripCandidates.tsx', 'components/TripPicker.tsx',
+  'components/TripCandidates.tsx', 'components/TripPicker.tsx', 'components/TripSuggestions.tsx',
 ];
 const TRIP_PAGES = ['app/trips/page.tsx', 'app/trips/[id]/page.tsx'];
 
