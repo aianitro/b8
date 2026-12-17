@@ -32,13 +32,23 @@
 // the geometry: it transforms the `data-zoom-layer` div holding both layers and publishes the scale as
 // `--map-z`. Pin rows divide their size by it and outline strokes divide their width by it, so pins
 // stay `PIN_PX` and borders stay hairlines at any zoom. Keyed by view, so World/US starts at 1×.
+//
+// PLANNED PLACES (PL2). With `plans`, a member who planned a place and has no visit stored there gets a
+// HOLLOW pin in their colour: an outlined teardrop in the browser, an outlined dot in the installed
+// app, never a fill and never a region shade. `lib/places/planPins.ts` decides which members get one
+// and lays them out with the filled pins in one row per place, by member id. A hollow pin carries
+// `data-plan-pin` and never `data-pin`, so every PL1 count of `[data-pin]` is unchanged; with no plans
+// the rows are PL1's own and the markup is byte-identical (PL2-UI2). The "Planned" legend entry shows
+// only when this map draws at least one hollow pin.
 
 import { Fragment } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
 import type { PlaceMapView } from '@b8/contracts/places';
 import { mapWorld } from '@/lib/places/mapWorld';
 import { mapUs } from '@/lib/places/mapUs';
-import { PIN_PX, farParksVisited, layoutPins, rowPosition } from '@/lib/places/pins';
+import { PIN_PX, farParksVisited, rowPosition } from '@/lib/places/pins';
+import { drawsHollowPin, hollowPins, layoutPlanPins } from '@/lib/places/planPins';
+import type { PlacePlan } from '@b8/contracts/placePlans';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
 
@@ -49,10 +59,13 @@ import PlacesMapZoom from '@/components/PlacesMapZoom';
 const PIN_GLYPH_H = 22;
 const PIN_GLYPH_PATH = 'M12 1C5.9 1 1 5.9 1 12c0 8.3 9.6 17.6 10.3 18.3a1 1 0 0 0 1.4 0C13.4 29.6 23 20.3 23 12 23 5.9 18.1 1 12 1z';
 
-export default function PlacesMap({ view, members, visits, who = null }: { view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null }) {
+export default function PlacesMap({ view, members, visits, who = null, plans = [] }: {
+  view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null; plans?: readonly PlacePlan[];
+}) {
   const geo = view === 'us' ? mapUs : mapWorld;
   const fill = mapFill(view, members, visits, who);
-  const rows = layoutPins(geo, fill.shown);
+  const rows = layoutPlanPins(geo, fill.shown, hollowPins(plans, visits, who));
+  const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));
   const far = view === 'us' ? farParksVisited(fill.shown) : [];
   const focused = who === null ? undefined : byId.get(who);
@@ -80,10 +93,26 @@ export default function PlacesMap({ view, members, visits, who = null }: { view:
         {rows.map((row) => (
           <span key={`${row.kind}-${row.code}`} data-pin-row={`${row.kind}-${row.code}`} style={rowPosition(geo, row)}
             className="absolute flex -translate-x-1/2 -translate-y-1/2 gap-1.5 [scale:calc(1/var(--map-z,1))]">
-            {row.pins.map(({ memberId }) => {
+            {row.pins.map(({ memberId, planned: hollow }) => {
               const member = byId.get(memberId);
               if (!member) return null;
               const colour = PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0];
+              if (hollow) {
+                return (
+                  <Fragment key={memberId}>
+                    <span data-plan-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code}
+                      style={{ borderColor: colour.hex }}
+                      className={`hidden h-4 w-4 shrink-0 border-[3px] ring-2 ring-white standalone:block ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`} />
+                    <svg data-plan-pin-glyph="" width={PIN_PX} height={PIN_GLYPH_H} viewBox="0 0 24 33" aria-hidden="true"
+                      className="block shrink-0 -translate-y-[11px] drop-shadow-[0_0_1px_rgb(255_255_255)] standalone:hidden">
+                      <path d={PIN_GLYPH_PATH} fill="none" stroke={colour.hex} strokeWidth={2.5} strokeLinejoin="round" />
+                      {row.shape === 'square'
+                        ? <path d="M12 7l5 8.5H7z" fill="none" stroke={colour.hex} strokeWidth={2} strokeLinejoin="round" />
+                        : <circle cx={12} cy={12} r={3.5} fill="none" stroke={colour.hex} strokeWidth={2} />}
+                    </svg>
+                  </Fragment>
+                );
+              }
               return (
                 <Fragment key={memberId}>
                   <span data-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code} data-fill={colour.hex}
@@ -116,6 +145,12 @@ export default function PlacesMap({ view, members, visits, who = null }: { view:
               </span>
             </Fragment>
           ))}
+        </p>
+      ) : null}
+      {planned ? (
+        <p data-plan-legend="" className="mt-2 inline-flex items-center gap-1 text-xs text-gray-500">
+          <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full border-2 border-gray-500" />
+          Planned
         </p>
       ) : null}
       {far.length ? <figcaption data-far-parks="" className="mt-2 text-xs text-gray-400">Not on this map: {far.join(', ')}</figcaption> : null}

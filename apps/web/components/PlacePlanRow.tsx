@@ -1,0 +1,119 @@
+'use client';
+
+// Place plans (PL2) — one plan in the Planned section: its date ("12 Mar 2027" or "Mar 2027", the
+// contract's `formatPlanDate`), the place's name, and one colour dot per member of the plan, every
+// member even when the Show switch focuses one (SPEC.md P10). Each dot is named for assistive
+// technology with the member's name, since the colour alone says nothing to a screen reader. Every
+// button's accessible name names the place too ("Edit the plan for Japan"), starting from its visible
+// word, so a screen-reader list of buttons is not a column of identical "Remove"s.
+//
+// TWO SETS OF ACTIONS. An upcoming plan has Edit and Remove. A past plan (the "Did you go?" group) has
+// Yes and Remove and no Edit, because a PUT of a past date is refused (P5). Yes is one tap: it records a
+// visit, which is not destructive (P16). Remove always goes through a confirmation rendered in the row
+// and held in state, never a browser dialog, and sends nothing until it is confirmed.
+//
+// TWO LINES ON A PHONE (G2 return). Below `sm` the date and the name share the first line and the dots
+// and the actions the second, so the name gets the whole width less the date and wraps only between
+// words (normal wrapping, never break-all or anywhere: "Austr|alia" was the defect); from `sm` up it
+// is one line, date, name, dots, actions, as before. The actions keep their 44 px targets either way.
+//
+// THE STORED VALUE IS THE SERVER'S. After a write the page refreshes and the row comes back from the
+// server (or does not, once removed or marked); while the request and the refresh are in flight the
+// row's controls are disabled and say "Saving…". A refusal shows the route's sentence inline in red.
+
+import { useRef, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { PIN_PALETTE, placeLookup, type PlaceMember } from '@b8/contracts/places';
+import { formatPlanDate, type PlacePlan } from '@b8/contracts/placePlans';
+import PlacePlanForm, { planRequest } from './PlacePlanForm';
+
+const BUTTON = 'min-h-11 px-2 text-xs sm:min-h-0 sm:py-1 disabled:opacity-50';
+
+export default function PlacePlanRow({ plan, past, today, members }: {
+  plan: PlacePlan;
+  /** Whether the plan is in the "Did you go?" group. */
+  past: boolean;
+  today: string;
+  members: readonly PlaceMember[];
+}) {
+  const router = useRouter();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [refreshing, startRefresh] = useTransition();
+  // Read synchronously: a second tap in the same frame must not send a second request.
+  const inFlight = useRef(false);
+  const busy = saving || refreshing;
+  const byId = new Map(members.map((m) => [m.id, m]));
+  const place = placeLookup(plan.kind, plan.code)?.name ?? plan.code;
+
+  async function send(method: 'POST' | 'DELETE', path: string) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      await planRequest(method, path);
+      startRefresh(() => router.refresh());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That did not save. Try again.');
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+      setRemoving(false);
+    }
+  }
+
+  if (editing) {
+    return (
+      <li data-plan-row={plan.id} data-plan-group="upcoming" className="py-2">
+        <PlacePlanForm today={today} members={members} plan={plan} defaultMemberIds={plan.memberIds} onDone={() => setEditing(false)} />
+      </li>
+    );
+  }
+
+  return (
+    <li data-plan-row={plan.id} data-plan-group={past ? 'past' : 'upcoming'} className="border-b border-gray-100 py-2 last:border-0">
+      <div className="flex flex-col gap-y-1 sm:flex-row sm:items-center sm:gap-x-3">
+        <div className="flex min-w-0 flex-1 items-baseline gap-x-3">
+          <span data-plan-date="" className="w-24 shrink-0 text-sm tabular-nums text-gray-500">{formatPlanDate(plan.date)}</span>
+          <span data-plan-place="" className="min-w-0 flex-1 text-sm text-gray-900">{place}</span>
+        </div>
+        <div data-plan-meta="" className="flex items-center justify-between gap-x-3 sm:justify-end">
+        <span className="flex items-center gap-1">
+          {plan.memberIds.map((id) => {
+            const member = byId.get(id);
+            if (!member) return null;
+            const colour = PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0];
+            return <span key={id} data-plan-dot={id} role="img" aria-label={member.displayName} title={member.displayName}
+              style={{ backgroundColor: colour.hex }} className="inline-block h-3 w-3 rounded-full" />;
+          })}
+        </span>
+        <span className="flex items-center gap-1">
+          {past ? (
+            <button type="button" data-plan-yes="" aria-label={`Yes, we went to ${place}`} disabled={busy || removing} onClick={() => send('POST', `/api/v1/places/plans/${plan.id}/visited`)}
+              className={`${BUTTON} font-medium text-blue-600 hover:text-blue-800`}>Yes</button>
+          ) : (
+            <button type="button" data-plan-edit="" aria-label={`Edit the plan for ${place}`} disabled={busy || removing} onClick={() => setEditing(true)}
+              className={`${BUTTON} text-gray-500 hover:text-gray-800`}>Edit</button>
+          )}
+          <button type="button" data-plan-remove="" aria-label={`Remove the plan for ${place}`} disabled={busy || removing} onClick={() => setRemoving(true)}
+            className={`${BUTTON} text-red-400 hover:text-red-600`}>Remove</button>
+          {busy ? <span className="text-xs text-gray-400">Saving…</span> : null}
+        </span>
+        </div>
+      </div>
+      {removing ? (
+        <div data-plan-remove-ask={plan.id} className="mt-1 flex flex-wrap items-center gap-2 text-sm text-gray-700">
+          <span>Remove this plan?</span>
+          <button type="button" data-plan-remove-confirm="" aria-label={`Confirm: remove the plan for ${place}`} disabled={busy} onClick={() => send('DELETE', `/api/v1/places/plans/${plan.id}`)}
+            className={`${BUTTON} text-red-400 hover:text-red-600`}>Remove</button>
+          <button type="button" data-plan-remove-cancel="" aria-label={`Keep the plan for ${place}`} disabled={busy} onClick={() => setRemoving(false)}
+            className={`${BUTTON} text-gray-500 hover:text-gray-700`}>Keep</button>
+        </div>
+      ) : null}
+      {error ? <p className="text-red-500 text-sm">{error}</p> : null}
+    </li>
+  );
+}

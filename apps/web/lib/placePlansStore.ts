@@ -1,0 +1,247 @@
+// Place plans (PL2) — the store: every read and write of `place_plans` and `place_plan_members`, and
+// the one write mark-visited makes to PL1's `place_visits`. The page and the three route handlers come
+// through here and nowhere else. No ledger, budget or loyalty table is read or written (SPEC.md
+// Non-goals; acceptance #23 greps for it), and `household_members` is only read, to check member ids.
+//
+// ─── "TODAY" IS POSTGRES'S CALENDAR (SPEC.md P4, P6) ──────────────────────────────────────────
+//
+// Every past-or-not decision takes `today` as the database's CURRENT_DATE, read as a 'YYYY-MM-DD'
+// string inside the same transaction as the write it guards, and hands it to the contract's pure
+// `planDateProblem` and `planIsPast`. No JS clock is read here, so the page, the routes and the tests
+// agree on one calendar, the one PL1 uses for its year ceiling.
+//
+// ─── THE CATALOG DECIDES WHAT IS LISTED (P13) ──────────────────────────────────────────────────
+//
+// A plan names its place by (kind, code) text with no foreign key, exactly as a visit does, so a later
+// catalog may drop a code (an orphan). The read filters by catalog membership in SQL, with the three
+// catalogs as parameters, so an orphan is never listed (and so never pinned). It can still be deleted by
+// id; mark-visited refuses it with 400 and leaves it in place.
+//
+// ─── ORDER (P11) ───────────────────────────────────────────────────────────────────────────────
+//
+// The ORDER BY is the contract's `comparePlans` written in SQL: the stored first day, then a day plan
+// before a month plan, then kind (country, state, park), then code in byte order (COLLATE "C", so the
+// database's locale cannot reorder `DC` and `De`), then id. Member ids inside a plan are aggregated in
+// id order. Nothing depends on the order rows were inserted in. PL2-I10 asserts the two orders agree.
+//
+// ─── ONE PLAN, ONE TRANSACTION ─────────────────────────────────────────────────────────────────
+//
+// A create or an edit writes the plan row and its member rows in one transaction, so a member id that
+// does not exist leaves nothing behind (PL2-I7). The unique key (kind, code, date, precision) decides a
+// duplicate in the database, so two concurrent identical creates cannot both succeed: the second waits
+// on the first's index entry and then finds the conflict. An edit replaces the member set by delete
+// then insert; the memberless-plan rule is a DEFERRED constraint trigger (SPEC.md A1), so the plan
+// survives the moment in between and is only removed when it is still memberless at commit.
+//
+// ─── MARK VISITED IS ONE WRITE STATEMENT (P7) ──────────────────────────────────────────────────
+//
+// The plan row is locked first (FOR UPDATE), so a second, concurrent call waits and then finds the plan
+// gone: it answers `marked: false` and writes nothing. Past and catalog are checked on the locked row
+// with the contract's functions. Then ONE statement upserts a visit per member and deletes the plan:
+// a crash can never leave the visits without the plan removed, or the reverse. The upsert keeps an
+// existing non-null first year (even one later than the plan's) and fills a null or missing one with
+// the plan's year, which is `yearForMarkedVisit` in SQL; PL2-I13 checks the two agree.
+
+import db from './db';
+import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/placesCatalog';
+import { isPlaceInCatalog, type PlaceKind, type PlaceVisit } from '@b8/contracts/places';
+import {
+  parsePlanDate, planDateProblem, planIsPast,
+  type PlacePlan, type PlanCreateResponse, type PlanDeleteResponse, type PlansResponse, type PlanVisitedResponse,
+  type PlanWriteRequest,
+} from '@b8/contracts/placePlans';
+import type { PlaceResult } from './placesStore';
+
+/** Anything that runs a query: the pool, or one client inside a transaction. */
+type Queryable = { query: typeof db.query };
+
+/** The one sentence a duplicate plan answers (P2). */
+export const DUPLICATE_PLAN_MESSAGE = 'That place is already planned for that date. Edit that plan instead.';
+
+const notFound = (): PlaceResult<never> => ({ ok: false, code: 'NOT_FOUND' });
+const invalid = (message: string): PlaceResult<never> => ({ ok: false, code: 'INVALID_INPUT', message });
+
+/** The three catalogs' codes, as the first three parameters of the filtered read. */
+const CATALOG_PARAMS: [string[], string[], string[]] = [
+  PLACE_COUNTRIES.map((c) => c.code),
+  PLACE_STATES.map((s) => s.code),
+  PLACE_PARKS.map((p) => p.code),
+];
+
+/** Rows of `place_plans` aliased `p` whose code is in its kind's catalog ($1, $2, $3). */
+const IN_CATALOG = `((p.place_kind = 'country' AND p.place_code = ANY($1::text[]))
+                  OR (p.place_kind = 'state' AND p.place_code = ANY($2::text[]))
+                  OR (p.place_kind = 'park' AND p.place_code = ANY($3::text[])))`;
+
+/** A plan's wire date: 'YYYY-MM' for a month plan (stored as its first day), 'YYYY-MM-DD' for a day. */
+const WIRE_DATE = `CASE p.plan_precision WHEN 'month' THEN to_char(p.plan_date, 'YYYY-MM') ELSE to_char(p.plan_date, 'YYYY-MM-DD') END`;
+
+/** The plan columns every read selects, members aggregated in id order. Plans with no member row drop out. */
+const PLAN_SELECT = `SELECT p.id, p.place_kind, p.place_code, ${WIRE_DATE} AS date,
+                            array_agg(pm.member_id ORDER BY pm.member_id) AS member_ids
+                       FROM place_plans p
+                       JOIN place_plan_members pm ON pm.plan_id = p.id`;
+
+/** `comparePlans` in SQL (see the header). */
+const PLAN_ORDER = `ORDER BY p.plan_date, (p.plan_precision = 'month'),
+                             array_position(ARRAY['country', 'state', 'park']::text[], p.place_kind),
+                             p.place_code COLLATE "C", p.id`;
+
+const TODAY = `SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS today`;
+
+interface PlanRow { id: number; place_kind: PlaceKind; place_code: string; date: string; member_ids: number[] }
+const planOf = (r: PlanRow): PlacePlan => ({ id: r.id, kind: r.place_kind, code: r.place_code, date: r.date, memberIds: r.member_ids.map(Number) });
+
+/** A refusal carried out of a transaction so the wrapper rolls back and the route still answers 400. */
+class Refusal extends Error {
+  constructor(readonly result: PlaceResult<never>) { super('refused'); }
+}
+
+async function inTransaction<T>(begin: string, work: (q: Queryable) => Promise<T>): Promise<T> {
+  const client = await db.connect();
+  try {
+    await client.query(begin);
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** Runs a write; a `Refusal`, a duplicate key or a vanished member becomes its 400, anything else throws. */
+async function writing<T>(work: (q: Queryable) => Promise<T>): Promise<PlaceResult<T>> {
+  try {
+    return { ok: true, value: await inTransaction('BEGIN', work) };
+  } catch (err) {
+    if (err instanceof Refusal) return err.result;
+    const code = typeof err === 'object' && err !== null && 'code' in err ? (err as { code: unknown }).code : undefined;
+    // 23505: the (kind, code, date, precision) key, decided by the database (P2). 23503: a member
+    // deleted between the check and the insert; the whole request writes nothing either way.
+    if (code === '23505') return invalid(DUPLICATE_PLAN_MESSAGE);
+    if (code === '23503') return invalid('memberIds: every member must exist.');
+    throw err;
+  }
+}
+
+async function todayOf(q: Queryable): Promise<string> {
+  return (await q.query<{ today: string }>(TODAY)).rows[0].today;
+}
+
+async function planById(q: Queryable, id: number): Promise<PlacePlan | null> {
+  const r = await q.query<PlanRow>(`${PLAN_SELECT} WHERE p.id = $1 GROUP BY p.id`, [id]);
+  return r.rows[0] ? planOf(r.rows[0]) : null;
+}
+
+/** Inserts the member rows of a plan; every id must name an existing member, or the request is refused. */
+async function insertMembers(q: Queryable, planId: number, memberIds: readonly number[]): Promise<void> {
+  const r = await q.query(
+    `INSERT INTO place_plan_members (plan_id, member_id)
+     SELECT $1, m.id FROM household_members m WHERE m.id = ANY($2::int[])`, [planId, memberIds]);
+  if (r.rowCount !== memberIds.length) throw new Refusal(invalid('memberIds: every member must exist.'));
+}
+
+/** The date's "not in the past" rule against Postgres's today, as a refusal. */
+function dateRefusal(date: string, today: string): PlaceResult<never> | null {
+  const problem = planDateProblem(date, today);
+  return problem ? invalid(`date ${problem}.`) : null;
+}
+
+// ─── Reads ─────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What `GET /places/plans` answers and what the page lists: Postgres's today and every catalog-valid
+ * plan in the order of the header. Both reads see one snapshot.
+ */
+export async function loadPlans(): Promise<PlansResponse> {
+  return inTransaction('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', async (q) => {
+    const today = await todayOf(q);
+    const plans = await q.query<PlanRow>(`${PLAN_SELECT} WHERE ${IN_CATALOG} GROUP BY p.id ${PLAN_ORDER}`, CATALOG_PARAMS);
+    return { today, plans: plans.rows.map(planOf) };
+  });
+}
+
+// ─── Writes ────────────────────────────────────────────────────────────────────────────────────
+
+/** Create a plan. The body has passed `PlanWriteRequestSchema`; this checks the date against today. */
+export async function createPlan(body: PlanWriteRequest): Promise<PlaceResult<PlanCreateResponse>> {
+  const parsed = parsePlanDate(body.date);
+  if (!parsed) return invalid('date must be YYYY-MM-DD or YYYY-MM.');
+  return writing(async (q) => {
+    const refusal = dateRefusal(body.date, await todayOf(q));
+    if (refusal) throw new Refusal(refusal);
+    const r = await q.query<{ id: number }>(
+      `INSERT INTO place_plans (place_kind, place_code, plan_date, plan_precision) VALUES ($1, $2, $3::date, $4)
+       ON CONFLICT ON CONSTRAINT place_plans_place_date_key DO NOTHING
+       RETURNING id`, [body.kind, body.code, parsed.start, parsed.precision]);
+    if (!r.rows[0]) throw new Refusal(invalid(DUPLICATE_PLAN_MESSAGE));
+    await insertMembers(q, r.rows[0].id, body.memberIds);
+    return { plan: (await planById(q, r.rows[0].id))! };
+  });
+}
+
+/**
+ * Replace a plan (P5): place, date and member set. The body's date must not be past, on every PUT,
+ * even one that leaves an already-past date as it was. An absent id is 404; landing on another plan's
+ * (kind, code, date, precision) is the duplicate 400.
+ */
+export async function replacePlan(id: number, body: PlanWriteRequest): Promise<PlaceResult<PlanCreateResponse>> {
+  const parsed = parsePlanDate(body.date);
+  if (!parsed) return invalid('date must be YYYY-MM-DD or YYYY-MM.');
+  return writing(async (q) => {
+    const refusal = dateRefusal(body.date, await todayOf(q));
+    if (refusal) throw new Refusal(refusal);
+    const held = await q.query('SELECT 1 FROM place_plans WHERE id = $1 FOR UPDATE', [id]);
+    if (!held.rows[0]) throw new Refusal(notFound());
+    await q.query(
+      `UPDATE place_plans SET place_kind = $2, place_code = $3, plan_date = $4::date, plan_precision = $5, updated_at = NOW()
+        WHERE id = $1`, [id, body.kind, body.code, parsed.start, parsed.precision]);
+    await q.query('DELETE FROM place_plan_members WHERE plan_id = $1', [id]);
+    await insertMembers(q, id, body.memberIds);
+    return { plan: (await planById(q, id))! };
+  });
+}
+
+/** Delete a plan by id, an orphan included. Deleting one that is not there is `removed: false`. */
+export async function deletePlan(id: number): Promise<PlaceResult<PlanDeleteResponse>> {
+  const r = await db.query('DELETE FROM place_plans WHERE id = $1', [id]);
+  return { ok: true, value: { removed: (r.rowCount ?? 0) > 0 } };
+}
+
+/**
+ * Mark a past plan visited (P7, see the header). An absent plan, including one a concurrent call has
+ * just marked, is `{ marked: false, visits: [] }`. A plan that is not past, or an orphan, is refused and
+ * nothing changes. The answer lists the plan's members' visits at the place, by member id, as stored.
+ */
+export async function markPlanVisited(id: number): Promise<PlaceResult<PlanVisitedResponse>> {
+  return writing(async (q) => {
+    const held = await q.query<{ place_kind: PlaceKind; place_code: string; date: string; today: string }>(
+      `SELECT p.place_kind, p.place_code, ${WIRE_DATE} AS date, to_char(CURRENT_DATE, 'YYYY-MM-DD') AS today
+         FROM place_plans p WHERE p.id = $1 FOR UPDATE`, [id]);
+    const plan = held.rows[0];
+    if (!plan) return { marked: false, visits: [] };
+    if (!isPlaceInCatalog(plan.place_kind, plan.place_code)) throw new Refusal(invalid('That place is no longer in the list. Remove the plan instead.'));
+    if (!planIsPast(plan.date, plan.today)) throw new Refusal(invalid('Only a plan whose date has passed can be marked visited.'));
+    const written = await q.query<{ member_id: number }>(
+      `WITH members AS (SELECT member_id FROM place_plan_members WHERE plan_id = $1),
+            up AS (INSERT INTO place_visits (member_id, place_kind, place_code, first_year)
+                   SELECT m.member_id, p.place_kind, p.place_code, EXTRACT(YEAR FROM p.plan_date)::int
+                     FROM members m, place_plans p WHERE p.id = $1
+                   ON CONFLICT (member_id, place_kind, place_code)
+                   DO UPDATE SET first_year = EXCLUDED.first_year, updated_at = NOW()
+                   WHERE place_visits.first_year IS NULL
+                   RETURNING member_id),
+            gone AS (DELETE FROM place_plans WHERE id = $1 RETURNING id)
+       SELECT member_id FROM members`, [id]);
+    const memberIds = written.rows.map((r) => r.member_id);
+    const visits = await q.query<{ member_id: number; first_year: number | null }>(
+      `SELECT member_id, first_year FROM place_visits
+        WHERE member_id = ANY($1::int[]) AND place_kind = $2 AND place_code = $3
+        ORDER BY member_id`, [memberIds, plan.place_kind, plan.place_code]);
+    const out: PlaceVisit[] = visits.rows.map((v) => ({ memberId: v.member_id, kind: plan.place_kind, code: plan.place_code, year: v.first_year }));
+    return { marked: true, visits: out };
+  });
+}

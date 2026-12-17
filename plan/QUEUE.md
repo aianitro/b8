@@ -132,6 +132,7 @@ the item that justified it.
 | PL1-visited-places | outside §5 ([ITEM.md](tasks/PL1-visited-places/ITEM.md)) | **MERGED** 2026-12-16 `05b7780` (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; nits N1 N4 N5) — Full tier; new Places page: countries, US states, 63 national parks per household member, map with per-member pins | — | new contracts + migration |
 | PL1a-places-fill | outside §5 ([ITEM.md](tasks/PL1a-places-fill/ITEM.md)) | **MERGED** 2026-12-16 `7f963ad` (G0 ✅ G1 n/a G2 ✅ (A1) G3 skipped (Light) G4 ✅) — Light tier; shade visited regions by how many members went, `?who=<id>` focuses one member in their colour | PL1 (merged) | none |
 | PL1d-places-show-switch | outside §5 ([GATES.md](tasks/PL1d-places-show-switch/GATES.md)) | **MERGED** 2026-12-16 — tweak lane, review clean; "Show: Everyone | member" switch beside World/US on /places, same `who` param | PL1a (merged) | none |
+| PL2-places-plans | outside §5 ([ITEM.md](tasks/PL2-places-plans/ITEM.md)) | **G4** (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅ 2026-12-16; A0a–A0d, A1, A2; nits N1 N3 N4 N5) — Full tier; planned visits on /places: day or month, per member, hollow pins, "Did you go?" | PL1e (merged) | new contracts + migration |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

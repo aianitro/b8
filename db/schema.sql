@@ -2856,3 +2856,78 @@ CREATE TABLE place_visits (
     END),
   CONSTRAINT place_visits_member_place_key UNIQUE (member_id, place_kind, place_code)
 );
+
+-- ─── Planned visits (PL2, migrations/1794200000000_place_plans.sql has the argument) ────────
+-- One row is one planned trip to one place on one date, with its members in place_plan_members. The place
+-- is named as in place_visits: (place_kind, place_code) text, shape checked, NO foreign key to a catalog
+-- (the catalogs live in code; an orphan is invisible to the app but deletable). Nothing existing was
+-- altered. Nothing derived is stored: no "done" or status column (past is a read-time rule against
+-- CURRENT_DATE, and a resolved plan is deleted, with its visits written to place_visits), no notes, no
+-- trip link, no user column (household data), no count. No plan is ever seeded: this repository is public.
+--   plan_date      — the planned day; a MONTH plan stores the FIRST day of its month, so one column serves
+--                    sorting and comparison. 1900-01-01 to 2100-12-31, so EXTRACT(YEAR ...) always fits
+--                    place_visits_year_range. "Not in the past" is the route's rule (a CHECK reading the
+--                    date is not immutable and can break a restore).
+--   plan_precision — 'day' or 'month'; never NULL (a plan always has a date).
+-- UNIQUE (place_kind, place_code, plan_date, plan_precision) decides concurrent creates (SQLSTATE 23505
+-- becomes 400); a day plan and a month plan on the same first-of-month date are distinct rows. updated_at
+-- has no trigger (as place_visits): the route's UPDATE sets it.
+CREATE TABLE place_plans (
+  id              SERIAL PRIMARY KEY,
+  place_kind      TEXT NOT NULL
+                    CONSTRAINT place_plans_kind_check CHECK (place_kind IN ('country', 'state', 'park')),
+  place_code      TEXT NOT NULL,
+  plan_date       DATE NOT NULL
+                    CONSTRAINT place_plans_date_range CHECK (plan_date BETWEEN DATE '1900-01-01' AND DATE '2100-12-31'),
+  plan_precision  TEXT NOT NULL
+                    CONSTRAINT place_plans_precision_check CHECK (plan_precision IN ('day', 'month')),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT place_plans_code_shape CHECK (
+    CASE place_kind
+      WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'state'   THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'park'    THEN place_code ~ '^[a-z]{4}$'
+      ELSE false
+    END),
+  CONSTRAINT place_plans_month_first_day CHECK (plan_precision = 'day' OR EXTRACT(DAY FROM plan_date) = 1),
+  CONSTRAINT place_plans_place_date_key UNIQUE (place_kind, place_code, plan_date, plan_precision)
+);
+
+-- Which members intend to go. The primary key makes a member appear once per plan. Both references
+-- cascade: a deleted plan takes its member rows, a deleted household member leaves every plan, and the
+-- trigger below then removes a plan left with no member (a plan that keeps another member keeps it). The
+-- database does NOT forbid inserting a memberless plan (the route inserts the plan, then its members, in
+-- one transaction); "at least one member" on create and edit is the route's and the contract's rule.
+CREATE TABLE place_plan_members (
+  plan_id    INTEGER NOT NULL REFERENCES place_plans(id) ON DELETE CASCADE,
+  member_id  INTEGER NOT NULL REFERENCES household_members(id) ON DELETE CASCADE,
+  CONSTRAINT place_plan_members_pkey PRIMARY KEY (plan_id, member_id)
+);
+
+-- Serves the ?who= filter and the member-deletion cascade; the primary key leads with plan_id and cannot.
+CREATE INDEX place_plan_members_member_idx ON place_plan_members (member_id);
+
+-- Removes a plan that ends a transaction with no member row. A DEFERRED constraint trigger, so it judges
+-- the state at COMMIT: a route that replaces a plan's members (delete the old rows, insert the new) in one
+-- transaction keeps the plan, which an immediate AFTER row trigger would have deleted. A row trigger (not a
+-- statement trigger with a transition table) so it does not depend on how foreign-key cascades fire
+-- statement triggers; a bulk delete is judged on the final state. It locks the plan first, so a concurrent
+-- transaction that is adding a member is waited for and then seen. When the plan itself was deleted its row
+-- is already gone at commit, FOUND is false and the cascade ends quietly.
+CREATE FUNCTION place_plan_members_drop_memberless() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM 1 FROM place_plans WHERE id = OLD.plan_id FOR UPDATE;
+  IF FOUND AND NOT EXISTS (SELECT 1 FROM place_plan_members WHERE plan_id = OLD.plan_id) THEN
+    DELETE FROM place_plans WHERE id = OLD.plan_id;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER place_plan_members_drop_memberless
+  AFTER DELETE ON place_plan_members
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW
+  EXECUTE FUNCTION place_plan_members_drop_memberless();

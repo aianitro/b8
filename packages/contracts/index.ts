@@ -68,6 +68,9 @@ export * from './trips';
 // CONTRACT_SCHEMAS.
 export * from './places';
 export * from './placesCatalog';
+// PL2. Planned visits: per-route request/response surface plus pure date functions, like places: not in
+// CONTRACT_SCHEMAS.
+export * from './placePlans';
 
 /**
  * Every non-envelope export of shared/types.ts, keyed by the exact name that file exports.

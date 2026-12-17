@@ -25,8 +25,19 @@ export const dynamic = 'force-dynamic';
 // THE ORDER IS THE OWNER'S (option C, A6): the title, the map with its World/US switch, the members
 // as one row of chips, then the bucket tabs and the list, at every width, so the pins are on the
 // first screen of a phone.
+//
+// PLANNED VISITS (PL2) come from `loadPlans`, the store function `GET /api/v1/places/plans` calls, with
+// the database's `today` in the same payload, so nothing on the page reads a clock. They are loaded
+// apart from the visits: a failed plans load shows one sentence where the Planned section would be,
+// and the map, the chips and the lists still render (without hollow pins). The `who` the page resolved
+// is handed to the plan filter (`plansForWho`) and to the map, so the Show switch filters plans
+// exactly as it filters visits. The Planned section sits under the member chips, above the lists.
 
 import { loadPlaces } from '@/lib/placesStore';
+import { loadPlans } from '@/lib/placePlansStore';
+import { plansForWho } from '@/lib/places/planPins';
+import type { PlansResponse } from '@b8/contracts/placePlans';
+import PlacePlans from '@/components/PlacePlans';
 import { resolvePlacesParams, resolveWho, type PlacesSearchParams } from '@/lib/places/params';
 import { visitsOfKind } from '@/lib/places/fill';
 import type { PlacesResponse } from '@b8/contracts/places';
@@ -47,6 +58,14 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
     console.error(JSON.stringify({ level: 'error', scope: 'places', message: 'places page load failed', error: err instanceof Error ? err.name : typeof err, code }));
     data = null;
   }
+  let plans: PlansResponse | null = null;
+  try {
+    plans = await loadPlans();
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : undefined;
+    console.error(JSON.stringify({ level: 'error', scope: 'places', message: 'place plans load failed', error: err instanceof Error ? err.name : typeof err, code }));
+    plans = null;
+  }
   const who = data === null ? null : resolveWho(await searchParams, data.members.map((m) => m.id));
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
@@ -62,8 +81,13 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
             <PlacesMapSwitch map={map} bucket={bucket} who={who} />
             <PlacesWhoSwitch map={map} bucket={bucket} who={who} members={data.members} />
           </div>
-          <PlacesMap view={map} members={data.members} visits={data.visits} who={who} />
+          <PlacesMap view={map} members={data.members} visits={data.visits} who={who} plans={plans?.plans} />
           <PlacesMembers members={data.members} map={map} bucket={bucket} who={who} />
+          {plans === null ? (
+            <p data-plans-error="" className="mb-4 text-red-500 text-sm">Planned visits could not be loaded. Reload the page to try again.</p>
+          ) : (
+            <PlacePlans today={plans.today} plans={plansForWho(plans.plans, who)} members={data.members} who={who} />
+          )}
           <PlacesBucketTabs map={map} bucket={bucket} who={who} />
           <PlacesList
             key={bucket}
