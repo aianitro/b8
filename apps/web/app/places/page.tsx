@@ -6,6 +6,8 @@ export const dynamic = 'force-dynamic';
 // TWO URL PARAMETERS, both optional: `map` (`world` or `us`) and `bucket` (`countries`, `states` or
 // `parks`). An absent or unknown value falls back to `world` and `countries` through
 // `resolvePlacesParams`; a page has nobody to refuse a bad value to, so it never errors on one.
+// PL1a adds a third, `who`, the member the map is focused on; it is resolved by `resolveWho` against
+// the members just loaded, after the load, and anything that is not a current member is Everyone.
 //
 // THE PAYLOAD IS THE API'S. The page reads exactly what `GET /api/v1/places` answers, from the same
 // store function, so the two cannot disagree; the map, the member strip and the lists are drawn from
@@ -25,7 +27,8 @@ export const dynamic = 'force-dynamic';
 // first screen of a phone.
 
 import { loadPlaces } from '@/lib/placesStore';
-import { resolvePlacesParams, type PlacesSearchParams } from '@/lib/places/params';
+import { resolvePlacesParams, resolveWho, type PlacesSearchParams } from '@/lib/places/params';
+import { visitsOfKind } from '@/lib/places/fill';
 import type { PlacesResponse } from '@b8/contracts/places';
 import PlacesMembers from '@/components/PlacesMembers';
 import PlacesMap from '@/components/PlacesMap';
@@ -44,6 +47,7 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
     console.error(JSON.stringify({ level: 'error', scope: 'places', message: 'places page load failed', error: err instanceof Error ? err.name : typeof err, code }));
     data = null;
   }
+  const who = data === null ? null : resolveWho(await searchParams, data.members.map((m) => m.id));
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
       <div className="mb-4">
@@ -54,15 +58,15 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
         <p className="text-red-500 text-sm">Places could not be loaded. Reload the page to try again.</p>
       ) : (
         <>
-          <PlacesMapSwitch map={map} bucket={bucket} />
-          <PlacesMap view={map} members={data.members} visits={data.visits} />
-          <PlacesMembers members={data.members} />
-          <PlacesBucketTabs map={map} bucket={bucket} />
+          <PlacesMapSwitch map={map} bucket={bucket} who={who} />
+          <PlacesMap view={map} members={data.members} visits={data.visits} who={who} />
+          <PlacesMembers members={data.members} map={map} bucket={bucket} who={who} />
+          <PlacesBucketTabs map={map} bucket={bucket} who={who} />
           <PlacesList
             key={bucket}
             kind={kind}
             members={data.members.map((m) => ({ id: m.id, displayName: m.displayName }))}
-            visits={data.visits.filter((v) => v.kind === kind)}
+            visits={visitsOfKind(data.visits, kind)}
           />
         </>
       )}

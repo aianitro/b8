@@ -2,6 +2,9 @@
 // buckets (Countries, US states, US national parks) above the list. Links, drawn as the Trips page
 // draws its tabs (a segmented control), so a reload and a `router.refresh()` after an edit stay on
 // the same view; each link keeps the other switch's value. The current one is marked `aria-current`.
+//
+// PL1a: both switches also keep the focused member (`who`), already resolved by the page, so moving
+// between World and US or between the lists does not drop the focus. Without one the hrefs are PL1's.
 
 import Link from 'next/link';
 import type { PlaceBucketKey, PlaceMapView } from '@b8/contracts/places';
@@ -13,11 +16,11 @@ const BUCKET_LABEL: Record<PlaceBucketKey, string> = { countries: 'Countries', s
 const tab = (current: boolean) =>
   `flex min-h-11 sm:min-h-8 items-center justify-center rounded-md px-3 text-sm font-medium ${current ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`;
 
-export function PlacesMapSwitch({ map, bucket }: { map: PlaceMapView; bucket: PlaceBucketKey }) {
+export function PlacesMapSwitch({ map, bucket, who = null }: { map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null }) {
   return (
     <nav aria-label="Map" className="mb-3 inline-grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1">
       {(['world', 'us'] as const).map((m) => (
-        <Link key={m} href={placesHref({ map: m, bucket })} data-map-link={m} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
+        <Link key={m} href={placesHref({ map: m, bucket, who })} data-map-link={m} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
           {MAP_LABEL[m]}
         </Link>
       ))}
@@ -25,11 +28,11 @@ export function PlacesMapSwitch({ map, bucket }: { map: PlaceMapView; bucket: Pl
   );
 }
 
-export function PlacesBucketTabs({ map, bucket }: { map: PlaceMapView; bucket: PlaceBucketKey }) {
+export function PlacesBucketTabs({ map, bucket, who = null }: { map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null }) {
   return (
     <nav aria-label="Lists" className="mb-4 grid grid-cols-3 gap-1 rounded-lg bg-gray-100 p-1 sm:inline-grid">
       {(['countries', 'states', 'parks'] as const).map((b) => (
-        <Link key={b} href={placesHref({ map, bucket: b })} data-bucket-link={b} aria-current={b === bucket ? 'page' : undefined} className={tab(b === bucket)}>
+        <Link key={b} href={placesHref({ map, bucket: b, who })} data-bucket-link={b} aria-current={b === bucket ? 'page' : undefined} className={tab(b === bucket)}>
           {BUCKET_LABEL[b]}
         </Link>
       ))}
