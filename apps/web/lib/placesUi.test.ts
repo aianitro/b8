@@ -147,10 +147,10 @@ describe('places UI', () => {
   it('PL1-UI6: the test seams and the map\'s accessible name are rendered', () => {
     const world = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS }));
     expect(world).toMatch(/<div data-map="world" role="img" aria-label="World map of countries visited\. ZQPL1 Alice: 2 of 195 countries\. ZQPL1 Bob: 1 of 195 countries\."/);
-    const pins = [...world.matchAll(/<span data-pin="" data-member="(\d+)" data-kind="(\w+)" data-code="(\w+)" data-fill="(#[0-9a-f]+)" style="background-color:(#[0-9a-f]+);color:(#[0-9a-f]+)" class="([^"]+)">([^<]*)</g)];
+    const pins = [...world.matchAll(/<span data-pin="" data-member="(\d+)" data-kind="(\w+)" data-code="(\w+)" data-fill="(#[0-9a-f]+)" style="background-color:(#[0-9a-f]+)" class="([^"]+)"><\/span>/g)];
     expect(pins.map((p) => `${p[1]} ${p[3]}`)).toEqual(['4 FR', '9 FR', '4 JP']);
     expect(pins.map((p) => p[4])).toEqual([PIN_PALETTE[0].hex, PIN_PALETTE[1].hex, PIN_PALETTE[0].hex]);
-    expect(pins.every((p) => p[4] === p[5] && /\bh-4 w-4\b/.test(p[7]) && /\bring-2 ring-white\b/.test(p[7]) && p[8] === 'Z')).toBe(true);
+    expect(pins.every((p) => p[4] === p[5] && /\bh-4 w-4\b/.test(p[6]) && /\bring-2 ring-white\b/.test(p[6]))).toBe(true);
     // Members 4 and 9 at France are one row, in id order; JP is its own row.
     const rows = [...world.matchAll(/data-pin-row="([\w-]+)" style="left:clamp\([^"]+\);top:clamp\([^"]+\)"/g)].map((m) => m[1]);
     expect(rows).toEqual(['country-FR', 'country-JP']);

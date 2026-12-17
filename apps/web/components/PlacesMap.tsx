@@ -12,8 +12,9 @@
 // is the one place this page uses an inline style: it is data, a different value for every row.
 //
 // A pin is a circle (a country or a state) or a square (a park), filled with the member's palette
-// colour, ringed in white so it reads over land, and carrying the member's initial, so colour is
-// never the only cue (S7). Palette hexes come from the contracts module, never from here.
+// colour and ringed in white so it reads over land. It carries no letter (owner 2026-12-16): the
+// chips under the map pair each colour with a name, and the lists below are the text equivalent.
+// Palette hexes come from the contracts module, never from here.
 //
 // The map is one image to assistive technology (`role="img"` on the box holding both layers), named
 // with the view and every member's count; the lists below it are its text equivalent (S14).
@@ -28,7 +29,7 @@
 // Everyone view when something on this map is filled.
 
 import { Fragment } from 'react';
-import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, pinInitial, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
+import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
 import type { PlaceMapView } from '@b8/contracts/places';
 import { mapWorld } from '@/lib/places/mapWorld';
 import { mapUs } from '@/lib/places/mapUs';
@@ -70,10 +71,8 @@ export default function PlacesMap({ view, members, visits, who = null }: { view:
               const colour = PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0];
               return (
                 <span key={memberId} data-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code} data-fill={colour.hex}
-                  style={{ backgroundColor: colour.hex, color: colour.ink }}
-                  className={`flex h-4 w-4 shrink-0 items-center justify-center text-[10px] font-semibold leading-none ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`}>
-                  {pinInitial(member.displayName)}
-                </span>
+                  style={{ backgroundColor: colour.hex }}
+                  className={`block h-4 w-4 shrink-0 ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`} />
               );
             })}
           </span>

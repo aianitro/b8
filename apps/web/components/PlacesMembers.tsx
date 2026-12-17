@@ -1,7 +1,7 @@
 'use client';
 
 // Places (PL1) — the members of /places as one compact row of chips under the map (owner option C,
-// A6): each chip is the member's pin (colour and initial, as on the map), their name, and their three
+// A6): each chip is the member's pin (colour only, as on the map), their name, and their three
 // counts in short form, "2 · 1 · 0", with the full sentence ("2 of 195 countries · 1 of 51 states ·
 // 0 of 63 parks") for assistive technology. Three chips wrap to at most two lines at 390 px.
 // (PL1a: the 44 px swatch target makes each chip wider on a phone, so three chips with longer names
@@ -26,7 +26,7 @@
 import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { PIN_PALETTE, pinInitial, type PinColor, type PlaceBucketKey, type PlaceMapView, type PlaceMember } from '@b8/contracts/places';
+import { PIN_PALETTE, type PinColor, type PlaceBucketKey, type PlaceMapView, type PlaceMember } from '@b8/contracts/places';
 import { countsText } from '@/lib/places/pins';
 import { placesHref } from '@/lib/places/params';
 import { placesRequest } from '@/lib/places/client';
@@ -62,10 +62,8 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
     <li data-member-chip={member.id} data-focused={focused ? 'true' : undefined}
       className={`flex min-h-11 min-w-0 items-center rounded-full border pr-2.5 hover:bg-gray-50 sm:min-h-0 sm:py-1 sm:pl-1 ${focused ? 'border-gray-900 ring-1 ring-gray-900' : 'border-gray-200'}`}>
       <span data-swatch-hit={member.id} className="relative flex h-11 w-11 shrink-0 items-center justify-center sm:h-6 sm:w-6">
-        <span aria-hidden="true" data-swatch={member.id} style={{ backgroundColor: colour.hex, color: colour.ink }}
-          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold leading-none ring-2 ring-white ${busy ? 'opacity-50' : ''}`}>
-          {pinInitial(member.displayName)}
-        </span>
+        <span aria-hidden="true" data-swatch={member.id} style={{ backgroundColor: colour.hex }}
+          className={`block h-5 w-5 shrink-0 rounded-full ring-2 ring-white ${busy ? 'opacity-50' : ''}`} />
         <select
           data-colour-select={member.id}
           aria-label={`Pin colour for ${member.displayName}`}

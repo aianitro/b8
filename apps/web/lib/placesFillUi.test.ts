@@ -42,7 +42,7 @@ const render = (props: { view: 'world' | 'us'; members?: PlaceMember[]; visits?:
 /** The opening tag of one outline's path. */
 const pathOf = (html: string, code: string) => html.match(new RegExp(`<path data-outline="${code}"[^>]*>`))?.[0] ?? '';
 const pathsOf = (html: string) => [...html.matchAll(/<path data-outline="([^"]+)"[^>]*>/g)];
-const PIN_RE = /<span data-pin="" data-member="(\d+)" data-kind="(\w+)" data-code="(\w+)" data-fill="(#[0-9a-f]+)" style="background-color:(#[0-9a-f]+);color:(#[0-9a-f]+)" class="([^"]+)">([^<]*)</g;
+const PIN_RE = /<span data-pin="" data-member="(\d+)" data-kind="(\w+)" data-code="(\w+)" data-fill="(#[0-9a-f]+)" style="background-color:(#[0-9a-f]+)" class="([^"]+)"><\/span>/g;
 
 /** A changed file's code (comments stripped) doing what the places files must not: count, filter visits, read the clock. */
 function scanProblems(file: string, src: string): string[] {
@@ -85,7 +85,7 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
     for (const view of ['world', 'us'] as const) {
       const a = render({ view });
       const b = render({ view, who: null });
-      const pins = (h: string) => [...h.matchAll(/<span data-pin-row="[^"]*"[^>]*>|<span data-pin=""[^>]*>[^<]*<\/span>/g)].map((m) => m[0]);
+      const pins = (h: string) => [...h.matchAll(/<span data-pin-row="[^"]*"[^>]*>|<span data-pin=""[^>]*><\/span>/g)].map((m) => m[0]);
       expect(pins(a)).toEqual(pins(b));
       expect(pins(a).length).toBeGreaterThan(0);
     }
@@ -93,7 +93,7 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
     const pins = [...world.matchAll(PIN_RE)];
     expect(pins).toHaveLength(7);
     expect(pins.map((p) => `${p[1]} ${p[3]}`)).toEqual(['4 DE', '9 DE', '9 ES', '4 FR', '9 FR', '12 FR', '12 JP']);
-    expect(pins.every((p) => p[4] === p[5] && /\bring-2 ring-white\b/.test(p[7]) && p[8] === 'Z')).toBe(true);
+    expect(pins.every((p) => p[4] === p[5] && /\bring-2 ring-white\b/.test(p[6]))).toBe(true);
   });
 
   it('PL1a-W3: focus on one member fills only their regions in their colour, draws only their pins, and names them', () => {
