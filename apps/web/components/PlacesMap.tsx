@@ -27,6 +27,11 @@
 // parks note lists only their parks. Every outline keeps the white stroke, so a filled region is
 // still separated from its neighbours. The legend sits under the map, inside the figure, and only in
 // Everyone view when something on this map is filled.
+//
+// ZOOM (owner 2026-12-16). The box is wrapped in `PlacesMapZoom`, a client component that never sees
+// the geometry: it transforms the `data-zoom-layer` div holding both layers and publishes the scale as
+// `--map-z`. Pin rows divide their size by it and outline strokes divide their width by it, so pins
+// stay `PIN_PX` and borders stay hairlines at any zoom. Keyed by view, so World/US starts at 1×.
 
 import { Fragment } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
@@ -35,6 +40,7 @@ import { mapWorld } from '@/lib/places/mapWorld';
 import { mapUs } from '@/lib/places/mapUs';
 import { farParksVisited, layoutPins, rowPosition } from '@/lib/places/pins';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
+import PlacesMapZoom from '@/components/PlacesMapZoom';
 
 export default function PlacesMap({ view, members, visits, who = null }: { view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null }) {
   const geo = view === 'us' ? mapUs : mapWorld;
@@ -46,9 +52,11 @@ export default function PlacesMap({ view, members, visits, who = null }: { view:
   const focusHex = (PIN_PALETTE.find((c) => c.key === focused?.pinColor) ?? PIN_PALETTE[0]).hex;
   return (
     <figure className="mb-4">
+      <PlacesMapZoom key={view}>
       <div data-map={view} role="img" aria-label={fill.label} data-who={who === null ? 'all' : String(who)}
         className="relative overflow-hidden rounded-xl border border-gray-200">
-        <svg viewBox={geo.viewBox} aria-hidden="true" className="block h-auto w-full">
+        <div data-zoom-layer="" className="relative origin-top-left">
+        <svg viewBox={geo.viewBox} aria-hidden="true" className="block h-auto w-full [&_path]:[stroke-width:calc(0.5px/var(--map-z,1))]">
           {geo.otherLand ? <path d={geo.otherLand} fill={PLACE_MAP_LAND_FILL} stroke={PLACE_MAP_PAGE_BACKGROUND} strokeWidth={0.5} /> : null}
           {Object.entries(geo.outlines).map(([code, path]) => {
             const region = fill.regions.get(code);
@@ -64,7 +72,7 @@ export default function PlacesMap({ view, members, visits, who = null }: { view:
         </svg>
         {rows.map((row) => (
           <span key={`${row.kind}-${row.code}`} data-pin-row={`${row.kind}-${row.code}`} style={rowPosition(geo, row)}
-            className="absolute flex -translate-x-1/2 -translate-y-1/2 gap-1.5">
+            className="absolute flex -translate-x-1/2 -translate-y-1/2 gap-1.5 [scale:calc(1/var(--map-z,1))]">
             {row.pins.map(({ memberId }) => {
               const member = byId.get(memberId);
               if (!member) return null;
@@ -77,7 +85,9 @@ export default function PlacesMap({ view, members, visits, who = null }: { view:
             })}
           </span>
         ))}
+        </div>
       </div>
+      </PlacesMapZoom>
       {fill.legend.length ? (
         <p data-legend="" className="mt-2 text-xs text-gray-500">
           {LEGEND_PREFIX}{' '}
