@@ -11,7 +11,7 @@
 // of the box (`rowPosition`), the pins side by side in member-id order (`layoutPins`). The position
 // is the one place this page uses an inline style: it is data, a different value for every row.
 //
-// A pin is a circle (a country or a state) or a square (a park), filled with the member's palette
+// In the installed app a pin is a circle (a country or a state) or a square (a park), filled with the member's palette
 // colour and ringed in white so it reads over land. It carries no letter (owner 2026-12-16): the
 // chips under the map pair each colour with a name, and the lists below are the text equivalent.
 // Palette hexes come from the contracts module, never from here.
@@ -38,9 +38,16 @@ import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type Place
 import type { PlaceMapView } from '@b8/contracts/places';
 import { mapWorld } from '@/lib/places/mapWorld';
 import { mapUs } from '@/lib/places/mapUs';
-import { farParksVisited, layoutPins, rowPosition } from '@/lib/places/pins';
+import { PIN_PX, farParksVisited, layoutPins, rowPosition } from '@/lib/places/pins';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
+
+// Browser pins (owner 2026-12-16): outside the installed app each pin is a teardrop, `PIN_PX` wide and
+// `PIN_GLYPH_H` tall, lifted by half its height so the tip, not the middle, sits on the place. A
+// country or state carries a white dot, a park a white peak. The installed app (`standalone`) keeps the
+// round and square dots above; both are in the HTML and CSS picks one.
+const PIN_GLYPH_H = 22;
+const PIN_GLYPH_PATH = 'M12 1C5.9 1 1 5.9 1 12c0 8.3 9.6 17.6 10.3 18.3a1 1 0 0 0 1.4 0C13.4 29.6 23 20.3 23 12 23 5.9 18.1 1 12 1z';
 
 export default function PlacesMap({ view, members, visits, who = null }: { view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null }) {
   const geo = view === 'us' ? mapUs : mapWorld;
@@ -78,9 +85,18 @@ export default function PlacesMap({ view, members, visits, who = null }: { view:
               if (!member) return null;
               const colour = PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0];
               return (
-                <span key={memberId} data-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code} data-fill={colour.hex}
-                  style={{ backgroundColor: colour.hex }}
-                  className={`block h-4 w-4 shrink-0 ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`} />
+                <Fragment key={memberId}>
+                  <span data-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code} data-fill={colour.hex}
+                    style={{ backgroundColor: colour.hex }}
+                    className={`hidden h-4 w-4 shrink-0 ring-2 ring-white standalone:block ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`} />
+                  <svg data-pin-glyph="" width={PIN_PX} height={PIN_GLYPH_H} viewBox="0 0 24 33" aria-hidden="true"
+                    className="block shrink-0 -translate-y-[11px] drop-shadow-[0_1px_1.5px_rgb(0_0_0/0.35)] standalone:hidden">
+                    <path d={PIN_GLYPH_PATH} fill={colour.hex} stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" />
+                    {row.shape === 'square'
+                      ? <path d="M12 6.5l5.5 9.5h-11z" fill="#fff" strokeLinejoin="round" />
+                      : <circle cx={12} cy={12} r={4.25} fill="#fff" />}
+                  </svg>
+                </Fragment>
               );
             })}
           </span>
