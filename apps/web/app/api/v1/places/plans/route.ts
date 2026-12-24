@@ -16,10 +16,12 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * `POST /api/v1/places/plans` — create a plan: a catalog place, a day or a month that is not in the
- * past on Postgres's calendar, and one or more existing members. 201 with the stored plan. The same
- * (kind, code, date, precision) twice is 400 with one fixed sentence; a member id that does not exist
- * is 400 (a body value, not a path) and nothing is written.
+ * `POST /api/v1/places/plans` — create a plan: a catalog place, or a typed place name with its parent
+ * country or US state (PL2a, the optional `name`), a day or a month that is not in the past on
+ * Postgres's calendar, and one or more existing members. 201 with the stored plan. The same place, date,
+ * precision and name (case aside) twice is 400 with one fixed sentence; a member id that does not exist
+ * is 400 (a body value, not a path) and nothing is written. The schema normalises the name, so the store
+ * never sees a raw one.
  */
 export async function POST(req: NextRequest) {
   const caller = await callerOf(req);

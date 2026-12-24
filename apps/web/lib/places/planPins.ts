@@ -18,6 +18,13 @@
 // that member's hollow pins; a kept plan still lists every member (the row shows all their dots).
 // `who` arrives already resolved by `resolveWho`, so a junk value is `null`, Everyone.
 //
+// FREE-FORM PLANS (PL2a, SPEC.md Q6) need no rule of their own here. On the wire a free-form plan's
+// (kind, code) is its PARENT country or US state, so it pins exactly where a catalog plan of the parent
+// would: at the parent's anchor, in the view that draws that kind, deduped with every other plan of the
+// same member and parent by the one (kind, code, member) key below, and suppressed when the member has
+// a visit for the parent. The typed name is deliberately NOT part of any key and never reaches a pin
+// entry: a second named plan in the same parent must not draw a second pin (PL2a-U1, U6).
+//
 // PAST OR NOT is the contract's `planIsPast` against the server's `today`; nothing here reads a clock.
 //
 // The loops below are plain `for` loops on purpose: the places source scans (PL1-UI4, PL1a-W8,

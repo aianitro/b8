@@ -2869,9 +2869,16 @@ CREATE TABLE place_visits (
 --                    place_visits_year_range. "Not in the past" is the route's rule (a CHECK reading the
 --                    date is not immutable and can break a restore).
 --   plan_precision — 'day' or 'month'; never NULL (a plan always has a date).
--- UNIQUE (place_kind, place_code, plan_date, plan_precision) decides concurrent creates (SQLSTATE 23505
+-- The unique index place_plans_place_date_key (below the table) decides concurrent creates (SQLSTATE 23505
 -- becomes 400); a day plan and a month plan on the same first-of-month date are distinct rows. updated_at
 -- has no trigger (as place_visits): the route's UPDATE sets it.
+--   place_name     — (PL2a, migrations/1794300000000_place_plan_names.sql has the argument) NULL = a CATALOG plan:
+--                    (place_kind, place_code) is the place itself, as every row before PL2a. NOT NULL = a FREE-FORM
+--                    plan: the typed name, with (place_kind, place_code) as its PARENT, a country or US state (never
+--                    a park). NULL does not mean "unknown name". Marking a free-form plan visited writes a visit for
+--                    the parent and discards the name. CHECKs: parent kind, 1 to 60 code points, no edge or double
+--                    space, no control character. NFC, Cf/Co/Cn and non-ASCII whitespace are the contract's rule
+--                    (normalizePlanName), not the database's.
 CREATE TABLE place_plans (
   id              SERIAL PRIMARY KEY,
   place_kind      TEXT NOT NULL
@@ -2883,6 +2890,7 @@ CREATE TABLE place_plans (
                     CONSTRAINT place_plans_precision_check CHECK (plan_precision IN ('day', 'month')),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  place_name      TEXT,
   CONSTRAINT place_plans_code_shape CHECK (
     CASE place_kind
       WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
@@ -2891,8 +2899,21 @@ CREATE TABLE place_plans (
       ELSE false
     END),
   CONSTRAINT place_plans_month_first_day CHECK (plan_precision = 'day' OR EXTRACT(DAY FROM plan_date) = 1),
-  CONSTRAINT place_plans_place_date_key UNIQUE (place_kind, place_code, plan_date, plan_precision)
+  CONSTRAINT place_plans_name_parent_kind CHECK (place_name IS NULL OR place_kind IN ('country', 'state')),
+  CONSTRAINT place_plans_name_length CHECK (place_name IS NULL OR char_length(place_name) BETWEEN 1 AND 60),
+  CONSTRAINT place_plans_name_check CHECK (
+    place_name IS NULL
+    OR (place_name = btrim(place_name, ' ')
+        AND place_name !~ '  '
+        AND place_name !~ '[[:cntrl:]]'))
 );
+
+-- The one key of a plan: place, date, precision and the lower-cased name, with '' standing for "no name" so two
+-- catalog plans on one key still collide (a plain UNIQUE over a nullable column would let both in). No real name
+-- is '' (place_plans_name_length). A free-form and a catalog plan on one key coexist; "Kyoto" and "kyoto" do not.
+-- An expression index, not a constraint, so ON CONFLICT ON CONSTRAINT cannot name it.
+CREATE UNIQUE INDEX place_plans_place_date_key
+  ON place_plans (place_kind, place_code, plan_date, plan_precision, (COALESCE(lower(place_name), '')));
 
 -- Which members intend to go. The primary key makes a member appear once per plan. Both references
 -- cascade: a deleted plan takes its member rows, a deleted household member leaves every plan, and the

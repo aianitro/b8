@@ -32,8 +32,8 @@
 // midnight or a month end. A plan for today, or for the current month, is NOT past: it is upcoming.
 //
 // ORDER. `plans` are ordered by `comparePlans` (the plan's first day ascending, then a day plan before
-// a month plan, then kind country, state, park, then code in byte order, then id), and `memberIds` inside
-// a plan are ascending. The store's ORDER BY must agree with `comparePlans`; no order depends on
+// a month plan, then kind country, state, park, then code in byte order, then the name (no name first, then
+// Unicode code point order), then id), and `memberIds` inside a plan are ascending. The store's ORDER BY must agree with `comparePlans`; no order depends on
 // insertion order or on the database's locale.
 //
 // MARK VISITED writes, for each member of the plan, a PL1 visit whose first-visit year is
@@ -41,12 +41,32 @@
 // the plan's year. It then removes the plan, in one statement. A plan that is not past, or whose code is
 // no longer in the catalog (an orphan), is refused with 400 and nothing is written.
 //
+// FREE-FORM PLANS (PL2a). A plan may carry a typed place name ("Kyoto", "Big Sur") instead of naming a
+// catalog place. On the wire that is ONE optional key, `name`, on the write request and on a plan. When
+// `name` is present, `kind` and `code` are the PARENT's: a catalog country or US state, never a park (there
+// is no `parentKind` or `parentCode` field). When `name` is absent the plan is a catalog plan exactly as in
+// PL2, and its JSON never contains a `name` key, not even `null` or `""`, so every PL2 body stays
+// byte-identical. `normalizePlanName` is the one decision on a typed name (NFC, trimmed, whitespace runs
+// collapsed, 1 to 60 code points, no control, format, private-use or unassigned character); the request
+// schema outputs the NORMALISED name and a plan must already hold one. Two plans on one parent, date and
+// precision are the same plan when their normalised names are equal after lower-casing (`planNameKey`; the
+// database's lower() is the authority and the unique index place_plans_place_date_key decides). The
+// endpoints, paths, envelopes, statuses and error codes above are UNCHANGED. MARK VISITED on a free-form
+// plan writes the visit for the PARENT (kind, code) with the year rule above and discards the name.
+//
 // STRICT OBJECTS throughout, the PL1 precedent: an extra key is exactly the key that must be refused.
 //
 // Layering as places.ts: `zod`, `./places` and `./placesCatalog` only. No `next/*`, no `pg`, no `lib/**`.
 
 import { z } from 'zod';
-import { PLACE_KINDS, PlaceIdSchema, PlaceKindSchema, PlaceVisitSchema, isPlaceInCatalog } from './places';
+import {
+  PLACE_KINDS,
+  PlaceIdSchema,
+  PlaceKindSchema,
+  PlaceVisitSchema,
+  isPlaceInCatalog,
+  placeLookup,
+} from './places';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────────────────
 
@@ -57,6 +77,9 @@ export type PlacePlanPrecision = z.infer<typeof PlacePlanPrecisionSchema>;
 
 /** The most members one plan may name; far above any household, a bound against an unbounded body. */
 export const PLACE_PLAN_MAX_MEMBERS = 50;
+
+/** The longest typed place name, in Unicode code points (not UTF-16 units, not bytes). */
+export const PLACE_PLAN_NAME_MAX = 60;
 
 const PLAN_YEAR_MIN = 1900;
 const PLAN_YEAR_MAX = 2100;
@@ -195,12 +218,77 @@ export function formatPlanDate(date: string): string {
   return p.day === null ? `${name} ${p.year}` : `${p.day} ${name} ${p.year}`;
 }
 
-type PlanOrderKey = Pick<PlacePlan, 'id' | 'kind' | 'code' | 'date'>;
+/**
+ * The one decision on a typed place name. Returns the NORMALISED name or `null` (refused).
+ *
+ * Refused: a non-string; any code point of the ORIGINAL input in Unicode category C (Cc, Cf, Cs, Co, Cn),
+ * so a tab or newline is refused rather than collapsed to a space, and a zero-width or bidi character, a
+ * private-use or unassigned code point and a lone surrogate are refused; a result that is empty; a result
+ * of more than `PLACE_PLAN_NAME_MAX` code points.
+ *
+ * Normalised: NFC; every run of Unicode White_Space (so the no-break and ideographic spaces count)
+ * collapsed to one U+0020; leading and trailing space removed. Case is preserved. Idempotent. Length is
+ * counted in code points so 60 emoji pass and 61 fail.
+ */
+export function normalizePlanName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  // Built with RegExp, not literals: the web tsconfig target rejects the u flag on a literal (TS1501).
+  if (new RegExp('\\p{C}', 'u').test(raw)) return null;
+  const name = raw
+    .normalize('NFC')
+    .replace(new RegExp('\\p{White_Space}+', 'gu'), ' ')
+    .replace(/^ | $/g, '');
+  if (name === '') return null;
+  if (Array.from(name).length > PLACE_PLAN_NAME_MAX) return null;
+  return name;
+}
+
+/**
+ * The contract's statement of the uniqueness comparison: the normalised name, lower-cased. The database's
+ * lower() is the authority (a test pins the two equal on its fixtures); this is not full Unicode
+ * case-folding. Throws `RangeError` for a name `normalizePlanName` refuses.
+ */
+export function planNameKey(name: string): string {
+  const normalised = normalizePlanName(name);
+  if (normalised === null) throw new RangeError('name is not a plan name');
+  return normalised.toLowerCase();
+}
+
+/**
+ * The place label shown for a plan: 'Kyoto, Japan' (the typed name, a comma, the parent's catalog name) for
+ * a free-form plan, the catalog name for a catalog plan; `null` when (kind, code) is not in the catalog (an
+ * orphan). A name equal to its parent's is shown as is ('Japan, Japan').
+ */
+export function planPlaceLabel(plan: Pick<PlacePlan, 'kind' | 'code' | 'name'>): string | null {
+  const entry = placeLookup(plan.kind, plan.code);
+  if (entry === undefined) return null;
+  return plan.name === undefined ? entry.name : `${plan.name}, ${entry.name}`;
+}
+
+type PlanOrderKey = Pick<PlacePlan, 'id' | 'kind' | 'code' | 'date' | 'name'>;
+
+/** Unicode code point order. UTF-16 order differs from it for astral characters, and the database does not use it. */
+function compareCodePoints(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i) as number;
+    const cb = b.codePointAt(j) as number;
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    i += ca > 0xffff ? 2 : 1;
+    j += cb > 0xffff ? 2 : 1;
+  }
+  if (i < a.length) return 1;
+  if (j < b.length) return -1;
+  return 0;
+}
 
 /**
  * The total order of `plans`: the plan's first day ascending, then a day plan before a month plan, then
- * kind (country, state, park), then code in byte order (so `DC` comes before `De`), then id. The store's
- * ORDER BY must equal this.
+ * kind (country, state, park), then code in byte order (so `DC` comes before `De`), then the name (a plan
+ * with no name BEFORE any named plan; named plans by the stored name in Unicode code point order, not
+ * locale order and not case-folded), then id. The store's ORDER BY must equal this (`COLLATE "C"` on a
+ * UTF-8 database orders by code point).
  */
 export function comparePlans(a: PlanOrderKey, b: PlanOrderKey): number {
   const pa = mustParse(a.date, 'date');
@@ -212,6 +300,12 @@ export function comparePlans(a: PlanOrderKey, b: PlanOrderKey): number {
   if (ka !== kb) return ka - kb;
   // Plain code-unit comparison, never a locale collator: the database orders with COLLATE "C".
   if (a.code !== b.code) return a.code < b.code ? -1 : 1;
+  if (a.name !== b.name) {
+    if (a.name === undefined) return -1;
+    if (b.name === undefined) return 1;
+    const byName = compareCodePoints(a.name, b.name);
+    if (byName !== 0) return byName;
+  }
   return a.id - b.id;
 }
 
@@ -254,21 +348,36 @@ export type PlanMemberIds = z.infer<typeof PlanMemberIdsSchema>;
 
 // ─── Requests ────────────────────────────────────────────────────────────────────────────────
 
+const NAME_MESSAGE = `must be 1 to ${PLACE_PLAN_NAME_MAX} characters with no control or invisible characters`;
+
+/** A typed place name in a request: refused unless `normalizePlanName` accepts it, and parsed to the normalised form. */
+const PlanNameRequestSchema = z
+  .string()
+  .refine((s) => normalizePlanName(s) !== null, NAME_MESSAGE)
+  .transform((s) => normalizePlanName(s) ?? s);
+
 /**
- * `POST /places/plans` and `PUT /places/plans/[id]` (a PUT replaces the whole plan). Every key is
- * required; the code must be in the kind's catalog (the issue is reported on `code`). That the date is
- * not in the past is the route's check, through `planDateProblem`.
+ * `POST /places/plans` and `PUT /places/plans/[id]` (a PUT replaces the whole plan). `kind`, `code`, `date`
+ * and `memberIds` are required; the code must be in the kind's catalog (the issue is reported on `code`).
+ * `name` is OPTIONAL: absent means a catalog plan; present means a free-form plan whose `kind` and `code`
+ * are the parent's, so `kind` must be `country` or `state` (the issue is reported on `kind`). `name: null`,
+ * `name: ''` and a non-string `name` are refused. That the date is not in the past is the route's check,
+ * through `planDateProblem`.
  */
 export const PlanWriteRequestSchema = z
   .strictObject({
     kind: PlaceKindSchema,
     code: z.string(),
+    name: PlanNameRequestSchema.optional(),
     date: PlanDateSchema,
     memberIds: PlanMemberIdsSchema,
   })
   .superRefine((v, ctx) => {
     if (!isPlaceInCatalog(v.kind, v.code)) {
       ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
+    }
+    if (v.name !== undefined && v.kind === 'park') {
+      ctx.addIssue({ code: 'custom', message: 'a typed place needs a country or state', path: ['kind'] });
     }
   });
 export type PlanWriteRequest = z.infer<typeof PlanWriteRequestSchema>;
@@ -277,13 +386,16 @@ export type PlanWriteRequest = z.infer<typeof PlanWriteRequestSchema>;
 
 /**
  * One stored plan whose code is in its catalog. `memberIds` are ascending, distinct and never empty. No
- * `userId`, no member names.
+ * `userId`, no member names. `name` is present ONLY on a free-form plan (already normalised, `kind` country
+ * or state, `kind` and `code` the parent's); a catalog plan has no `name` key at all, so its JSON is
+ * byte-identical to PL2's.
  */
 export const PlanSchema = z
   .strictObject({
     id: PositiveIdSchema,
     kind: PlaceKindSchema,
     code: z.string().min(1),
+    name: z.string().optional(),
     date: PlanDateSchema,
     memberIds: z
       .array(PositiveIdSchema)
@@ -302,6 +414,14 @@ export const PlanSchema = z
   .superRefine((v, ctx) => {
     if (!isPlaceInCatalog(v.kind, v.code)) {
       ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
+    }
+    if (v.name !== undefined) {
+      if (normalizePlanName(v.name) !== v.name) {
+        ctx.addIssue({ code: 'custom', message: NAME_MESSAGE, path: ['name'] });
+      }
+      if (v.kind === 'park') {
+        ctx.addIssue({ code: 'custom', message: 'a typed place needs a country or state', path: ['kind'] });
+      }
     }
   });
 export type PlacePlan = z.infer<typeof PlanSchema>;

@@ -21,15 +21,29 @@
 //
 // The ORDER BY is the contract's `comparePlans` written in SQL: the stored first day, then a day plan
 // before a month plan, then kind (country, state, park), then code in byte order (COLLATE "C", so the
-// database's locale cannot reorder `DC` and `De`), then id. Member ids inside a plan are aggregated in
-// id order. Nothing depends on the order rows were inserted in. PL2-I10 asserts the two orders agree.
+// database's locale cannot reorder `DC` and `De`), then the typed name (PL2a SPEC.md Q5: a catalog plan,
+// whose name is NULL, before any named plan; named plans by COLLATE "C", which on a UTF-8 database is
+// byte order and so Unicode code point order, the order the contract's comparator writes out), then id.
+// Member ids inside a plan are aggregated in id order. Nothing depends on the order rows were inserted
+// in. PL2-I10 and PL2a-I6 assert the two orders agree.
 //
 // ─── ONE PLAN, ONE TRANSACTION ─────────────────────────────────────────────────────────────────
 //
 // A create or an edit writes the plan row and its member rows in one transaction, so a member id that
-// does not exist leaves nothing behind (PL2-I7). The unique key (kind, code, date, precision) decides a
-// duplicate in the database, so two concurrent identical creates cannot both succeed: the second waits
-// on the first's index entry and then finds the conflict. An edit replaces the member set by delete
+// does not exist leaves nothing behind (PL2-I7). The unique key decides a duplicate in the database, so
+// two concurrent identical creates cannot both succeed: the second waits on the first's index entry and
+// then finds the conflict.
+//
+// THE KEY IS AN EXPRESSION INDEX SINCE PL2a (migrations/1794300000000_place_plan_names.sql): place, date,
+// precision and COALESCE(lower(place_name), ''), still named place_plans_place_date_key. An index is not a
+// constraint, so the insert names it by INFERENCE, listing exactly the index's columns and expression
+// (ON CONFLICT ON CONSTRAINT would fail on every create with "constraint does not exist"). The
+// expression must be written as the index writes it or Postgres finds no matching index and refuses
+// the statement; PL2a-I4 would fail on every create if the two drifted. A catalog plan's name key is ''
+// so two catalog plans still collide; a typed name arrives already normalised by the contract, so only
+// case is left for lower() to fold. An UPDATE that hits another plan's key raises 23505, which
+// `writing` maps to the same sentence; an UPDATE of a plan's own name to another case of itself does
+// not conflict, because a row never conflicts with its own index entry (SPEC.md Q8). An edit replaces the member set by delete
 // then insert; the memberless-plan rule is a DEFERRED constraint trigger (SPEC.md A1), so the plan
 // survives the moment in between and is only removed when it is still memberless at commit.
 //
@@ -38,6 +52,8 @@
 // The plan row is locked first (FOR UPDATE), so a second, concurrent call waits and then finds the plan
 // gone: it answers `marked: false` and writes nothing. Past and catalog are checked on the locked row
 // with the contract's functions. Then ONE statement upserts a visit per member and deletes the plan:
+// the visit is for the plan's (kind, code), which for a free-form plan is its PARENT country or state
+// (PL2a D2); the typed name is read by nothing here and goes with the plan row.
 // a crash can never leave the visits without the plan removed, or the reverse. The upsert keeps an
 // existing non-null first year (even one later than the plan's) and fills a null or missing one with
 // the plan's year, which is `yearForMarkedVisit` in SQL; PL2-I13 checks the two agree.
@@ -77,7 +93,7 @@ const IN_CATALOG = `((p.place_kind = 'country' AND p.place_code = ANY($1::text[]
 const WIRE_DATE = `CASE p.plan_precision WHEN 'month' THEN to_char(p.plan_date, 'YYYY-MM') ELSE to_char(p.plan_date, 'YYYY-MM-DD') END`;
 
 /** The plan columns every read selects, members aggregated in id order. Plans with no member row drop out. */
-const PLAN_SELECT = `SELECT p.id, p.place_kind, p.place_code, ${WIRE_DATE} AS date,
+const PLAN_SELECT = `SELECT p.id, p.place_kind, p.place_code, p.place_name, ${WIRE_DATE} AS date,
                             array_agg(pm.member_id ORDER BY pm.member_id) AS member_ids
                        FROM place_plans p
                        JOIN place_plan_members pm ON pm.plan_id = p.id`;
@@ -85,12 +101,22 @@ const PLAN_SELECT = `SELECT p.id, p.place_kind, p.place_code, ${WIRE_DATE} AS da
 /** `comparePlans` in SQL (see the header). */
 const PLAN_ORDER = `ORDER BY p.plan_date, (p.plan_precision = 'month'),
                              array_position(ARRAY['country', 'state', 'park']::text[], p.place_kind),
-                             p.place_code COLLATE "C", p.id`;
+                             p.place_code COLLATE "C", (p.place_name IS NOT NULL), p.place_name COLLATE "C", p.id`;
+
+/** The unique index's columns and expression, for ON CONFLICT inference (see the header). */
+const PLAN_KEY = `(place_kind, place_code, plan_date, plan_precision, (COALESCE(lower(place_name), '')))`;
 
 const TODAY = `SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS today`;
 
-interface PlanRow { id: number; place_kind: PlaceKind; place_code: string; date: string; member_ids: number[] }
-const planOf = (r: PlanRow): PlacePlan => ({ id: r.id, kind: r.place_kind, code: r.place_code, date: r.date, memberIds: r.member_ids.map(Number) });
+interface PlanRow { id: number; place_kind: PlaceKind; place_code: string; place_name: string | null; date: string; member_ids: number[] }
+
+/**
+ * A row as the wire plan. A catalog plan (NULL name) gets NO `name` key at all, not `name: null` and not
+ * `name: undefined`, so its JSON is byte-identical to PL2's (SPEC.md Q2; PL2a-I1 and I14 read the raw text).
+ */
+const planOf = (r: PlanRow): PlacePlan => (r.place_name === null
+  ? { id: r.id, kind: r.place_kind, code: r.place_code, date: r.date, memberIds: r.member_ids.map(Number) }
+  : { id: r.id, kind: r.place_kind, code: r.place_code, name: r.place_name, date: r.date, memberIds: r.member_ids.map(Number) });
 
 /** A refusal carried out of a transaction so the wrapper rolls back and the route still answers 400. */
 class Refusal extends Error {
@@ -119,7 +145,7 @@ async function writing<T>(work: (q: Queryable) => Promise<T>): Promise<PlaceResu
   } catch (err) {
     if (err instanceof Refusal) return err.result;
     const code = typeof err === 'object' && err !== null && 'code' in err ? (err as { code: unknown }).code : undefined;
-    // 23505: the (kind, code, date, precision) key, decided by the database (P2). 23503: a member
+    // 23505: the (kind, code, date, precision, name) key, decided by the database (P2). 23503: a member
     // deleted between the check and the insert; the whole request writes nothing either way.
     if (code === '23505') return invalid(DUPLICATE_PLAN_MESSAGE);
     if (code === '23503') return invalid('memberIds: every member must exist.');
@@ -166,7 +192,10 @@ export async function loadPlans(): Promise<PlansResponse> {
 
 // ─── Writes ────────────────────────────────────────────────────────────────────────────────────
 
-/** Create a plan. The body has passed `PlanWriteRequestSchema`; this checks the date against today. */
+/**
+ * Create a plan. The body has passed `PlanWriteRequestSchema`, so a `name` is already the normalised one
+ * and its kind is a country or state; this checks the date against today. No `name` stores NULL.
+ */
 export async function createPlan(body: PlanWriteRequest): Promise<PlaceResult<PlanCreateResponse>> {
   const parsed = parsePlanDate(body.date);
   if (!parsed) return invalid('date must be YYYY-MM-DD or YYYY-MM.');
@@ -174,9 +203,9 @@ export async function createPlan(body: PlanWriteRequest): Promise<PlaceResult<Pl
     const refusal = dateRefusal(body.date, await todayOf(q));
     if (refusal) throw new Refusal(refusal);
     const r = await q.query<{ id: number }>(
-      `INSERT INTO place_plans (place_kind, place_code, plan_date, plan_precision) VALUES ($1, $2, $3::date, $4)
-       ON CONFLICT ON CONSTRAINT place_plans_place_date_key DO NOTHING
-       RETURNING id`, [body.kind, body.code, parsed.start, parsed.precision]);
+      `INSERT INTO place_plans (place_kind, place_code, plan_date, plan_precision, place_name) VALUES ($1, $2, $3::date, $4, $5)
+       ON CONFLICT ${PLAN_KEY} DO NOTHING
+       RETURNING id`, [body.kind, body.code, parsed.start, parsed.precision, body.name ?? null]);
     if (!r.rows[0]) throw new Refusal(invalid(DUPLICATE_PLAN_MESSAGE));
     await insertMembers(q, r.rows[0].id, body.memberIds);
     return { plan: (await planById(q, r.rows[0].id))! };
@@ -184,9 +213,10 @@ export async function createPlan(body: PlanWriteRequest): Promise<PlaceResult<Pl
 }
 
 /**
- * Replace a plan (P5): place, date and member set. The body's date must not be past, on every PUT,
- * even one that leaves an already-past date as it was. An absent id is 404; landing on another plan's
- * (kind, code, date, precision) is the duplicate 400.
+ * Replace a plan (P5): place, typed name, date and member set. The body's date must not be past, on every
+ * PUT, even one that leaves an already-past date as it was. An absent id is 404; landing on another plan's
+ * key is the duplicate 400. A body without `name` makes the plan a catalog plan and CLEARS a stored name
+ * (PL2a Q8): the column is always written, never left as it was.
  */
 export async function replacePlan(id: number, body: PlanWriteRequest): Promise<PlaceResult<PlanCreateResponse>> {
   const parsed = parsePlanDate(body.date);
@@ -197,8 +227,9 @@ export async function replacePlan(id: number, body: PlanWriteRequest): Promise<P
     const held = await q.query('SELECT 1 FROM place_plans WHERE id = $1 FOR UPDATE', [id]);
     if (!held.rows[0]) throw new Refusal(notFound());
     await q.query(
-      `UPDATE place_plans SET place_kind = $2, place_code = $3, plan_date = $4::date, plan_precision = $5, updated_at = NOW()
-        WHERE id = $1`, [id, body.kind, body.code, parsed.start, parsed.precision]);
+      `UPDATE place_plans SET place_kind = $2, place_code = $3, plan_date = $4::date, plan_precision = $5, place_name = $6,
+              updated_at = NOW()
+        WHERE id = $1`, [id, body.kind, body.code, parsed.start, parsed.precision, body.name ?? null]);
     await q.query('DELETE FROM place_plan_members WHERE plan_id = $1', [id]);
     await insertMembers(q, id, body.memberIds);
     return { plan: (await planById(q, id))! };
@@ -212,7 +243,7 @@ export async function deletePlan(id: number): Promise<PlaceResult<PlanDeleteResp
 }
 
 /**
- * Mark a past plan visited (P7, see the header). An absent plan, including one a concurrent call has
+ * Mark a past plan visited (P7, see the header). For a free-form plan the visit is the parent's. An absent plan, including one a concurrent call has
  * just marked, is `{ marked: false, visits: [] }`. A plan that is not past, or an orphan, is refused and
  * nothing changes. The answer lists the plan's members' visits at the place, by member id, as stored.
  */

@@ -17,14 +17,22 @@
 // words (normal wrapping, never break-all or anywhere: "Austr|alia" was the defect); from `sm` up it
 // is one line, date, name, dots, actions, as before. The actions keep their 44 px targets either way.
 //
+// A TYPED PLACE (PL2a, SPEC.md Q10). The place text is the contract's `planPlaceLabel`: "Kyoto, Japan"
+// for a free-form plan, the catalog name for a catalog plan, so the row, every button's accessible name
+// and the edit form agree on one label. The typed name is rendered as text by React like every other
+// string, never as markup. A free-form row's place element carries `data-plan-name` and `break-words`:
+// a long name wraps between words, and an unbroken one (a typed name has no catalog to bound its words)
+// breaks inside itself only because it is wider than the line, instead of widening a phone page. A
+// catalog row gets neither, so its markup is exactly PL2's (PL2a-UI6).
+//
 // THE STORED VALUE IS THE SERVER'S. After a write the page refreshes and the row comes back from the
 // server (or does not, once removed or marked); while the request and the refresh are in flight the
 // row's controls are disabled and say "Saving…". A refusal shows the route's sentence inline in red.
 
 import { useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { PIN_PALETTE, placeLookup, type PlaceMember } from '@b8/contracts/places';
-import { formatPlanDate, type PlacePlan } from '@b8/contracts/placePlans';
+import { PIN_PALETTE, type PlaceMember } from '@b8/contracts/places';
+import { formatPlanDate, planPlaceLabel, type PlacePlan } from '@b8/contracts/placePlans';
 import PlacePlanForm, { planRequest } from './PlacePlanForm';
 
 const BUTTON = 'min-h-11 px-2 text-xs sm:min-h-0 sm:py-1 disabled:opacity-50';
@@ -46,7 +54,8 @@ export default function PlacePlanRow({ plan, past, today, members }: {
   const inFlight = useRef(false);
   const busy = saving || refreshing;
   const byId = new Map(members.map((m) => [m.id, m]));
-  const place = placeLookup(plan.kind, plan.code)?.name ?? plan.code;
+  const place = planPlaceLabel(plan) ?? plan.code;
+  const named = plan.name !== undefined;
 
   async function send(method: 'POST' | 'DELETE', path: string) {
     if (inFlight.current) return;
@@ -78,7 +87,8 @@ export default function PlacePlanRow({ plan, past, today, members }: {
       <div className="flex flex-col gap-y-1 sm:flex-row sm:items-center sm:gap-x-3">
         <div className="flex min-w-0 flex-1 items-baseline gap-x-3">
           <span data-plan-date="" className="w-24 shrink-0 text-sm tabular-nums text-gray-500">{formatPlanDate(plan.date)}</span>
-          <span data-plan-place="" className="min-w-0 flex-1 text-sm text-gray-900">{place}</span>
+          <span data-plan-place="" data-plan-name={named ? plan.name : undefined}
+            className={`min-w-0 flex-1 text-sm text-gray-900${named ? ' break-words' : ''}`}>{place}</span>
         </div>
         <div data-plan-meta="" className="flex items-center justify-between gap-x-3 sm:justify-end">
         <span className="flex items-center gap-1">

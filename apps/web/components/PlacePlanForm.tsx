@@ -3,9 +3,10 @@
 // Place plans (PL2) — the Add plan / Edit form on /places (SPEC.md P15), and the one request helper the
 // plan controls share.
 //
-// THE FIELDS. A kind (Country, US state, National park); a place from that kind's catalog, in the
-// catalog's own alphabetical order, reset when the kind changes so a state code can never ride along
-// into the country list; "Exact day" or "Month"; then the date; then one checkbox per member. A new plan
+// THE FIELDS. The place (PlacePlanPlace: a kind and a place from that kind's catalog, in the catalog's
+// own alphabetical order, reset when the kind changes so a state code can never ride along into the
+// country list; or, since PL2a, a typed place name and the country or US state it is in); "Exact day" or
+// "Month"; then the date; then one checkbox per member. A new plan
 // starts with the focused member checked when the Show switch names one, otherwise everyone; at least
 // one is required and the submit is disabled with none.
 //
@@ -17,16 +18,24 @@
 // browser lets through still reaches the route and comes back as its inline sentence, not a bubble. The year starts at the server's `today`'s year; nothing
 // here reads a clock.
 //
+// A TYPED PLACE (PL2a, SPEC.md Q11). An edit opens in the mode the stored plan is in (a plan with a
+// `name` is typed) and can switch; switching clears the chosen place, so a code picked in one mode is
+// never sent from the other, and a National park kind falls back to Country because a park cannot be a
+// parent. The request carries `name` only in the typed mode, so switching an edit to the list sends no
+// name and the route clears the stored one. The name is sent as typed and the contract normalises it;
+// submit stays disabled only while the name is blank (nothing but whitespace), so a name the route
+// refuses for another reason, too long for instance, comes back as its own sentence.
+//
 // SAVING. The form is disabled and says "Saving…" while the request and the refresh that follows it are
 // in flight; a refusal shows the route's sentence inline in red (the duplicate sentence included) and
 // keeps what was typed; a success refreshes the page and closes the form.
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/placesCatalog';
 import type { PlaceKind, PlaceMember } from '@b8/contracts/places';
 import { parsePlanDate, type PlacePlan } from '@b8/contracts/placePlans';
 import type { ApiResponse } from '@b8/contracts/types';
+import PlacePlanPlace, { type PlanPlaceMode } from './PlacePlanPlace';
 
 /**
  * One JSON request to a plan endpoint, relative to this origin; the `data` of a success, or a thrown
@@ -45,8 +54,8 @@ export async function planRequest<T>(method: 'POST' | 'PUT' | 'DELETE', path: st
   return parsed.data;
 }
 
-const CATALOG: Record<PlaceKind, readonly { code: string; name: string }[]> = { country: PLACE_COUNTRIES, state: PLACE_STATES, park: PLACE_PARKS };
-const KIND_LABEL: Record<PlaceKind, string> = { country: 'Country', state: 'US state', park: 'National park' };
+/** Any Unicode whitespace, so a name of only no-break or ideographic spaces counts as blank too. */
+const WHITE_SPACE = new RegExp('\\p{White_Space}', 'gu');
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
 const LABEL = 'text-xs font-medium text-gray-500';
@@ -63,8 +72,10 @@ export default function PlacePlanForm({ today, members, plan, defaultMemberIds, 
 }) {
   const router = useRouter();
   const initial = plan ? parsePlanDate(plan.date) : null;
+  const [mode, setMode] = useState<PlanPlaceMode>(plan?.name === undefined ? 'catalog' : 'typed');
   const [kind, setKind] = useState<PlaceKind>(plan?.kind ?? 'country');
   const [code, setCode] = useState(plan?.code ?? '');
+  const [name, setName] = useState(plan?.name ?? '');
   const [precision, setPrecision] = useState(initial?.precision ?? 'day');
   const [day, setDay] = useState(initial?.precision === 'day' ? plan!.date : '');
   const [month, setMonth] = useState(initial?.precision === 'month' ? plan!.date.slice(5, 7) : '');
@@ -75,7 +86,14 @@ export default function PlacePlanForm({ today, members, plan, defaultMemberIds, 
   const [refreshing, startRefresh] = useTransition();
   const busy = saving || refreshing;
   const date = precision === 'day' ? day : month !== '' && /^[0-9]{4}$/.test(year) ? `${year}-${month}` : '';
-  const ready = code !== '' && date !== '' && chosen.size > 0;
+  const nameBlank = name.replace(WHITE_SPACE, '') === '';
+  const ready = code !== '' && date !== '' && chosen.size > 0 && (mode === 'catalog' || !nameBlank);
+
+  function switchMode(next: PlanPlaceMode) {
+    setMode(next);
+    setCode('');
+    if (next === 'typed' && kind === 'park') setKind('country');
+  }
 
   function toggle(id: number, on: boolean) {
     const next = new Set(chosen);
@@ -88,7 +106,8 @@ export default function PlacePlanForm({ today, members, plan, defaultMemberIds, 
     if (!ready || busy) return;
     setSaving(true);
     setError(null);
-    const body = { kind, code, date, memberIds: [...chosen].sort((a, b) => a - b) };
+    const memberIds = [...chosen].sort((a, b) => a - b);
+    const body = mode === 'typed' ? { kind, code, name, date, memberIds } : { kind, code, date, memberIds };
     try {
       await planRequest(plan ? 'PUT' : 'POST', plan ? `/api/v1/places/plans/${plan.id}` : '/api/v1/places/plans', body);
       startRefresh(() => router.refresh());
@@ -103,20 +122,8 @@ export default function PlacePlanForm({ today, members, plan, defaultMemberIds, 
   return (
     <form onSubmit={submit} noValidate data-plan-form={plan ? String(plan.id) : 'new'} className="mb-3 space-y-3 rounded-xl border border-gray-200 p-4">
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block min-w-0">
-          <span className={LABEL}>Kind</span>
-          <select data-plan-field="kind" value={kind} disabled={busy} className={FIELD}
-            onChange={(e) => { setKind(e.target.value as PlaceKind); setCode(''); }}>
-            {(Object.keys(KIND_LABEL) as PlaceKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-          </select>
-        </label>
-        <label className="block min-w-0">
-          <span className={LABEL}>Place</span>
-          <select data-plan-field="place" value={code} disabled={busy} required className={FIELD} onChange={(e) => setCode(e.target.value)}>
-            <option value="">Choose a place</option>
-            {CATALOG[kind].map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
-          </select>
-        </label>
+        <PlacePlanPlace mode={mode} kind={kind} code={code} name={name} busy={busy}
+          onMode={switchMode} onKind={setKind} onCode={setCode} onName={setName} />
         <label className="block min-w-0">
           <span className={LABEL}>When</span>
           <select data-plan-field="precision" value={precision} disabled={busy} className={FIELD}

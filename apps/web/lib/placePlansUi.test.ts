@@ -188,8 +188,8 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
     expect(COMPONENTS.length).toBeGreaterThanOrEqual(2);
     const scans = COMPONENTS.map((f) => fieldScan(f, read(f)));
     expect(scans.flatMap((s) => s.problems)).toEqual([]);
-    // kind, place, precision (a select), day, month, year, one member checkbox.
-    expect(scans.flatMap((s) => s.fields)).toHaveLength(7);
+    // kind, place, precision (a select), day, month, year, one member checkbox, and PL2a's typed place name.
+    expect(scans.flatMap((s) => s.fields)).toHaveLength(8);
     expect(fieldScan('x.tsx', 'const a = <input className="text-sm border" />;').problems).toEqual(['x.tsx:1 <input>']);
     expect(fieldScan('x.tsx', 'const FIELD = \'text-sm\'; const a = <select className={FIELD} />;').problems).toEqual(['x.tsx:1 <select>']);
   });
