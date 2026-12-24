@@ -122,8 +122,12 @@ describe('trips UI', () => {
     const picker = read('components/TripPicker.tsx');
     expect(picker).toContain('if (!read || !showsTripPicker(category, read.link)) return null;');
     const sheet = read('components/TransactionDetailSheet.tsx');
-    expect(sheet).toContain('<TripPicker transactionId={d.id} category={d.budgetCategory} onSaved={onChanged} />');
-    expect(sheet).toContain('<CategoryPicker d={d} categories={categories} suggested={suggested} onSaved={onChanged} />');
+    // The picker follows the category saved in this sheet, not the one it opened with: picking
+    // Travel shows the Trip picker straight away.
+    expect(sheet).toContain('const [savedCategory, setSavedCategory] = useState(d.budgetCategory);');
+    expect(sheet).toContain('<TripPicker transactionId={d.id} category={savedCategory} onSaved={onChanged} />');
+    expect(sheet).toContain('<CategoryPicker d={d} categories={categories} suggested={suggested} onSaved={(next) => { setSavedCategory(next); onChanged(); }} />');
+    expect(sheet).toContain('onSaved(next || null);');
     expect(sheet).toContain('await setCategory(d.id, next || null);');
     // The picker writes only its own route; it never sends a category.
     expect(picker).not.toMatch(/setCategory|mapped_category|budgetCategory:/);

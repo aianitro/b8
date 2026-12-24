@@ -171,7 +171,7 @@ export default function TransactionDetailSheet({ transactionId, onClose: close, 
 
         {error && <p className="px-5 py-6 text-sm text-red-500">{error}</p>}
         {!detail && !error && <div className="px-5 py-10" />}
-        {detail && <DetailBody d={detail} categories={categories} suggested={suggested} onChanged={() => { dirty.current = true; }} />}
+        {detail && <DetailBody key={detail.id} d={detail} categories={categories} suggested={suggested} onChanged={() => { dirty.current = true; }} />}
       </div>
     </div>,
     document.body
@@ -188,6 +188,9 @@ function DetailBody({ d, onChanged, categories, suggested }: {
   const loc = d.location;
   const cityLine = loc ? [[loc.city, loc.region].filter(Boolean).join(', '), loc.postalCode].filter(Boolean).join(' ') : '';
   const plaidCategory = [d.plaidCategory, d.plaidCategoryDetailed].filter(Boolean).join(' › ');
+  // The category as saved from this sheet, so the Trip picker appears the moment Travel is picked
+  // rather than only when the sheet is next opened.
+  const [savedCategory, setSavedCategory] = useState(d.budgetCategory);
 
   return (
     <div className="px-5 py-4 space-y-5 text-sm">
@@ -254,7 +257,7 @@ function DetailBody({ d, onChanged, categories, suggested }: {
 
       <Section title="Category">
         {categories ? (
-          <CategoryPicker d={d} categories={categories} suggested={suggested} onSaved={onChanged} />
+          <CategoryPicker d={d} categories={categories} suggested={suggested} onSaved={(next) => { setSavedCategory(next); onChanged(); }} />
         ) : (
           <Field label="Budget">{d.budgetCategory ?? <span className="text-amber-600">Uncategorized</span>}</Field>
         )}
@@ -268,7 +271,7 @@ function DetailBody({ d, onChanged, categories, suggested }: {
 
       {/* TR1a: the Trip picker decides for itself whether it shows (Travel, or already on a trip),
           from its own route, so this sheet's request and type stay as they were. */}
-      <TripPicker transactionId={d.id} category={d.budgetCategory} onSaved={onChanged} />
+      <TripPicker transactionId={d.id} category={savedCategory} onSaved={onChanged} />
 
       {/* Always rendered now: the note editor is here, and a transaction with no note is exactly
           the one someone opens this to annotate. */}
@@ -644,7 +647,7 @@ function CategoryPicker({ d, categories, suggested, onSaved }: {
   d: TransactionDetail;
   categories: CategoryOption[];
   suggested?: string | null;
-  onSaved: () => void;
+  onSaved: (category: string | null) => void;
 }) {
   const [value, setValue] = useState(d.budgetCategory ?? '');
   const [busy, setBusy] = useState(false);
@@ -658,7 +661,7 @@ function CategoryPicker({ d, categories, suggested, onSaved }: {
     setError(null);
     try {
       await setCategory(d.id, next || null);
-      onSaved();
+      onSaved(next || null);
     } catch (e) {
       // The route says why (a gift-held row, for one), so show its words and put the old value back.
       setValue(previous);
