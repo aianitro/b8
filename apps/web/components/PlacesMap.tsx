@@ -11,7 +11,7 @@
 // of the box (`rowPosition`), the pins side by side in member-id order (`layoutPins`). The position
 // is the one place this page uses an inline style: it is data, a different value for every row.
 //
-// In the installed app a pin is a circle (a country or a state) or a square (a park), filled with the member's palette
+// In the installed app a country or state pin is a circle (a park is a fir tree, below), filled with the member's palette
 // colour and ringed in white so it reads over land. It carries no letter (owner 2026-12-16): the
 // chips under the map pair each colour with a name, and the lists below are the text equivalent.
 // Palette hexes come from the contracts module, never from here.
@@ -58,10 +58,15 @@ import PlacesMapZoom from '@/components/PlacesMapZoom';
 
 // Browser pins (owner 2026-12-16): outside the installed app each pin is a teardrop, `PIN_PX` wide and
 // `PIN_GLYPH_H` tall, lifted by half its height so the tip, not the middle, sits on the place. A
-// country or state carries a white dot, a park a white peak. The installed app (`standalone`) keeps the
-// round and square dots above; both are in the HTML and CSS picks one.
+// country or state carries a white dot. The installed app (`standalone`) keeps the round dots above;
+// both are in the HTML and CSS picks one.
+//
+// A PARK IS A FIR TREE (owner 2026-12-24), in the browser AND the installed app: the same box as the
+// teardrop, its trunk on the place where the teardrop's tip would be. The park's square `data-pin`
+// span stays in the markup, never shown, so every `[data-pin]` count is unchanged.
 const PIN_GLYPH_H = 22;
 const PIN_GLYPH_PATH = 'M12 1C5.9 1 1 5.9 1 12c0 8.3 9.6 17.6 10.3 18.3a1 1 0 0 0 1.4 0C13.4 29.6 23 20.3 23 12 23 5.9 18.1 1 12 1z';
+const PIN_TREE_PATH = 'M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z';
 
 export default function PlacesMap({ view, members, visits, who = null, plans = [] }: {
   view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null; plans?: readonly PlacePlan[];
@@ -106,13 +111,15 @@ export default function PlacesMap({ view, members, visits, who = null, plans = [
                   <Fragment key={memberId}>
                     <span data-plan-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code}
                       style={{ borderColor: colour.hex }}
-                      className={`hidden h-4 w-4 shrink-0 border-[3px] ring-2 ring-white standalone:block ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`} />
+                      className={`hidden h-4 w-4 shrink-0 border-[3px] ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'standalone:block rounded-full'}`} />
                     <svg data-plan-pin-glyph="" width={PIN_PX} height={PIN_GLYPH_H} viewBox="0 0 24 33" aria-hidden="true"
-                      className="block shrink-0 -translate-y-[11px] drop-shadow-[0_0_1px_rgb(255_255_255)] standalone:hidden">
-                      <path d={PIN_GLYPH_PATH} fill="none" stroke={colour.hex} strokeWidth={2.5} strokeLinejoin="round" />
+                      className={`block shrink-0 -translate-y-[11px] drop-shadow-[0_0_1px_rgb(255_255_255)]${row.shape === 'square' ? '' : ' standalone:hidden'}`}>
                       {row.shape === 'square'
-                        ? <path d="M12 7l5 8.5H7z" fill="none" stroke={colour.hex} strokeWidth={2} strokeLinejoin="round" />
-                        : <circle cx={12} cy={12} r={3.5} fill="none" stroke={colour.hex} strokeWidth={2} />}
+                        ? <path d={PIN_TREE_PATH} fill="#fff" stroke={colour.hex} strokeWidth={2.5} strokeLinejoin="round" />
+                        : <>
+                            <path d={PIN_GLYPH_PATH} fill="none" stroke={colour.hex} strokeWidth={2.5} strokeLinejoin="round" />
+                            <circle cx={12} cy={12} r={3.5} fill="none" stroke={colour.hex} strokeWidth={2} />
+                          </>}
                     </svg>
                   </Fragment>
                 );
@@ -121,13 +128,15 @@ export default function PlacesMap({ view, members, visits, who = null, plans = [
                 <Fragment key={memberId}>
                   <span data-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code} data-fill={colour.hex}
                     style={{ backgroundColor: colour.hex }}
-                    className={`hidden h-4 w-4 shrink-0 ring-2 ring-white standalone:block ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`} />
+                    className={`hidden h-4 w-4 shrink-0 ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'standalone:block rounded-full'}`} />
                   <svg data-pin-glyph="" width={PIN_PX} height={PIN_GLYPH_H} viewBox="0 0 24 33" aria-hidden="true"
-                    className="block shrink-0 -translate-y-[11px] drop-shadow-[0_1px_1.5px_rgb(0_0_0/0.35)] standalone:hidden">
-                    <path d={PIN_GLYPH_PATH} fill={colour.hex} stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" />
+                    className={`block shrink-0 -translate-y-[11px] drop-shadow-[0_1px_1.5px_rgb(0_0_0/0.35)]${row.shape === 'square' ? '' : ' standalone:hidden'}`}>
                     {row.shape === 'square'
-                      ? <path d="M12 6.5l5.5 9.5h-11z" fill="#fff" strokeLinejoin="round" />
-                      : <circle cx={12} cy={12} r={4.25} fill="#fff" />}
+                      ? <path d={PIN_TREE_PATH} fill={colour.hex} stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" />
+                      : <>
+                          <path d={PIN_GLYPH_PATH} fill={colour.hex} stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" />
+                          <circle cx={12} cy={12} r={4.25} fill="#fff" />
+                        </>}
                   </svg>
                 </Fragment>
               );
