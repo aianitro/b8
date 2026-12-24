@@ -44,7 +44,7 @@ import type { PlacesResponse } from '@b8/contracts/places';
 import PlacesMembers from '@/components/PlacesMembers';
 import PlacesMap from '@/components/PlacesMap';
 import PlacesList from '@/components/PlacesList';
-import { PlacesBucketTabs, PlacesMapSwitch, PlacesWhoSwitch } from '@/components/PlacesTabs';
+import { PlacesBucketTabs, PlacesMapSwitch } from '@/components/PlacesTabs';
 
 type PageProps = { searchParams?: Promise<PlacesSearchParams> };
 
@@ -77,10 +77,7 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
         <p className="text-red-500 text-sm">Places could not be loaded. Reload the page to try again.</p>
       ) : (
         <>
-          <div className="flex flex-wrap items-start gap-x-4">
-            <PlacesMapSwitch map={map} bucket={bucket} who={who} />
-            <PlacesWhoSwitch map={map} bucket={bucket} who={who} members={data.members} />
-          </div>
+          <PlacesMapSwitch map={map} bucket={bucket} who={who} />
           <PlacesMap view={map} members={data.members} visits={data.visits} who={who} plans={plans?.plans} />
           <PlacesMembers members={data.members} map={map} bucket={bucket} who={who} />
           {plans === null ? (

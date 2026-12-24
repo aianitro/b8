@@ -14,7 +14,7 @@ import { PIN_PALETTE, type PlaceKind, type PlaceMember, type PlaceVisit } from '
 import { mapWorld } from '@/lib/places/mapWorld';
 import PlacesMap from '@/components/PlacesMap';
 import PlacesMembers from '@/components/PlacesMembers';
-import { PlacesBucketTabs, PlacesMapSwitch, PlacesWhoSwitch } from '@/components/PlacesTabs';
+import { PlacesBucketTabs, PlacesMapSwitch } from '@/components/PlacesTabs';
 
 // The client components ask for a router; rendered to a string here, nothing navigates.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
@@ -186,18 +186,6 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
     expect(COMPONENTS.flatMap((f) => read(`components/${f}`).match(/<(input|select|textarea)\b/g) ?? [])).toHaveLength(4);
     // An option another member holds stays disabled.
     expect(html).toMatch(/data-colour-select="9"[\s\S]*?<option value="blue" disabled="">/);
-  });
-
-  it('PL1d-1: the Show switch lists Everyone then each member, marks the current one, and keeps map and bucket', () => {
-    const html = renderToStaticMarkup(createElement(PlacesWhoSwitch, { map: 'us', bucket: 'parks', who: 9, members: MEMBERS }));
-    expect(html).toMatch(/data-who-link="all" class="[^"]*" href="\/places\?map=us&amp;bucket=parks"/);
-    expect(html).toMatch(/data-who-link="9" aria-current="page"[^>]*href="\/places\?map=us&amp;bucket=parks&amp;who=9"/);
-    expect(html).toMatch(/data-who-link="4" class="[^"]*" href="\/places\?map=us&amp;bucket=parks&amp;who=4"/);
-    expect([...html.matchAll(/data-who-link="([^"]+)"/g)].map((m) => m[1])).toEqual(['all', '4', '9', '12']);
-    expect(html).toContain(`background-color:${hexOf('orange')}`);
-    const all = renderToStaticMarkup(createElement(PlacesWhoSwitch, { map: 'world', bucket: 'countries', members: MEMBERS }));
-    expect(all).toMatch(/data-who-link="all" aria-current="page"/);
-    expect(renderToStaticMarkup(createElement(PlacesWhoSwitch, { map: 'world', bucket: 'countries', members: [] }))).toBe('');
   });
 
   it('PL1a-W7: the World/US switch and the bucket tabs carry who, and are PL1\'s without it', () => {

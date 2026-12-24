@@ -104,7 +104,7 @@ export default function PlacesMembers({ members, map = 'world', bucket = 'countr
       <ul aria-label="Household members, with countries, states and parks visited" className="flex flex-wrap gap-2">
         {members.map((m) => <MemberChip key={m.id} member={m} members={members} view={{ map, bucket, who }} onError={setError} />)}
       </ul>
-      <p className="mt-1 text-xs text-gray-400">Counts are countries · states · parks. Tap a dot to change its colour.</p>
+      <p className="mt-1 text-xs text-gray-400">Counts are countries · states · parks. Tap a name to show only their places, and the dot to change its colour.</p>
       {error ? <p className="mt-1 text-red-500 text-sm">{error}</p> : null}
     </div>
   );

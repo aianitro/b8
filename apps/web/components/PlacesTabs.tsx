@@ -6,13 +6,11 @@
 // PL1a: both switches also keep the focused member (`who`), already resolved by the page, so moving
 // between World and US or between the lists does not drop the focus. Without one the hrefs are PL1's.
 //
-// PL1d: a third switch, "Show: Everyone | <member> …", sits beside World/US so the person filter is
-// visible rather than hidden behind a tap on a chip. It writes the same `who` the chips do; each
-// member option carries their pin colour as a dot. It scrolls sideways inside itself when the names
-// do not fit a phone, so the page never does.
+// PL1d's "Show: Everyone | member" switch was removed by the owner on 2026-12-24: it repeated the
+// member chips under the map, which already set `who`.
 
 import Link from 'next/link';
-import { PIN_PALETTE, type PlaceBucketKey, type PlaceMapView, type PlaceMember } from '@b8/contracts/places';
+import type { PlaceBucketKey, PlaceMapView } from '@b8/contracts/places';
 import { placesHref } from '@/lib/places/params';
 
 const MAP_LABEL: Record<PlaceMapView, string> = { world: 'World', us: 'US' };
@@ -29,29 +27,6 @@ export function PlacesMapSwitch({ map, bucket, who = null }: { map: PlaceMapView
           {MAP_LABEL[m]}
         </Link>
       ))}
-    </nav>
-  );
-}
-
-export function PlacesWhoSwitch({ map, bucket, who = null, members }: { map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null; members: PlaceMember[] }) {
-  if (members.length === 0) return null;
-  return (
-    <nav aria-label="Show places of" className="mb-3 flex min-w-0 max-w-full items-center gap-2">
-      <span className="shrink-0 text-sm text-gray-500">Show</span>
-      <div className="flex min-w-0 gap-1 overflow-x-auto rounded-lg bg-gray-100 p-1">
-        <Link href={placesHref({ map, bucket, who: null })} data-who-link="all" aria-current={who === null ? 'page' : undefined} className={`${tab(who === null)} shrink-0`}>
-          Everyone
-        </Link>
-        {members.map((m) => {
-          const hex = (PIN_PALETTE.find((c) => c.key === m.pinColor) ?? PIN_PALETTE[0]).hex;
-          return (
-            <Link key={m.id} href={placesHref({ map, bucket, who: m.id })} data-who-link={m.id} aria-current={who === m.id ? 'page' : undefined} className={`${tab(who === m.id)} shrink-0 gap-1.5`}>
-              <span aria-hidden="true" className="block h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: hex }} />
-              <span className="max-w-[8rem] truncate">{m.displayName}</span>
-            </Link>
-          );
-        })}
-      </div>
     </nav>
   );
 }
