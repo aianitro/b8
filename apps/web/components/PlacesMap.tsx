@@ -40,6 +40,9 @@
 // `data-plan-pin` and never `data-pin`, so every PL1 count of `[data-pin]` is unchanged; with no plans
 // the rows are PL1's own and the markup is byte-identical (PL2-UI2). The "Planned" legend entry shows
 // only when this map draws at least one hollow pin.
+//
+// TOOLTIPS (owner 2026-12-24). `pinTips` says what each row's tooltip reads; the zoom wrapper gets that
+// as data and shows it on hover or tap, so the pins' own markup is unchanged.
 
 import { Fragment } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
@@ -48,6 +51,7 @@ import { mapWorld } from '@/lib/places/mapWorld';
 import { mapUs } from '@/lib/places/mapUs';
 import { PIN_PX, farParksVisited, rowPosition } from '@/lib/places/pins';
 import { drawsHollowPin, hollowPins, layoutPlanPins } from '@/lib/places/planPins';
+import { pinTips } from '@/lib/places/pinTips';
 import type { PlacePlan } from '@b8/contracts/placePlans';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
@@ -72,7 +76,7 @@ export default function PlacesMap({ view, members, visits, who = null, plans = [
   const focusHex = (PIN_PALETTE.find((c) => c.key === focused?.pinColor) ?? PIN_PALETTE[0]).hex;
   return (
     <figure className="mb-4">
-      <PlacesMapZoom key={view}>
+      <PlacesMapZoom key={view} tips={pinTips(rows, members, visits, plans)}>
       <div data-map={view} role="img" aria-label={fill.label} data-who={who === null ? 'all' : String(who)}
         className="relative overflow-hidden rounded-xl border border-gray-200">
         <div data-zoom-layer="" className="relative origin-top-left">
