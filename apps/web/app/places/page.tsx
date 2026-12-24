@@ -32,11 +32,18 @@ export const dynamic = 'force-dynamic';
 // and the map, the chips and the lists still render (without hollow pins). The `who` the page resolved
 // is handed to the plan filter (`plansForWho`) and to the map, so the Show switch filters plans
 // exactly as it filters visits. The Planned section sits under the member chips, above the lists.
+//
+// TRIP OPTIONS (PL2b, SPEC.md Q9) are a third load, `loadTripOptions`: the trips that have not ended,
+// five fields each (id, name, period label, first and last day), read from `trips` alone, so the page
+// stays `no-transaction-data`. They feed the plan form's Trip field and nothing else. A failed load is
+// `null`: the plans still render and the field says "Trips could not be loaded." instead of offering an
+// empty list, and a save from the form keeps the plan's stored trip.
 
 import { loadPlaces } from '@/lib/placesStore';
 import { loadPlans } from '@/lib/placePlansStore';
+import { loadTripOptions } from '@/lib/placePlansStore';
 import { plansForWho } from '@/lib/places/planPins';
-import type { PlansResponse } from '@b8/contracts/placePlans';
+import type { PlanTripOption, PlansResponse } from '@b8/contracts/placePlans';
 import PlacePlans from '@/components/PlacePlans';
 import { resolvePlacesParams, resolveWho, type PlacesSearchParams } from '@/lib/places/params';
 import { visitsOfKind } from '@/lib/places/fill';
@@ -66,6 +73,14 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
     console.error(JSON.stringify({ level: 'error', scope: 'places', message: 'place plans load failed', error: err instanceof Error ? err.name : typeof err, code }));
     plans = null;
   }
+  let trips: PlanTripOption[] | null = null;
+  try {
+    trips = await loadTripOptions();
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : undefined;
+    console.error(JSON.stringify({ level: 'error', scope: 'places', message: 'plan trip options load failed', error: err instanceof Error ? err.name : typeof err, code }));
+    trips = null;
+  }
   const who = data === null ? null : resolveWho(await searchParams, data.members.map((m) => m.id));
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
@@ -83,7 +98,7 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
           {plans === null ? (
             <p data-plans-error="" className="mb-4 text-red-500 text-sm">Planned visits could not be loaded. Reload the page to try again.</p>
           ) : (
-            <PlacePlans today={plans.today} plans={plansForWho(plans.plans, who)} members={data.members} who={who} />
+            <PlacePlans today={plans.today} plans={plansForWho(plans.plans, who)} members={data.members} trips={trips} who={who} />
           )}
           <PlacesBucketTabs map={map} bucket={bucket} who={who} />
           <PlacesList

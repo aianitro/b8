@@ -2863,7 +2863,8 @@ CREATE TABLE place_visits (
 -- (the catalogs live in code; an orphan is invisible to the app but deletable). Nothing existing was
 -- altered. Nothing derived is stored: no "done" or status column (past is a read-time rule against
 -- CURRENT_DATE, and a resolved plan is deleted, with its visits written to place_visits), no notes, no
--- trip link, no user column (household data), no count. No plan is ever seeded: this repository is public.
+-- user column (household data), no count; the one optional link to a trip is trip_id (PL2b, below).
+-- No plan is ever seeded: this repository is public.
 --   plan_date      — the planned day; a MONTH plan stores the FIRST day of its month, so one column serves
 --                    sorting and comparison. 1900-01-01 to 2100-12-31, so EXTRACT(YEAR ...) always fits
 --                    place_visits_year_range. "Not in the past" is the route's rule (a CHECK reading the
@@ -2879,6 +2880,12 @@ CREATE TABLE place_visits (
 --                    the parent and discards the name. CHECKs: parent kind, 1 to 60 code points, no edge or double
 --                    space, no control character. NFC, Cf/Co/Cn and non-ASCII whitespace are the contract's rule
 --                    (normalizePlanName), not the database's.
+--   trip_id        — (PL2b, migrations/1794400000000_place_plan_trip.sql has the argument) NULL = the plan is not linked
+--                    to a trip, as every row before PL2b. NOT NULL = linked to that one trip (a plan has at most one
+--                    trip; a trip has many plans). NULL means "unlinked", not "unknown". Deleting the trip sets it back
+--                    to NULL (ON DELETE SET NULL): the plan stays. The trip's name is never copied here; it is joined at
+--                    read time. The link is NOT part of the unique key, and "ended trip" is the route's rule (a CHECK
+--                    reading CURRENT_DATE is not immutable).
 CREATE TABLE place_plans (
   id              SERIAL PRIMARY KEY,
   place_kind      TEXT NOT NULL
@@ -2891,6 +2898,8 @@ CREATE TABLE place_plans (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   place_name      TEXT,
+  trip_id         INTEGER
+                    CONSTRAINT place_plans_trip_id_fkey REFERENCES trips(id) ON DELETE SET NULL,
   CONSTRAINT place_plans_code_shape CHECK (
     CASE place_kind
       WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
@@ -2914,6 +2923,10 @@ CREATE TABLE place_plans (
 -- An expression index, not a constraint, so ON CONFLICT ON CONSTRAINT cannot name it.
 CREATE UNIQUE INDEX place_plans_place_date_key
   ON place_plans (place_kind, place_code, plan_date, plan_precision, (COALESCE(lower(place_name), '')));
+
+-- Serves the trip page read (the plans linked to one trip) and the SET NULL cascade when a trip is deleted. Partial:
+-- most plans are unlinked, and an unlinked row is never looked up by trip.
+CREATE INDEX place_plans_trip_idx ON place_plans (trip_id) WHERE trip_id IS NOT NULL;
 
 -- Which members intend to go. The primary key makes a member appear once per plan. Both references
 -- cascade: a deleted plan takes its member rows, a deleted household member leaves every plan, and the

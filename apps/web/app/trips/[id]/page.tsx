@@ -10,6 +10,13 @@ export const dynamic = 'force-dynamic';
 // TEXT-BEARING for the gift surface check: charges and candidates carry ledger labels, read through
 // `visibleTransactions` for this viewer (`pageViewer`), so a charge masked from the viewer is neither
 // listed nor counted. H26 of `scripts/gifts-surface-check.mjs` proves it over real HTTP.
+//
+// PL2b adds the Places section last: the planned visits from /places linked to this trip, and the
+// unlinked ones that may be attached, from `loadTripPlaces` (plans and five `trips` columns, never a
+// ledger row, so H26 is unchanged), with the household members from `loadPlaces` for the dots. Whether
+// the trip has ENDED is the contract's `tripHasEnded` over the detail's `periodEnd` and the database's
+// today from that same read, so no clock is read here. A failed load is the section's own sentence and
+// the rest of the page still renders.
 
 import { notFound } from 'next/navigation';
 import { pageViewer } from '@/lib/giftViewer';
@@ -21,6 +28,11 @@ import TripLines from '@/components/TripLines';
 import TripCharges from '@/components/TripCharges';
 import TripSuggestions from '@/components/TripSuggestions';
 import TripCandidates from '@/components/TripCandidates';
+import TripPlaces from '@/components/TripPlaces';
+import { loadTripPlaces } from '@/lib/placePlansStore';
+import { loadPlaces } from '@/lib/placesStore';
+import { tripHasEnded, type TripPlaces as TripPlacesData } from '@b8/contracts/placePlans';
+import type { PlaceMember } from '@b8/contracts/places';
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
   const raw = (await params).id;
@@ -30,6 +42,15 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const viewer = await pageViewer(`/trips/${id}`);
   const [trip, waiting, near] = await Promise.all([tripDetail(viewer, id), candidates(viewer, id), suggestions(viewer, id)]);
   if (!trip || !near.ok) notFound();
+  let places: TripPlacesData | null = null;
+  let members: PlaceMember[] = [];
+  try {
+    [places, members] = await Promise.all([loadTripPlaces(id), loadPlaces().then((p) => p.members)]);
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : undefined;
+    console.error(JSON.stringify({ level: 'error', scope: 'trips', message: 'trip places load failed', error: err instanceof Error ? err.name : typeof err, code }));
+    places = null;
+  }
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
       <TripHeader trip={trip} />
@@ -38,6 +59,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       <TripCharges trip={trip} />
       <TripSuggestions trip={trip} data={near.value} />
       <TripCandidates trip={trip} candidates={waiting.ok ? waiting.value.candidates : []} />
+      <TripPlaces tripId={trip.id} ended={places !== null && tripHasEnded(trip.periodEnd, places.today)} data={places} members={members} />
     </div>
   );
 }

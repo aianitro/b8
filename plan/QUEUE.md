@@ -135,6 +135,7 @@ the item that justified it.
 | PL1f-places-drop-show-switch | outside §5 ([GATES.md](tasks/PL1f-places-drop-show-switch/GATES.md)) | **MERGED** 2026-12-24 — tweak lane, review clean; PL1d's Show switch removed, member chips stay the person filter | PL1d (merged) | none |
 | PL2-places-plans | outside §5 ([ITEM.md](tasks/PL2-places-plans/ITEM.md)) | **MERGED** 2026-12-16 `b1e1b22` (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; A0a–A0d, A1, A2; nits N1 N3 N4 N5) — Full tier; planned visits on /places: day or month, per member, hollow pins, "Did you go?" | PL1e (merged) | new contracts + migration |
 | PL2a-places-free-plans | outside §5 ([ITEM.md](tasks/PL2a-places-free-plans/ITEM.md)) | **MERGED** 2026-12-24 `e882394` (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; A0a A0b A1 A2; nits N1–N5) — Full tier; free-form place name (with parent country/state) in planned visits | PL2 (merged) | migration + contracts change |
+| PL2b-places-plan-trip | outside §5 ([ITEM.md](tasks/PL2b-places-plan-trip/ITEM.md)) | **MERGED** 2026-12-24 (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; A0a–A0c, A1, A2; nits N2–N6) — Full tier; link a planned visit to at most one trip, Trip picker on /places, Places section on /trips/[id] | PL2a (merged) | migration + contracts change |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

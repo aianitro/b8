@@ -1,7 +1,9 @@
 // Place plans (PL2) — the store: every read and write of `place_plans` and `place_plan_members`, and
 // the one write mark-visited makes to PL1's `place_visits`. The page and the three route handlers come
-// through here and nowhere else. No ledger, budget or loyalty table is read or written (SPEC.md
-// Non-goals; acceptance #23 greps for it), and `household_members` is only read, to check member ids.
+// through here and nowhere else. No ledger or loyalty table is read or written (SPEC.md Non-goals;
+// acceptance #21 greps for it), and `household_members` is only read, to check member ids. Since PL2b
+// `trips` is read too, five of its columns and no others (id, name, precision, start_text, end_text):
+// the trip's name for a linked plan, and its period for the ended rule and the two pickers.
 //
 // ─── "TODAY" IS POSTGRES'S CALENDAR (SPEC.md P4, P6) ──────────────────────────────────────────
 //
@@ -57,15 +59,48 @@
 // a crash can never leave the visits without the plan removed, or the reverse. The upsert keeps an
 // existing non-null first year (even one later than the plan's) and fills a null or missing one with
 // the plan's year, which is `yearForMarkedVisit` in SQL; PL2-I13 checks the two agree.
+//
+// ─── THE TRIP LINK (PL2b, SPEC.md Q1 to Q9) ────────────────────────────────────────────────────
+//
+// `place_plans.trip_id` names at most one trip. Every read LEFT JOINs `trips` once, on its primary key,
+// so a plan has at most one trip row: an unlinked plan is never dropped and the member aggregate is
+// never multiplied (PL2b-I12). The name is joined, never stored, so a renamed trip shows its new name
+// on the next read. An unlinked plan gets NO `trip` key, exactly as a catalog plan gets no `name`.
+//
+// A write that names a trip checks it inside the write's own transaction, against the database's
+// today: it must exist, and it must not have ENDED (its last day, `tripPeriodBounds(...).end`, strictly
+// before today, the contract's `tripHasEnded`, which is the /trips "past" rule). The trip row is read
+// FOR KEY SHARE, so a concurrent trip delete waits for this write and then clears the link through the
+// foreign key's SET NULL, instead of slipping between the check and the write. Should a trip vanish
+// anyway (the check skipped, a stored value), the foreign key raises 23503, and it is told apart from
+// the member foreign key by the violated constraint's NAME, never by the code alone (Q3).
+//
+// LOCK ORDER: THE TRIP BEFORE THE PLAN (G3 return 1, REVIEW-1 N1). A trip DELETE locks the trip row
+// first and then, through ON DELETE SET NULL, updates every plan that holds it. A write that locked the
+// plan FOR UPDATE and only then took the trip FOR KEY SHARE formed a cycle with it whenever the plan
+// already held that trip (a re-link from a stale trip page, racing the delete): each waited on the
+// other and Postgres aborted one with 40P01, a 500 on either route. So every write that names a trip
+// takes the trip row FOR KEY SHARE BEFORE it locks the plan, the delete's own order: the delete then
+// finishes first (the link finds the trip gone and refuses with the "does not exist" sentence) or waits
+// for the link to commit and clears it. The lock is taken before any decision and the refusals keep
+// their order (absent plan, then orphan or past, then the trip), so taking it first changes no answer.
+// An unlink names no trip and takes no trip lock. A create has no plan row to lock before its insert.
+//
+// THE EDIT EXEMPTION (Q7). A POST or PUT whose `tripId` equals the plan's STORED trip is not judged
+// ended, so a plan whose trip has since ended can still have its date or members edited without losing
+// the link. The link route (`setPlanTrip`) has no such exemption: it never needs to resend a trip.
+// A PUT without `tripId` writes NULL, as a PUT without `name` clears the name (Q2).
 
 import db from './db';
 import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/placesCatalog';
 import { isPlaceInCatalog, type PlaceKind, type PlaceVisit } from '@b8/contracts/places';
 import {
-  parsePlanDate, planDateProblem, planIsPast,
-  type PlacePlan, type PlanCreateResponse, type PlanDeleteResponse, type PlansResponse, type PlanVisitedResponse,
-  type PlanWriteRequest,
+  PLAN_TRIP_OPTIONS_CAP, orderPlansForTrip, orderTripOptions, parsePlanDate, planDateProblem, planIsPast, tripHasEnded,
+  tripPeriodBounds,
+  type PlacePlan, type PlanCreateResponse, type PlanDeleteResponse, type PlansResponse, type PlanTripOption,
+  type PlanVisitedResponse, type PlanWriteRequest, type TripPeriodPrecision, type TripPlaces,
 } from '@b8/contracts/placePlans';
+import { periodLabel } from './domain/trips';
 import type { PlaceResult } from './placesStore';
 
 /** Anything that runs a query: the pool, or one client inside a transaction. */
@@ -73,6 +108,19 @@ type Queryable = { query: typeof db.query };
 
 /** The one sentence a duplicate plan answers (P2). */
 export const DUPLICATE_PLAN_MESSAGE = 'That place is already planned for that date. Edit that plan instead.';
+
+/** A `tripId` that names no trip, in a body or deleted mid-request (PL2b Q3). Echoes nothing. */
+export const TRIP_MISSING_MESSAGE = 'tripId: that trip does not exist.';
+/** A `tripId` naming a trip whose last day is before today (PL2b Q3, Q4). */
+export const TRIP_ENDED_MESSAGE = 'tripId: that trip has ended.';
+/** The link route on a plan whose date has passed (PL2b Q5). */
+export const PLAN_PAST_LINK_MESSAGE = "That plan's date has passed. Mark it visited or remove it instead.";
+/** PL2's sentence for a plan whose place left the catalog, shared by mark visited and the link route. */
+export const PLAN_ORPHAN_MESSAGE = 'That place is no longer in the list. Remove the plan instead.';
+/** The member sentence, kept apart from the trip one (Q3). */
+const MEMBERS_MISSING_MESSAGE = 'memberIds: every member must exist.';
+/** The foreign key whose violation means the trip went, not a member (migrations/1794400000000_place_plan_trip.sql). */
+const TRIP_FKEY = 'place_plans_trip_id_fkey';
 
 const notFound = (): PlaceResult<never> => ({ ok: false, code: 'NOT_FOUND' });
 const invalid = (message: string): PlaceResult<never> => ({ ok: false, code: 'INVALID_INPUT', message });
@@ -92,11 +140,20 @@ const IN_CATALOG = `((p.place_kind = 'country' AND p.place_code = ANY($1::text[]
 /** A plan's wire date: 'YYYY-MM' for a month plan (stored as its first day), 'YYYY-MM-DD' for a day. */
 const WIRE_DATE = `CASE p.plan_precision WHEN 'month' THEN to_char(p.plan_date, 'YYYY-MM') ELSE to_char(p.plan_date, 'YYYY-MM-DD') END`;
 
-/** The plan columns every read selects, members aggregated in id order. Plans with no member row drop out. */
+/**
+ * The plan columns every read selects, members aggregated in id order. Plans with no member row drop out.
+ * The trip is a LEFT JOIN on its primary key (at most one row per plan, so the member aggregate is not
+ * multiplied and an unlinked plan stays); every read groups by `PLAN_GROUP` so the joined name is allowed.
+ */
 const PLAN_SELECT = `SELECT p.id, p.place_kind, p.place_code, p.place_name, ${WIRE_DATE} AS date,
-                            array_agg(pm.member_id ORDER BY pm.member_id) AS member_ids
+                            array_agg(pm.member_id ORDER BY pm.member_id) AS member_ids,
+                            t.id AS trip_id, t.name AS trip_name
                        FROM place_plans p
-                       JOIN place_plan_members pm ON pm.plan_id = p.id`;
+                       JOIN place_plan_members pm ON pm.plan_id = p.id
+                       LEFT JOIN trips t ON t.id = p.trip_id`;
+
+/** `trips.id` is that table's primary key, so grouping by it makes `t.name` a grouped column. */
+const PLAN_GROUP = 'GROUP BY p.id, t.id';
 
 /** `comparePlans` in SQL (see the header). */
 const PLAN_ORDER = `ORDER BY p.plan_date, (p.plan_precision = 'month'),
@@ -108,15 +165,23 @@ const PLAN_KEY = `(place_kind, place_code, plan_date, plan_precision, (COALESCE(
 
 const TODAY = `SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS today`;
 
-interface PlanRow { id: number; place_kind: PlaceKind; place_code: string; place_name: string | null; date: string; member_ids: number[] }
+interface PlanRow {
+  id: number; place_kind: PlaceKind; place_code: string; place_name: string | null; date: string; member_ids: number[];
+  trip_id: number | null; trip_name: string | null;
+}
 
 /**
  * A row as the wire plan. A catalog plan (NULL name) gets NO `name` key at all, not `name: null` and not
  * `name: undefined`, so its JSON is byte-identical to PL2's (SPEC.md Q2; PL2a-I1 and I14 read the raw text).
+ * An unlinked plan gets no `trip` key either, for the same reason (PL2b Q2); a linked one carries the
+ * trip's id and its current name, last, after the PL2 keys.
  */
-const planOf = (r: PlanRow): PlacePlan => (r.place_name === null
-  ? { id: r.id, kind: r.place_kind, code: r.place_code, date: r.date, memberIds: r.member_ids.map(Number) }
-  : { id: r.id, kind: r.place_kind, code: r.place_code, name: r.place_name, date: r.date, memberIds: r.member_ids.map(Number) });
+const planOf = (r: PlanRow): PlacePlan => {
+  const base: PlacePlan = r.place_name === null
+    ? { id: r.id, kind: r.place_kind, code: r.place_code, date: r.date, memberIds: r.member_ids.map(Number) }
+    : { id: r.id, kind: r.place_kind, code: r.place_code, name: r.place_name, date: r.date, memberIds: r.member_ids.map(Number) };
+  return r.trip_id === null || r.trip_name === null ? base : { ...base, trip: { id: Number(r.trip_id), name: r.trip_name } };
+};
 
 /** A refusal carried out of a transaction so the wrapper rolls back and the route still answers 400. */
 class Refusal extends Error {
@@ -138,17 +203,32 @@ async function inTransaction<T>(begin: string, work: (q: Queryable) => Promise<T
   }
 }
 
-/** Runs a write; a `Refusal`, a duplicate key or a vanished member becomes its 400, anything else throws. */
+/**
+ * The 400 a database error on a plan write answers, or `null` for one that is not a refusal (it then
+ * throws, a 500). 23505: the (kind, code, date, precision, name) key, decided by the database (P2).
+ * 23503: a member or (PL2b) the trip deleted between the check and the write, told apart by the violated
+ * constraint's NAME (Q3), never by the code alone; the whole request writes nothing either way. Exported
+ * so PL2b-I15 can hand it the real errors Postgres raises for each foreign key: the trip check holds the
+ * trip row FOR KEY SHARE, so a race through the routes never reaches the trip branch.
+ */
+export function writeFailure(err: unknown): PlaceResult<never> | null {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? (err as { code: unknown }).code : undefined;
+  if (code === '23505') return invalid(DUPLICATE_PLAN_MESSAGE);
+  if (code === '23503') {
+    const constraint = (err as { constraint?: unknown }).constraint;
+    return invalid(constraint === TRIP_FKEY ? TRIP_MISSING_MESSAGE : MEMBERS_MISSING_MESSAGE);
+  }
+  return null;
+}
+
+/** Runs a write; a `Refusal`, a duplicate key, a vanished member or trip becomes its 400, anything else throws. */
 async function writing<T>(work: (q: Queryable) => Promise<T>): Promise<PlaceResult<T>> {
   try {
     return { ok: true, value: await inTransaction('BEGIN', work) };
   } catch (err) {
     if (err instanceof Refusal) return err.result;
-    const code = typeof err === 'object' && err !== null && 'code' in err ? (err as { code: unknown }).code : undefined;
-    // 23505: the (kind, code, date, precision, name) key, decided by the database (P2). 23503: a member
-    // deleted between the check and the insert; the whole request writes nothing either way.
-    if (code === '23505') return invalid(DUPLICATE_PLAN_MESSAGE);
-    if (code === '23503') return invalid('memberIds: every member must exist.');
+    const refusal = writeFailure(err);
+    if (refusal) return refusal;
     throw err;
   }
 }
@@ -158,7 +238,7 @@ async function todayOf(q: Queryable): Promise<string> {
 }
 
 async function planById(q: Queryable, id: number): Promise<PlacePlan | null> {
-  const r = await q.query<PlanRow>(`${PLAN_SELECT} WHERE p.id = $1 GROUP BY p.id`, [id]);
+  const r = await q.query<PlanRow>(`${PLAN_SELECT} WHERE p.id = $1 ${PLAN_GROUP}`, [id]);
   return r.rows[0] ? planOf(r.rows[0]) : null;
 }
 
@@ -167,7 +247,37 @@ async function insertMembers(q: Queryable, planId: number, memberIds: readonly n
   const r = await q.query(
     `INSERT INTO place_plan_members (plan_id, member_id)
      SELECT $1, m.id FROM household_members m WHERE m.id = ANY($2::int[])`, [planId, memberIds]);
-  if (r.rowCount !== memberIds.length) throw new Refusal(invalid('memberIds: every member must exist.'));
+  if (r.rowCount !== memberIds.length) throw new Refusal(invalid(MEMBERS_MISSING_MESSAGE));
+}
+
+interface TripPeriodRow { id: number; name: string; precision: TripPeriodPrecision; start_text: string; end_text: string }
+
+/** A trip's first and last day and its label, from the three period columns (the contract's rule). */
+const optionOf = (t: TripPeriodRow): PlanTripOption => {
+  const bounds = tripPeriodBounds(t.precision, t.start_text, t.end_text);
+  return { id: Number(t.id), name: t.name, periodLabel: periodLabel(t.precision, t.start_text, t.end_text), periodStart: bounds.start, periodEnd: bounds.end };
+};
+
+/**
+ * Takes the trip row a write names FOR KEY SHARE, held until commit, and returns it, or `null` when there
+ * is no such trip. Called BEFORE the write locks any plan row (the lock order in the header); it decides
+ * nothing, so the caller can still answer an absent plan before an absent trip.
+ */
+async function lockTrip(q: Queryable, tripId: number): Promise<TripPeriodRow | null> {
+  const r = await q.query<TripPeriodRow>(
+    'SELECT id, name, precision, start_text, end_text FROM trips WHERE id = $1 FOR KEY SHARE', [tripId]);
+  return r.rows[0] ?? null;
+}
+
+/** The trip rule on a row `lockTrip` returned: absent is the "does not exist" refusal, ended the "has ended" one. */
+function judgeTrip(trip: TripPeriodRow | null, today: string): void {
+  if (!trip) throw new Refusal(invalid(TRIP_MISSING_MESSAGE));
+  if (tripHasEnded(optionOf(trip).periodEnd, today)) throw new Refusal(invalid(TRIP_ENDED_MESSAGE));
+}
+
+/** Locks and judges a trip in one step, for a write that holds no plan row yet (a create). */
+async function checkTrip(q: Queryable, tripId: number, today: string): Promise<void> {
+  judgeTrip(await lockTrip(q, tripId), today);
 }
 
 /** The date's "not in the past" rule against Postgres's today, as a refusal. */
@@ -185,8 +295,51 @@ function dateRefusal(date: string, today: string): PlaceResult<never> | null {
 export async function loadPlans(): Promise<PlansResponse> {
   return inTransaction('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', async (q) => {
     const today = await todayOf(q);
-    const plans = await q.query<PlanRow>(`${PLAN_SELECT} WHERE ${IN_CATALOG} GROUP BY p.id ${PLAN_ORDER}`, CATALOG_PARAMS);
+    const plans = await q.query<PlanRow>(`${PLAN_SELECT} WHERE ${IN_CATALOG} ${PLAN_GROUP} ${PLAN_ORDER}`, CATALOG_PARAMS);
     return { today, plans: plans.rows.map(planOf) };
+  });
+}
+
+/**
+ * The trips the /places plan form may offer (PL2b Q6, Q9): every trip that has not ended on the
+ * database's today, at most `PLAN_TRIP_OPTIONS_CAP` of them, the ones with the smallest (periodStart,
+ * id) when more exist, delivered in the no-date order (`orderTripOptions` with `null`). The form reorders
+ * them by its date with the same contract function. Five columns of `trips` are read and nothing else;
+ * the ended rule and the cap are applied after the period is expanded, never by a SQL LIMIT that could
+ * cut before the expansion.
+ */
+export async function loadTripOptions(): Promise<PlanTripOption[]> {
+  return inTransaction('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', async (q) => {
+    const today = await todayOf(q);
+    const rows = await q.query<TripPeriodRow>('SELECT id, name, precision, start_text, end_text FROM trips');
+    const live = rows.rows.map(optionOf).filter((t) => !tripHasEnded(t.periodEnd, today));
+    const bySmallest = live.sort((a, b) => (a.periodStart !== b.periodStart ? (a.periodStart < b.periodStart ? -1 : 1) : a.id - b.id));
+    return orderTripOptions(bySmallest.slice(0, PLAN_TRIP_OPTIONS_CAP), null);
+  });
+}
+
+/**
+ * What the Places section of /trips/[id] lists (PL2b Q9): Postgres's today; `linked`, the catalog-valid
+ * plans linked to this trip, past ones included, in `comparePlans` order (the SQL order of the header);
+ * `available`, the unlinked, not-past, catalog-valid plans of every member, in `orderPlansForTrip` order
+ * against the trip's period, at most `PLAN_TRIP_OPTIONS_CAP` AFTER ordering (so the nearest are kept).
+ * An orphan is in neither list and its stored link is untouched. `null` when the trip does not exist.
+ * All reads see one snapshot.
+ */
+export async function loadTripPlaces(tripId: number): Promise<TripPlaces | null> {
+  return inTransaction('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', async (q) => {
+    const today = await todayOf(q);
+    const trip = (await q.query<TripPeriodRow>(
+      'SELECT id, name, precision, start_text, end_text FROM trips WHERE id = $1', [tripId])).rows[0];
+    if (!trip) return null;
+    const { periodStart, periodEnd } = optionOf(trip);
+    const linked = await q.query<PlanRow>(
+      `${PLAN_SELECT} WHERE ${IN_CATALOG} AND p.trip_id = $4 ${PLAN_GROUP} ${PLAN_ORDER}`, [...CATALOG_PARAMS, tripId]);
+    const unlinked = await q.query<PlanRow>(
+      `${PLAN_SELECT} WHERE ${IN_CATALOG} AND p.trip_id IS NULL ${PLAN_GROUP} ${PLAN_ORDER}`, CATALOG_PARAMS);
+    const open = unlinked.rows.map(planOf).filter((p) => !planIsPast(p.date, today));
+    const available = orderPlansForTrip(open, { start: periodStart, end: periodEnd }).slice(0, PLAN_TRIP_OPTIONS_CAP);
+    return { today, linked: linked.rows.map(planOf), available };
   });
 }
 
@@ -194,18 +347,22 @@ export async function loadPlans(): Promise<PlansResponse> {
 
 /**
  * Create a plan. The body has passed `PlanWriteRequestSchema`, so a `name` is already the normalised one
- * and its kind is a country or state; this checks the date against today. No `name` stores NULL.
+ * and its kind is a country or state; this checks the date against today. No `name` stores NULL. A
+ * `tripId` must name a trip that exists and has not ended (a new plan has no stored trip to exempt).
  */
 export async function createPlan(body: PlanWriteRequest): Promise<PlaceResult<PlanCreateResponse>> {
   const parsed = parsePlanDate(body.date);
   if (!parsed) return invalid('date must be YYYY-MM-DD or YYYY-MM.');
   return writing(async (q) => {
-    const refusal = dateRefusal(body.date, await todayOf(q));
+    const today = await todayOf(q);
+    const refusal = dateRefusal(body.date, today);
     if (refusal) throw new Refusal(refusal);
+    const tripId = body.tripId ?? null;
+    if (tripId !== null) await checkTrip(q, tripId, today);
     const r = await q.query<{ id: number }>(
-      `INSERT INTO place_plans (place_kind, place_code, plan_date, plan_precision, place_name) VALUES ($1, $2, $3::date, $4, $5)
+      `INSERT INTO place_plans (place_kind, place_code, plan_date, plan_precision, place_name, trip_id) VALUES ($1, $2, $3::date, $4, $5, $6)
        ON CONFLICT ${PLAN_KEY} DO NOTHING
-       RETURNING id`, [body.kind, body.code, parsed.start, parsed.precision, body.name ?? null]);
+       RETURNING id`, [body.kind, body.code, parsed.start, parsed.precision, body.name ?? null, tripId]);
     if (!r.rows[0]) throw new Refusal(invalid(DUPLICATE_PLAN_MESSAGE));
     await insertMembers(q, r.rows[0].id, body.memberIds);
     return { plan: (await planById(q, r.rows[0].id))! };
@@ -216,20 +373,28 @@ export async function createPlan(body: PlanWriteRequest): Promise<PlaceResult<Pl
  * Replace a plan (P5): place, typed name, date and member set. The body's date must not be past, on every
  * PUT, even one that leaves an already-past date as it was. An absent id is 404; landing on another plan's
  * key is the duplicate 400. A body without `name` makes the plan a catalog plan and CLEARS a stored name
- * (PL2a Q8): the column is always written, never left as it was.
+ * (PL2a Q8): the column is always written, never left as it was. `trip_id` is written the same way: a
+ * body without `tripId` (or with `null`) UNLINKS (PL2b Q2), and a `tripId` equal to the stored one is not
+ * judged ended (Q7); any other must exist and not have ended.
  */
 export async function replacePlan(id: number, body: PlanWriteRequest): Promise<PlaceResult<PlanCreateResponse>> {
   const parsed = parsePlanDate(body.date);
   if (!parsed) return invalid('date must be YYYY-MM-DD or YYYY-MM.');
   return writing(async (q) => {
-    const refusal = dateRefusal(body.date, await todayOf(q));
+    const today = await todayOf(q);
+    const refusal = dateRefusal(body.date, today);
     if (refusal) throw new Refusal(refusal);
-    const held = await q.query('SELECT 1 FROM place_plans WHERE id = $1 FOR UPDATE', [id]);
+    const tripId = body.tripId ?? null;
+    // The trip before the plan (header, lock order); whether it is judged waits for the stored value.
+    const trip = tripId === null ? null : await lockTrip(q, tripId);
+    const held = await q.query<{ trip_id: number | null }>('SELECT trip_id FROM place_plans WHERE id = $1 FOR UPDATE', [id]);
     if (!held.rows[0]) throw new Refusal(notFound());
+    const stored = held.rows[0].trip_id === null ? null : Number(held.rows[0].trip_id);
+    if (tripId !== null && tripId !== stored) judgeTrip(trip, today);
     await q.query(
       `UPDATE place_plans SET place_kind = $2, place_code = $3, plan_date = $4::date, plan_precision = $5, place_name = $6,
-              updated_at = NOW()
-        WHERE id = $1`, [id, body.kind, body.code, parsed.start, parsed.precision, body.name ?? null]);
+              trip_id = $7, updated_at = NOW()
+        WHERE id = $1`, [id, body.kind, body.code, parsed.start, parsed.precision, body.name ?? null, tripId]);
     await q.query('DELETE FROM place_plan_members WHERE plan_id = $1', [id]);
     await insertMembers(q, id, body.memberIds);
     return { plan: (await planById(q, id))! };
@@ -254,7 +419,7 @@ export async function markPlanVisited(id: number): Promise<PlaceResult<PlanVisit
          FROM place_plans p WHERE p.id = $1 FOR UPDATE`, [id]);
     const plan = held.rows[0];
     if (!plan) return { marked: false, visits: [] };
-    if (!isPlaceInCatalog(plan.place_kind, plan.place_code)) throw new Refusal(invalid('That place is no longer in the list. Remove the plan instead.'));
+    if (!isPlaceInCatalog(plan.place_kind, plan.place_code)) throw new Refusal(invalid(PLAN_ORPHAN_MESSAGE));
     if (!planIsPast(plan.date, plan.today)) throw new Refusal(invalid('Only a plan whose date has passed can be marked visited.'));
     const written = await q.query<{ member_id: number }>(
       `WITH members AS (SELECT member_id FROM place_plan_members WHERE plan_id = $1),
@@ -274,5 +439,32 @@ export async function markPlanVisited(id: number): Promise<PlaceResult<PlanVisit
         ORDER BY member_id`, [memberIds, plan.place_kind, plan.place_code]);
     const out: PlaceVisit[] = visits.rows.map((v) => ({ memberId: v.member_id, kind: plan.place_kind, code: plan.place_code, year: v.first_year }));
     return { marked: true, visits: out };
+  });
+}
+
+/**
+ * Link a plan to a trip, move it to another, or unlink it (`PUT /places/plans/[id]/trip`, PL2b Q5). Only
+ * `trip_id` and `updated_at` change; place, name, date, members and visits are never touched. An absent
+ * plan is 404. `null` unlinks ANY plan, past or orphan included, and is idempotent. A trip id is refused
+ * when the plan is an orphan or past (`planIsPast`, today and the current month are not past), and when
+ * the trip does not exist or has ended, with no exemption for the trip the plan already holds (Q7 is the
+ * edit form's, not this route's). Linking to the trip already held answers the plan unchanged.
+ */
+export async function setPlanTrip(id: number, tripId: number | null): Promise<PlaceResult<PlanCreateResponse>> {
+  return writing(async (q) => {
+    // The trip before the plan (header, lock order), judged only after the plan's own refusals.
+    const trip = tripId === null ? null : await lockTrip(q, tripId);
+    const held = await q.query<{ place_kind: PlaceKind; place_code: string; date: string; today: string }>(
+      `SELECT p.place_kind, p.place_code, ${WIRE_DATE} AS date, to_char(CURRENT_DATE, 'YYYY-MM-DD') AS today
+         FROM place_plans p WHERE p.id = $1 FOR UPDATE`, [id]);
+    const plan = held.rows[0];
+    if (!plan) throw new Refusal(notFound());
+    if (tripId !== null) {
+      if (!isPlaceInCatalog(plan.place_kind, plan.place_code)) throw new Refusal(invalid(PLAN_ORPHAN_MESSAGE));
+      if (planIsPast(plan.date, plan.today)) throw new Refusal(invalid(PLAN_PAST_LINK_MESSAGE));
+      judgeTrip(trip, plan.today);
+    }
+    await q.query('UPDATE place_plans SET trip_id = $2, updated_at = NOW() WHERE id = $1', [id, tripId]);
+    return { plan: (await planById(q, id))! };
   });
 }

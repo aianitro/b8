@@ -9,6 +9,7 @@
 //   PUT    /places/plans/[id]            PlanWriteRequestSchema  → PlanCreateResponseSchema   { plan }    (200; absent id 404)
 //   DELETE /places/plans/[id]            —                       → PlanDeleteResponseSchema   { removed } (absent id 200, removed false)
 //   POST   /places/plans/[id]/visited    (no body)               → PlanVisitedResponseSchema  { marked, visits }
+//   PUT    /places/plans/[id]/trip       PlanTripWriteRequestSchema → PlanCreateResponseSchema { plan }   (200; PL2b)
 //
 // Error codes are `INVALID_INPUT` (400) and `NOT_FOUND` (404) only, besides the platform's 401 and 403
 // `INSUFFICIENT_SCOPE`. A member id in a request body that does not exist is 400, not 404 (it is a body
@@ -53,6 +54,23 @@
 // database's lower() is the authority and the unique index place_plans_place_date_key decides). The
 // endpoints, paths, envelopes, statuses and error codes above are UNCHANGED. MARK VISITED on a free-form
 // plan writes the visit for the PARENT (kind, code) with the year rule above and discards the name.
+//
+// TRIP LINK (PL2b). A plan may be linked to at most one trip; a trip has many plans. On the wire that is three
+// optional additions and nothing else changes. (1) A plan carries `trip: { id, name }` (the trip's id and its
+// CURRENT name, joined at read time and never copied) ONLY when linked; an unlinked plan has no `trip` key, not
+// `null`, so every PL2 and PL2a body stays byte-identical. (2) The write request accepts `tripId`, a positive int4
+// or `null`; absent and `null` both mean no trip, and because a PUT replaces the whole plan, a PUT without `tripId`
+// UNLINKS the plan. (3) `PUT /places/plans/[id]/trip` with `{ tripId: int | null }` changes the link only, and exists
+// because a past plan cannot be edited through the PUT yet must still be unlinkable. No new error code: an unknown or
+// ended trip in a body is `INVALID_INPUT` (400), like an unknown member id. The plan keeps its own date; the trip's
+// dates never change it. The contract also states the ORDER of the two pickers, as pure functions: a trip's span is
+// [first day, last day] of its precision (`tripPeriodBounds`), a plan's span is its day or its whole month
+// (`planSpan`), spans are inclusive, two spans overlap when each starts on or before the other ends, and the
+// distance of two non-overlapping spans is the whole number of days from the earlier one's last day to the later
+// one's first day (`spanDistance`; null when they overlap). A trip has ENDED when its last day is strictly before
+// today (`tripHasEnded`); the database's CURRENT_DATE is the only clock, as for `planIsPast`. The arithmetic is
+// integer calendar arithmetic written out below; the platform date object is never used. This file does not import
+// the trips contract: it re-derives what it needs from the stored period text.
 //
 // STRICT OBJECTS throughout, the PL1 precedent: an extra key is exactly the key that must be refused.
 //
@@ -323,6 +341,162 @@ export function yearForMarkedVisit(existingYear: number | null | undefined, plan
   return existingYear;
 }
 
+// ─── Trip links (PL2b): spans, distance, ended, picker order ─────────────────────────────────
+
+/** The most trip options the /places form is offered; when more exist, the 200 with the smallest (periodStart, id). */
+export const PLAN_TRIP_OPTIONS_CAP = 200;
+
+/** An inclusive range of calendar days, both ends 'YYYY-MM-DD'. */
+export interface DaySpan {
+  start: string;
+  end: string;
+}
+
+/** Days from year 1, January 1 as day 1; integer arithmetic only, so a leap day and a year end cannot drift. */
+function dayNumber(year: number, month: number, day: number): number {
+  const y = year - 1;
+  let n = 365 * y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400);
+  for (let m = 1; m < month; m += 1) n += daysInMonth(year, m);
+  return n + day;
+}
+
+function dayNumberOf(isoDay: string): number {
+  const p = mustParse(isoDay, 'day');
+  if (p.precision !== 'day') throw new RangeError('day is not a YYYY-MM-DD day');
+  return dayNumber(p.year, p.month, p.day ?? 1);
+}
+
+/** 'YYYY-MM-DD' for the last day of (year, month). */
+function lastDayOfMonth(year: number, month: number): string {
+  const y = String(year).padStart(4, '0');
+  return `${y}-${pad2(month)}-${pad2(daysInMonth(year, month))}`;
+}
+
+/**
+ * The span a plan occupies: a day plan is [date, date]; a month plan is [first day, last day] of its month (leap
+ * years honoured: 2028-02 ends on the 29th, 2100-02 on the 28th). Throws `RangeError` for a malformed date.
+ */
+export function planSpan(date: string): DaySpan {
+  const p = mustParse(date, 'date');
+  if (p.precision === 'day') return { start: p.start, end: p.start };
+  return { start: p.start, end: lastDayOfMonth(p.year, p.month) };
+}
+
+/** A trip's stored precision, as in the trips table. */
+export type TripPeriodPrecision = 'day' | 'month' | 'year';
+
+function periodPartBounds(precision: TripPeriodPrecision, text: string): DaySpan {
+  if (precision === 'year') {
+    const m = new RegExp('^(\\d{4})$').exec(text);
+    const year = m === null ? 0 : Number(m[1]);
+    if (m === null || year < PLAN_YEAR_MIN || year > PLAN_YEAR_MAX) throw new RangeError('period is not a year');
+    return { start: `${m[1]}-01-01`, end: `${m[1]}-12-31` };
+  }
+  const p = parsePlanDate(text);
+  if (p === null || p.precision !== precision) throw new RangeError(`period is not a ${precision}`);
+  return planSpan(text);
+}
+
+/**
+ * A trip's period as days: `start` is the first day of its start text (the day itself, the first of the month,
+ * 1 January) and `end` is the LAST day of its end text (the end day, the last day of the end month, 31 December).
+ * Throws `RangeError` for text that is not in the precision's shape or whose start is after its end.
+ */
+export function tripPeriodBounds(precision: TripPeriodPrecision, startText: string, endText: string): DaySpan {
+  const first = periodPartBounds(precision, startText);
+  const last = periodPartBounds(precision, endText);
+  if (last.end < first.start) throw new RangeError('period ends before it starts');
+  return { start: first.start, end: last.end };
+}
+
+/**
+ * Whether a trip has ENDED: its last day (`periodEnd`, 'YYYY-MM-DD') is strictly before `today` (the database's
+ * CURRENT_DATE as 'YYYY-MM-DD'). A trip ending today has NOT ended. Throws `RangeError` for a malformed argument.
+ */
+export function tripHasEnded(periodEnd: string, today: string): boolean {
+  const t = mustParseToday(today);
+  const e = mustParse(periodEnd, 'periodEnd');
+  if (e.precision !== 'day') throw new RangeError('periodEnd must be a YYYY-MM-DD day');
+  return e.start < t.start;
+}
+
+/** Whether two inclusive spans share at least one day (a trip ending on a plan's first day overlaps it). */
+export function spansOverlap(a: DaySpan, b: DaySpan): boolean {
+  return a.start <= b.end && b.start <= a.end;
+}
+
+/**
+ * The whole number of days from the earlier span's last day to the later span's first day (a trip ending 28
+ * February and a plan on 1 March are 1 day apart), or `null` when the spans overlap: an overlap is never a
+ * negative or zero distance. Symmetric.
+ */
+export function spanDistance(a: DaySpan, b: DaySpan): number | null {
+  if (spansOverlap(a, b)) return null;
+  if (a.end < b.start) return dayNumberOf(b.start) - dayNumberOf(a.end);
+  return dayNumberOf(a.start) - dayNumberOf(b.end);
+}
+
+/** One trip the plan form may offer; the store builds it from five trips columns and nothing else. */
+export interface PlanTripOption {
+  id: number;
+  name: string;
+  /** The trip's period as text for display, e.g. 'May 2031'. */
+  periodLabel: string;
+  /** First day of the trip, 'YYYY-MM-DD'. */
+  periodStart: string;
+  /** Last day of the trip, 'YYYY-MM-DD'. */
+  periodEnd: string;
+}
+
+/**
+ * The order of the trip picker on /places for a plan whose form date is `planDate` ('YYYY-MM-DD' or 'YYYY-MM';
+ * `null` or an unparseable string means no valid date yet). Trips whose span OVERLAPS the plan's span come
+ * first, by periodStart, periodEnd, id ascending; then the others by distance ascending, periodStart ascending,
+ * id ascending. With no valid date the whole list is by periodStart, periodEnd, id. A new array is returned and
+ * the input is not changed. Ties always end in `id`, so no order depends on input order, locale or the clock.
+ */
+export function orderTripOptions<T extends PlanTripOption>(options: readonly T[], planDate: string | null): T[] {
+  const byPeriod = (a: T, b: T): number => {
+    if (a.periodStart !== b.periodStart) return a.periodStart < b.periodStart ? -1 : 1;
+    if (a.periodEnd !== b.periodEnd) return a.periodEnd < b.periodEnd ? -1 : 1;
+    return a.id - b.id;
+  };
+  const copy = [...options];
+  const parsed = planDate === null ? null : parsePlanDate(planDate);
+  if (parsed === null || planDate === null) return copy.sort(byPeriod);
+  const plan = planSpan(planDate);
+  const keyed = copy.map((option) => ({
+    option,
+    distance: spanDistance({ start: option.periodStart, end: option.periodEnd }, plan),
+  }));
+  keyed.sort((a, b) => {
+    if (a.distance === null && b.distance === null) return byPeriod(a.option, b.option);
+    if (a.distance === null) return -1;
+    if (b.distance === null) return 1;
+    if (a.distance !== b.distance) return a.distance - b.distance;
+    if (a.option.periodStart !== b.option.periodStart) return a.option.periodStart < b.option.periodStart ? -1 : 1;
+    return a.option.id - b.option.id;
+  });
+  return keyed.map((k) => k.option);
+}
+
+/**
+ * The order of the Add picker on a trip page: plans whose span OVERLAPS the trip's span first, in `comparePlans`
+ * order; then the others by distance ascending, then `comparePlans` order. A new array; the input is not changed.
+ * `trip` is the trip's period as days (`tripPeriodBounds`).
+ */
+export function orderPlansForTrip<T extends PlanOrderKey>(plans: readonly T[], trip: DaySpan): T[] {
+  const keyed = plans.map((plan) => ({ plan, distance: spanDistance(planSpan(plan.date), trip) }));
+  keyed.sort((a, b) => {
+    if (a.distance === null && b.distance === null) return comparePlans(a.plan, b.plan);
+    if (a.distance === null) return -1;
+    if (b.distance === null) return 1;
+    if (a.distance !== b.distance) return a.distance - b.distance;
+    return comparePlans(a.plan, b.plan);
+  });
+  return keyed.map((k) => k.plan);
+}
+
 // ─── Field schemas ───────────────────────────────────────────────────────────────────────────
 
 /** A path id: `PlaceIdSchema` itself (a positive int4 from path text), reused rather than duplicated. */
@@ -348,6 +522,19 @@ export type PlanMemberIds = z.infer<typeof PlanMemberIdsSchema>;
 
 // ─── Requests ────────────────────────────────────────────────────────────────────────────────
 
+/** The linked trip as a plan carries it: its id and its CURRENT name (1 to 80 characters, as the trips table). */
+export const PlanTripRefSchema = z.strictObject({
+  id: PositiveIdSchema,
+  name: z.string().min(1).max(80),
+});
+export type PlanTripRef = z.infer<typeof PlanTripRefSchema>;
+
+/** `PUT /places/plans/[id]/trip`: link (a positive int4) or unlink (`null`). The key is required. */
+export const PlanTripWriteRequestSchema = z.strictObject({
+  tripId: PositiveIdSchema.nullable(),
+});
+export type PlanTripWriteRequest = z.infer<typeof PlanTripWriteRequestSchema>;
+
 const NAME_MESSAGE = `must be 1 to ${PLACE_PLAN_NAME_MAX} characters with no control or invisible characters`;
 
 /** A typed place name in a request: refused unless `normalizePlanName` accepts it, and parsed to the normalised form. */
@@ -371,6 +558,8 @@ export const PlanWriteRequestSchema = z
     name: PlanNameRequestSchema.optional(),
     date: PlanDateSchema,
     memberIds: PlanMemberIdsSchema,
+    // PL2b: absent and null both mean no trip. A PUT replaces the whole plan, so a PUT without it unlinks.
+    tripId: PositiveIdSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     if (!isPlaceInCatalog(v.kind, v.code)) {
@@ -396,6 +585,8 @@ export const PlanSchema = z
     kind: PlaceKindSchema,
     code: z.string().min(1),
     name: z.string().optional(),
+    // PL2b: present ONLY on a linked plan (the trip's id and its current name); never null, never {}.
+    trip: PlanTripRefSchema.optional(),
     date: PlanDateSchema,
     memberIds: z
       .array(PositiveIdSchema)
@@ -459,3 +650,33 @@ export const PlanVisitedResponseSchema = z
     }
   });
 export type PlanVisitedResponse = z.infer<typeof PlanVisitedResponseSchema>;
+
+// ─── Trip link reads (PL2b): page data, not routes ───────────────────────────────────────────
+
+/** A day, 'YYYY-MM-DD' (a trip's first or last day). */
+const DaySchema = z.string().refine((s) => parsePlanDate(s)?.precision === 'day', 'must be YYYY-MM-DD');
+
+/**
+ * One trip offered by the plan form on /places: exactly these five keys, never a trip's note or any figure
+ * (the store reads five columns of trips and no others).
+ */
+export const PlanTripOptionSchema = z.strictObject({
+  id: PositiveIdSchema,
+  name: z.string().min(1).max(80),
+  periodLabel: z.string().min(1),
+  periodStart: DaySchema,
+  periodEnd: DaySchema,
+});
+
+/**
+ * What the trip page reads: `today` is the database's calendar day; `linked` are the plans linked to this
+ * trip (catalog-valid, past plans included) in `comparePlans` order; `available` are the unlinked, not-past,
+ * catalog-valid plans in `orderPlansForTrip` order. Linked plans carry no `trip` key requirement: they may
+ * include it, and it names this trip.
+ */
+export const TripPlacesSchema = z.strictObject({
+  today: TodaySchema,
+  linked: z.array(PlanSchema),
+  available: z.array(PlanSchema),
+});
+export type TripPlaces = z.infer<typeof TripPlacesSchema>;

@@ -69,7 +69,7 @@ describe('free-form place plans UI (PL2a-UI1 to UI6)', () => {
     expect(scans.flatMap((s) => s.problems)).toEqual([]);
     const fields = scans.flatMap((s) => s.fields);
     // PL2's seven (kind, place, precision, day, month, year, member checkbox) and the typed name.
-    expect(fields).toHaveLength(8);
+    expect(fields).toHaveLength(9);
     const name = fields.filter((f) => f.attrs['data-plan-field'] === '"name"');
     expect(name).toHaveLength(1);
     expect(Object.keys(name[0].attrs).map((k) => k.toLowerCase())).not.toContain('maxlength');

@@ -189,7 +189,7 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
     const scans = COMPONENTS.map((f) => fieldScan(f, read(f)));
     expect(scans.flatMap((s) => s.problems)).toEqual([]);
     // kind, place, precision (a select), day, month, year, one member checkbox, and PL2a's typed place name.
-    expect(scans.flatMap((s) => s.fields)).toHaveLength(8);
+    expect(scans.flatMap((s) => s.fields)).toHaveLength(9);
     expect(fieldScan('x.tsx', 'const a = <input className="text-sm border" />;').problems).toEqual(['x.tsx:1 <input>']);
     expect(fieldScan('x.tsx', 'const FIELD = \'text-sm\'; const a = <select className={FIELD} />;').problems).toEqual(['x.tsx:1 <select>']);
   });
@@ -292,7 +292,7 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
   it('PL2-UI8: no clock on the page; TripForm and the trips pages are untouched; the month field is local to a plan component', () => {
     expect(strip(read('app/places/page.tsx'))).not.toMatch(/Date\.now|new Date\(/);
     const root = join(WEB, '../..');
-    expect(() => execFileSync('git', ['diff', '--quiet', 'HEAD', '--', 'apps/web/components/TripForm.tsx', 'apps/web/app/trips'], { cwd: root })).not.toThrow();
+    expect(() => execFileSync('git', ['diff', '--quiet', 'HEAD', '--', 'apps/web/components/TripForm.tsx', 'apps/web/app/trips', ':(exclude)apps/web/app/trips/[[]id]/page.tsx'], { cwd: root })).not.toThrow();
     const form = read('components/PlacePlanForm.tsx');
     expect(form).toContain('data-plan-field="month"');
     expect(form).toContain('data-plan-field="year"');

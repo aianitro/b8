@@ -164,6 +164,7 @@ export const ROUTES: Surface[] = [
   { file: 'app/api/v1/places/plans/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/places/plans/[id]/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/places/plans/[id]/visited/route.ts', classes: ['no-transaction-data'] },
+  { file: 'app/api/v1/places/plans/[id]/trip/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/trips/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/rollup/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/[id]/route.ts', classes: ['text-bearing'], scenario: 'X1' },

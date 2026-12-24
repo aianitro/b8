@@ -25,24 +25,34 @@
 // breaks inside itself only because it is wider than the line, instead of widening a phone page. A
 // catalog row gets neither, so its markup is exactly PL2's (PL2a-UI6).
 //
+// A LINKED PLAN (PL2b, SPEC.md Q2). A plan with a `trip` gets one more line under the date and the place:
+// the word "Trip" and the trip's current name as the one link to /trips/<id>, indented to the place's
+// column. It is a plain link outside every button, so a tap on it never edits or removes; the name is
+// visible text only (never an aria-label or title) and carries `break-words`, so an unbroken 80-character
+// name wraps instead of widening a phone page. An unlinked row renders no extra node at all, so its
+// markup is byte-identical to PL2a's (PL2a-UI6). The Edit form gets the trips so it can keep the link.
+//
 // THE STORED VALUE IS THE SERVER'S. After a write the page refreshes and the row comes back from the
 // server (or does not, once removed or marked); while the request and the refresh are in flight the
 // row's controls are disabled and say "Saving…". A refusal shows the route's sentence inline in red.
 
 import { useRef, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PIN_PALETTE, type PlaceMember } from '@b8/contracts/places';
-import { formatPlanDate, planPlaceLabel, type PlacePlan } from '@b8/contracts/placePlans';
+import { formatPlanDate, planPlaceLabel, type PlacePlan, type PlanTripOption } from '@b8/contracts/placePlans';
 import PlacePlanForm, { planRequest } from './PlacePlanForm';
 
 const BUTTON = 'min-h-11 px-2 text-xs sm:min-h-0 sm:py-1 disabled:opacity-50';
 
-export default function PlacePlanRow({ plan, past, today, members }: {
+export default function PlacePlanRow({ plan, past, today, members, trips = null }: {
   plan: PlacePlan;
   /** Whether the plan is in the "Did you go?" group. */
   past: boolean;
   today: string;
   members: readonly PlaceMember[];
+  /** The trips the Edit form may offer, or `null` when they could not be loaded. */
+  trips?: readonly PlanTripOption[] | null;
 }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
@@ -77,7 +87,7 @@ export default function PlacePlanRow({ plan, past, today, members }: {
   if (editing) {
     return (
       <li data-plan-row={plan.id} data-plan-group="upcoming" className="py-2">
-        <PlacePlanForm today={today} members={members} plan={plan} defaultMemberIds={plan.memberIds} onDone={() => setEditing(false)} />
+        <PlacePlanForm today={today} members={members} plan={plan} defaultMemberIds={plan.memberIds} trips={trips} onDone={() => setEditing(false)} />
       </li>
     );
   }
@@ -114,6 +124,12 @@ export default function PlacePlanRow({ plan, past, today, members }: {
         </span>
         </div>
       </div>
+      {plan.trip ? (
+        <p data-plan-trip-line="" className="min-w-0 pl-[6.75rem] text-xs text-gray-400">
+          Trip{' '}
+          <Link data-plan-trip="" href={`/trips/${plan.trip.id}`} className="break-words text-blue-600 hover:text-blue-800">{plan.trip.name}</Link>
+        </p>
+      ) : null}
       {removing ? (
         <div data-plan-remove-ask={plan.id} className="mt-1 flex flex-wrap items-center gap-2 text-sm text-gray-700">
           <span>Remove this plan?</span>
