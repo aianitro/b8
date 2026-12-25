@@ -70,6 +70,8 @@ const LINE = (id: number, over: Partial<TripDetail['lines'][number]> = {}): Trip
 const DETAIL: TripDetail = {
   id: 7, name: 'ZQ1A Trip Harbour', note: null, precision: 'month', start: '2099-04', end: '2099-04',
   periodStart: '2099-04-01', periodEnd: '2099-04-30', periodLabel: 'April 2099', spansTwoYears: false, tab: 'upcoming',
+  // TV1a (A2): every trip payload carries the travel-item keys; a dated trip with no places or members.
+  went: false, needsConfirm: false, places: [], memberIds: [],
   estimate: '350.00', actual: '60.00', difference: '290.00', chargeCount: 2,
   budget: null, budgetDifference: null,
   lines: [LINE(1), LINE(2, { kind: 'flight', estimate: '250.00', actual: '60.00', difference: '190.00', chargeCount: 2 })],

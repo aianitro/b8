@@ -38,13 +38,18 @@ export default function TripHeader({ trip }: { trip: TripDetail }) {
       {editing ? (
         <div className="mt-3">
           <TripForm
-            initial={{ name: trip.name, note: trip.note ?? '', precision: trip.precision, start: trip.start, end: trip.end, budget: trip.budget ?? '' }}
+            // An undated travel item (TV1a A2) opens with no period preset: the form's own default unit, both dates blank.
+            initial={{ name: trip.name, note: trip.note ?? '', precision: trip.precision ?? 'month', start: trip.start ?? '', end: trip.end ?? '', budget: trip.budget ?? '' }}
             submitLabel="Save trip"
             onCancel={() => setEditing(false)}
             onSubmit={async (v) => {
               // The budget always travels: an emptied field sends `null`, which clears a stored budget.
+              // An undated item saved with its dates still blank keeps having none (TV1a A2): the period is left out
+              // of the request rather than sent empty, which the server would refuse. A dated trip sends it as before.
+              const keepUndated = trip.precision === null && v.start === '';
               await tripRequest('PATCH', `/api/v1/trips/${trip.id}`, {
-                name: v.name, note: v.note, precision: v.precision, start: v.start, end: v.end, budget: budgetForRequest(v.budget),
+                name: v.name, note: v.note, ...(keepUndated ? {} : { precision: v.precision, start: v.start, end: v.end }),
+                budget: budgetForRequest(v.budget),
               });
               setEditing(false);
               router.refresh();
@@ -57,7 +62,7 @@ export default function TripHeader({ trip }: { trip: TripDetail }) {
             <h1 className="text-2xl font-semibold text-gray-900 break-words">{trip.name}</h1>
             <p className="mt-1 text-sm text-gray-500">
               {trip.periodLabel}
-              {trip.spansTwoYears && <span className="ml-2 text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600">spans two years · counts in {trip.start.slice(0, 4)}</span>}
+              {trip.spansTwoYears && trip.start !== null && <span className="ml-2 text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600">spans two years · counts in {trip.start.slice(0, 4)}</span>}
             </p>
             {trip.note && <p className="mt-2 text-sm text-gray-600 whitespace-pre-wrap break-words">{trip.note}</p>}
           </div>

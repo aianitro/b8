@@ -37,12 +37,16 @@ const NO_SUGGEST = ['components/TripsList.tsx', 'components/TripRollup.tsx', 'ap
 const SUMMARY = (over: Partial<TripSummary> = {}): TripSummary => ({
   id: 11, name: 'ZQ1C Trip Coast', note: null, precision: 'month', start: '2094-04', end: '2094-04',
   periodStart: '2094-04-01', periodEnd: '2094-04-30', periodLabel: 'April 2094', spansTwoYears: false, tab: 'upcoming',
+  // TV1a (A2): every trip payload carries the travel-item keys; a dated trip with no places or members.
+  went: false, needsConfirm: false, places: [], memberIds: [],
   estimate: '150.00', actual: '120.00', difference: '30.00', chargeCount: 2, lineCount: 2,
   budget: '300.00', budgetDifference: '180.00', ...over,
 });
 const DETAIL = (over: Partial<TripDetail> = {}): TripDetail => ({
   id: 12, name: 'ZQ1C Trip Ridge', note: null, precision: 'month', start: '2094-05', end: '2094-05',
   periodStart: '2094-05-01', periodEnd: '2094-05-31', periodLabel: 'May 2094', spansTwoYears: false, tab: 'upcoming',
+  // TV1a (A2): every trip payload carries the travel-item keys; a dated trip with no places or members.
+  went: false, needsConfirm: false, places: [], memberIds: [],
   estimate: '150.00', actual: '120.00', difference: '30.00', chargeCount: 2,
   budget: '300.00', budgetDifference: '180.00',
   lines: [{ id: 1, kind: 'hotel', label: 'ZQ1C Hotel', estimate: '150.00', actual: '120.00', difference: '30.00', chargeCount: 2 }],

@@ -8,8 +8,12 @@ import {
   TRIP_CANDIDATES_CAP,
   TRIP_LINE_KINDS,
   TRIP_MAX_LINES,
+  TRIP_MAX_MEMBERS,
+  TRIP_MAX_PLACES,
+  TRIP_PERIOD_YEAR_MIN,
   TRIP_PICKER_OPTIONS_CAP,
   TRIP_SUGGESTIONS_CAP,
+  TRIP_UNDATED_LABEL,
   TRIP_SUGGESTION_DAYS_AFTER,
   TRIP_SUGGESTION_MONTHS_BEFORE,
   TripCandidatesResponseSchema,
@@ -27,6 +31,7 @@ import {
   TripRollupQuerySchema,
   TripRollupResponseSchema,
   TripSummarySchema,
+  compareTripItemPlaces,
   tripDaysInMonth,
   tripPeriodProblem,
 } from './trips';
@@ -70,6 +75,11 @@ const core = {
   chargeCount: 2,
   budget: null,
   budgetDifference: null,
+  // TV1a: the four keys every trip payload now carries (an item with no place and no member is valid).
+  went: false,
+  needsConfirm: false,
+  places: [] as unknown[],
+  memberIds: [] as unknown[],
 };
 const summary = { ...core, lineCount: 1 };
 const detail = {
@@ -115,10 +125,13 @@ describe('T1A-C1 trip create body and periods', () => {
     expect(TripCreateRequestSchema.safeParse({ ...month, start: '2027-06', end: '2027-04' }).success).toBe(false);
   });
 
-  it('refuses years outside 2000 to 2100', () => {
-    expect(TripCreateRequestSchema.safeParse({ ...year, start: '1999', end: '1999' }).success).toBe(false);
+  // TV1a A0d: the period year floor moved from 2000 to 1900 (a visit from the 1980s keeps its year); the roll-up stays 2000.
+  it('refuses period years outside 1900 to 2100', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...year, start: '1899', end: '1899' }).success).toBe(false);
     expect(TripCreateRequestSchema.safeParse({ ...year, start: '2101', end: '2101' }).success).toBe(false);
     expect(TripCreateRequestSchema.safeParse({ ...year, start: '2000', end: '2100' }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...year, start: '1984', end: '1984' }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...year, start: '1900', end: '2100' }).success).toBe(true);
   });
 
   it('refuses an estimate and any other stray key (a budget is accepted since TR1c, see T1C-C1)', () => {
@@ -548,6 +561,260 @@ describe('T1C-C3 response shape', () => {
   it('still refuses an extra key', () => {
     expect(TripSummarySchema.safeParse({ ...sum('10.00', '5.00'), budgetLeft: '5.00' }).success).toBe(false);
     expect(TripDetailSchema.safeParse({ ...det('10.00', '5.00'), budgetLeft: '5.00' }).success).toBe(false);
+  });
+});
+
+// TV1a contract cases TV1-C2 and TV1-C3 (plan/tasks/TV1-travel-unify/SPEC.md "Named test cases", amendments A0a and A0d).
+// The map and the Past rule are in travel.test.ts. Every fixture is fabricated; no clock is read.
+const jp = { kind: 'country', code: 'JP' };
+const undatedCore = {
+  ...core,
+  precision: null,
+  start: null,
+  end: null,
+  periodStart: null,
+  periodEnd: null,
+  spansTwoYears: null,
+  periodLabel: TRIP_UNDATED_LABEL,
+  tab: 'past',
+};
+const undatedSummary = { ...undatedCore, lineCount: 0 };
+
+describe('TV1-C2 trip schemas', () => {
+  it('create: no period at all parses (undated), also with explicit nulls', () => {
+    expect(TripCreateRequestSchema.safeParse({ name: 'ZQTV Old' }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ name: 'ZQTV Old', precision: null, start: null, end: null }).success).toBe(true);
+    expect(TripCreateRequestSchema.parse({ name: 'ZQTV Old' }).precision).toBeUndefined();
+  });
+
+  it('create: precision without start or end, start or end without precision, and any two of three are refused', () => {
+    const cases: Array<Record<string, unknown>> = [
+      { precision: 'day' },
+      { precision: 'day', start: '2027-04-12' },
+      { precision: 'day', end: '2027-04-12' },
+      { start: '2027-04-12', end: '2027-04-18' },
+      { start: '2027-04-12' },
+      { end: '2027-04-18' },
+      { precision: 'day', start: null, end: '2027-04-18' },
+    ];
+    for (const c of cases) {
+      expect(TripCreateRequestSchema.safeParse({ name: 'ZQTV x', ...c }).success).toBe(false);
+    }
+  });
+
+  it('create: the first missing period field carries the issue', () => {
+    const r = TripCreateRequestSchema.safeParse({ name: 'ZQTV x', precision: 'day', start: '2027-04-12' });
+    expect(r.success).toBe(false);
+    if (!r.success) expect(r.error.issues[0].path).toEqual(['end']);
+  });
+
+  it('every pre-existing period refusal still holds and a 1984 year is accepted, 1899 refused', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, start: '2027-02-30', end: '2027-03-05' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, start: '2027-04-18', end: '2027-04-12' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...month, start: '2027-13', end: '2027-13' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, start: '2027-04', end: '2027-04' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ name: 'ZQTV y', precision: 'year', start: '1984', end: '1984' }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ name: 'ZQTV y', precision: 'year', start: '1899', end: '1899' }).success).toBe(false);
+    expect(TRIP_PERIOD_YEAR_MIN).toBe(1900);
+    expect(tripPeriodProblem('year', '1984', '1984')).toBeNull();
+    expect(tripPeriodProblem('year', '1899', '1899')).not.toBeNull();
+    expect(tripPeriodProblem('day', '1984-05-01', '1984-05-02')).toBeNull();
+  });
+
+  it('the roll-up year floor is still 2000', () => {
+    for (const bad of ['1999', '1984', '1900']) {
+      expect(TripRollupQuerySchema.safeParse({ year: bad }).success).toBe(false);
+    }
+    expect(TripRollupQuerySchema.safeParse({ year: '2000' }).success).toBe(true);
+    const ok = { year: 2098, planned: '1.00', tripCount: 1, budget: null, gap: null };
+    expect(TripRollupResponseSchema.safeParse({ ...ok, year: 1999 }).success).toBe(false);
+  });
+
+  it('patch: explicit nulls make an item undated; any half-null is refused', () => {
+    expect(TripPatchRequestSchema.safeParse({ precision: null, start: null, end: null }).success).toBe(true);
+    for (const bad of [
+      { precision: null },
+      { precision: null, start: null },
+      { precision: null, end: null },
+      { precision: null, start: '2027-04', end: null },
+      { start: null },
+      { end: null },
+      { start: null, end: null },
+      { precision: 'month', start: null, end: '2027-05' },
+      { precision: 'month', start: '2027-04', end: null },
+    ]) {
+      expect(TripPatchRequestSchema.safeParse(bad).success).toBe(false);
+    }
+    expect(TripPatchRequestSchema.safeParse({ start: '2027-04-01' }).success).toBe(true);
+  });
+
+  it('patch: went is a boolean; needsConfirm accepts false only', () => {
+    expect(TripPatchRequestSchema.safeParse({ went: true }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ went: false }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ needsConfirm: false }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ needsConfirm: true }).success).toBe(false);
+    expect(TripPatchRequestSchema.safeParse({ went: 'yes' }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, went: true }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...day, needsConfirm: false }).success).toBe(false);
+    expect(TripCreateRequestSchema.safeParse({ ...day, needsConfirm: true }).success).toBe(false);
+  });
+
+  it('places: catalog places and a typed name inside a country or state parse; names are normalised', () => {
+    const body = {
+      ...day,
+      places: [jp, { kind: 'country', code: 'JP', name: '  Kyoto ' }, { kind: 'state', code: 'DE' }, { kind: 'park', code: 'yell' }],
+    };
+    const r = TripCreateRequestSchema.safeParse(body);
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.places?.[1]).toEqual({ kind: 'country', code: 'JP', name: 'Kyoto' });
+  });
+
+  it.each([
+    ['a duplicate catalog place', [jp, jp]],
+    ['a duplicate typed place differing only in case', [{ ...jp, name: 'Kyoto' }, { ...jp, name: 'kyoto' }]],
+    ['a typed name on a park', [{ kind: 'park', code: 'yell', name: 'Old Faithful' }]],
+    ['a name over 60 characters', [{ ...jp, name: 'x'.repeat(61) }]],
+    ['an empty name', [{ ...jp, name: '' }]],
+    ['a null name', [{ ...jp, name: null }]],
+    ['a lower-case country code', [{ kind: 'country', code: 'jp' }]],
+    ['an upper-case park code', [{ kind: 'park', code: 'YELL' }]],
+    ['a code outside the catalog', [{ kind: 'country', code: 'ZZ' }]],
+    ['a state code in the country list', [{ kind: 'country', code: 'TX' }]],
+    ['an unknown kind', [{ kind: 'city', code: 'JP' }]],
+    ['an extra key', [{ ...jp, region: 'x' }]],
+  ])('places: refuses %s', (_label, places) => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, places }).success).toBe(false);
+    expect(TripPatchRequestSchema.safeParse({ places }).success).toBe(false);
+  });
+
+  it('places: a name of exactly 60 characters is accepted, the cap is stated, and an empty list is a real value', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, places: [{ ...jp, name: 'x'.repeat(60) }] }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ places: [] }).success).toBe(true);
+    expect(TRIP_MAX_PLACES).toBe(50);
+    const countries = ['AF', 'AL', 'DZ', 'AD', 'AO', 'AG', 'AR', 'AM', 'AU', 'AT', 'AZ', 'BS', 'BH', 'BD', 'BB', 'BY', 'BE', 'BZ', 'BJ', 'BT', 'BO', 'BA', 'BW', 'BR', 'BN', 'BG', 'BF', 'BI', 'KH', 'CM', 'CA', 'CV', 'CF', 'TD', 'CL', 'CN', 'CO', 'KM', 'CG', 'CD', 'CR', 'CI', 'HR', 'CU', 'CY', 'CZ', 'DK', 'DJ', 'DM', 'DO'];
+    const fifty = countries.map((code) => ({ kind: 'country', code }));
+    expect(fifty).toHaveLength(50);
+    expect(TripCreateRequestSchema.safeParse({ ...day, places: fifty }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...day, places: [...fifty, jp] }).success).toBe(false);
+  });
+
+  it('memberIds: distinct positive int4 ids, any order, empty allowed, at most 50', () => {
+    expect(TripCreateRequestSchema.safeParse({ ...day, memberIds: [3, 1, 2] }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...day, memberIds: [] }).success).toBe(true);
+    expect(TripPatchRequestSchema.safeParse({ memberIds: [] }).success).toBe(true);
+    for (const bad of [[1, 1], [0], [-1], [1.5], ['1'], [2147483648], [null]]) {
+      expect(TripCreateRequestSchema.safeParse({ ...day, memberIds: bad }).success).toBe(false);
+      expect(TripPatchRequestSchema.safeParse({ memberIds: bad }).success).toBe(false);
+    }
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    expect(TRIP_MAX_MEMBERS).toBe(50);
+    expect(TripCreateRequestSchema.safeParse({ ...day, memberIds: ids(50) }).success).toBe(true);
+    expect(TripCreateRequestSchema.safeParse({ ...day, memberIds: ids(51) }).success).toBe(false);
+  });
+
+  it('a patch whose only key is places, memberIds or went has something to change', () => {
+    for (const body of [{ places: [] }, { memberIds: [] }, { went: false }]) {
+      expect(TripPatchRequestSchema.safeParse(body).success).toBe(true);
+    }
+    expect(TripPatchRequestSchema.safeParse({ places: undefined }).success).toBe(false);
+  });
+
+  it('a response of a dated item parses with the new keys; every new key is required', () => {
+    expect(TripSummarySchema.safeParse(summary).success).toBe(true);
+    for (const key of ['went', 'needsConfirm', 'places', 'memberIds']) {
+      const s: Record<string, unknown> = { ...summary };
+      delete s[key];
+      expect(TripSummarySchema.safeParse(s).success).toBe(false);
+      const d: Record<string, unknown> = { ...detail };
+      delete d[key];
+      expect(TripDetailSchema.safeParse(d).success).toBe(false);
+    }
+  });
+
+  it('TripSummary of an undated item parses with null period fields and the label Date unknown', () => {
+    expect(TRIP_UNDATED_LABEL).toBe('Date unknown');
+    expect(TripSummarySchema.safeParse(undatedSummary).success).toBe(true);
+    expect(TripDetailSchema.safeParse({ ...detail, ...undatedCore }).success).toBe(true);
+  });
+
+  it('the six period fields are null together; one set field or one null field is refused', () => {
+    for (const key of ['precision', 'start', 'end', 'periodStart', 'periodEnd', 'spansTwoYears']) {
+      const oneSet = { ...undatedSummary, [key]: key === 'spansTwoYears' ? false : key === 'precision' ? 'day' : '2027-04-12' };
+      expect(TripSummarySchema.safeParse(oneSet).success).toBe(false);
+      const oneNull = { ...summary, [key]: null };
+      expect(TripSummarySchema.safeParse(oneNull).success).toBe(false);
+    }
+    expect(TripSummarySchema.safeParse({ ...undatedSummary, periodStart: '2027-04-12' }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...undatedSummary, periodEnd: '2027-04-12' }).success).toBe(false);
+  });
+
+  it('periodLabel is Date unknown exactly when undated, and is never null', () => {
+    expect(TripSummarySchema.safeParse({ ...undatedSummary, periodLabel: 'Apr 2099' }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...summary, periodLabel: TRIP_UNDATED_LABEL }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...undatedSummary, periodLabel: null }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...summary, periodLabel: '' }).success).toBe(false);
+  });
+
+  it('flags and tab agree: undated or went is past, needsConfirm is upcoming and dated, never both flags', () => {
+    expect(TripSummarySchema.safeParse({ ...undatedSummary, tab: 'upcoming' }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...summary, went: true, tab: 'upcoming' }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...summary, went: true, tab: 'past' }).success).toBe(true);
+    expect(TripSummarySchema.safeParse({ ...summary, needsConfirm: true, tab: 'upcoming' }).success).toBe(true);
+    expect(TripSummarySchema.safeParse({ ...summary, needsConfirm: true, tab: 'past' }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...summary, needsConfirm: true, went: true, tab: 'upcoming' }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...undatedSummary, needsConfirm: true, tab: 'upcoming' }).success).toBe(false);
+  });
+
+  it('response places: catalog-valid, in the fixed order, distinct; member ids ascending and distinct', () => {
+    const ok = { ...summary, places: [{ kind: 'country', code: 'MX' }, { kind: 'state', code: 'CA' }], memberIds: [1, 3] };
+    expect(TripSummarySchema.safeParse(ok).success).toBe(true);
+    expect(TripSummarySchema.safeParse({ ...ok, places: [...ok.places].reverse() }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...ok, places: [ok.places[0], ok.places[0]] }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...ok, places: [{ kind: 'country', code: 'ZZ' }] }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...ok, places: [{ kind: 'country', code: 'JP', name: 'kyoto  x' }] }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...ok, places: [{ kind: 'country', code: 'JP', name: null }] }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...ok, memberIds: [3, 1] }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...ok, memberIds: [1, 1] }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...ok, memberIds: [0] }).success).toBe(false);
+  });
+
+  it('places sort country, state, park, then code in byte order, then no name before a name', () => {
+    const order = [
+      { kind: 'country', code: 'DE' },
+      { kind: 'country', code: 'JP' },
+      { kind: 'country', code: 'JP', name: 'Kyoto' },
+      { kind: 'state', code: 'CA' },
+      { kind: 'state', code: 'DC' },
+      { kind: 'park', code: 'yell' },
+    ] as const;
+    for (let i = 0; i < order.length; i += 1) {
+      for (let j = 0; j < order.length; j += 1) {
+        const got = Math.sign(compareTripItemPlaces(order[i], order[j]));
+        expect(got).toBe(Math.sign(i - j));
+      }
+    }
+    expect(compareTripItemPlaces({ kind: 'state', code: 'DC' }, { kind: 'state', code: 'De' })).toBeLessThan(0);
+  });
+});
+
+describe('TV1-C3 suggestion response window', () => {
+  const dated = { windowFrom: '2092-06-10', windowTo: '2093-06-19', total: 0, suggestions: [], dismissed: [] };
+
+  it('parses the dated case unchanged and the undated case with both ends null', () => {
+    expect(TripSuggestionsResponseSchema.safeParse(dated).success).toBe(true);
+    expect(TripSuggestionsResponseSchema.safeParse({ ...dated, windowFrom: null, windowTo: null }).success).toBe(true);
+  });
+
+  it('refuses exactly one null end', () => {
+    expect(TripSuggestionsResponseSchema.safeParse({ ...dated, windowFrom: null }).success).toBe(false);
+    expect(TripSuggestionsResponseSchema.safeParse({ ...dated, windowTo: null }).success).toBe(false);
+  });
+
+  it('an undated window carries total 0 and empty lists; anything else is refused', () => {
+    const undated = { ...dated, windowFrom: null, windowTo: null };
+    expect(TripSuggestionsResponseSchema.safeParse({ ...undated, total: 1 }).success).toBe(false);
+    expect(TripSuggestionsResponseSchema.safeParse({ ...undated, suggestions: manySuggestions(1) }).success).toBe(false);
+    expect(TripSuggestionsResponseSchema.safeParse({ ...undated, dismissed: manySuggestions(1) }).success).toBe(false);
   });
 });
 

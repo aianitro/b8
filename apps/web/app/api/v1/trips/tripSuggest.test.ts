@@ -568,7 +568,9 @@ describe('trip suggestions (TR1b)', () => {
     }
     // The list rows carry exactly TR1a's keys and no word "suggest".
     const SUMMARY_KEYS = ['actual', 'chargeCount', 'difference', 'end', 'estimate', 'id', 'lineCount', 'name', 'note', 'periodEnd', 'periodLabel',
-      'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', 'budget', 'budgetDifference'].sort();
+      'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', 'budget', 'budgetDifference',
+      // TV1a: every trip payload also carries the travel-item keys (plan/tasks/TV1-travel-unify/CONTRACT.md).
+      'went', 'needsConfirm', 'places', 'memberIds'].sort();
     for (const tab of ['upcoming', 'past']) {
       const r = await api.list(tab);
       const trips = apiSuccessResponseSchema(TripListResponseSchema).parse(r.body).data.trips;

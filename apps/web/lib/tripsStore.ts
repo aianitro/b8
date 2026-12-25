@@ -35,6 +35,24 @@
 // No statement in this file inserts, updates or deletes a `transactions` or `budget_categories` row
 // (acceptance #18 greps for it). Deleting a trip cascades to its lines and links only; deleting a line
 // leaves its links on the trip with no line (the migration's `ON DELETE SET NULL (line_id)`).
+//
+// ─── THE TRAVEL ITEM (TV1a, plan/tasks/TV1-travel-unify/SPEC.md) ──────────────────────────────────
+//
+// A trip is now the travel item: its period may be absent (all three columns NULL, "Date unknown"),
+// it has `trip_places` and `trip_members` rows, and two flags, `went` and `needs_confirm`. What that
+// changes here, and what it deliberately does not:
+//
+//   - Places and members are read as SCALAR SUBQUERIES per trip (an aggregate each), never joined
+//     into the trip row: a trip with three places, three members and four charges stays one row,
+//     so no figure and no count can be multiplied by them (SPEC.md failure mode 6).
+//   - Places and members are household data: they are read without the viewer and are the same for
+//     both people. Only the money figures go through `eligibleCharges(viewer)`, exactly as before;
+//     nothing about places, members or the flags enters any figure.
+//   - A write that carries `places` or `memberIds` REPLACES that list in the same transaction as the
+//     trip row, so a refused member or a duplicate place leaves nothing stored (the transaction
+//     rolls back). An absent key leaves the stored list untouched.
+//   - Past or Upcoming, the period fields, the order inside a tab and the roll-up's undated rule
+//     are `./domain/travelItems.ts` and `./domain/tripBudget.ts`; this file only reads and writes.
 
 import type { PoolClient } from 'pg';
 import db from './db';
@@ -45,14 +63,16 @@ import {
   tripPeriodProblem, type TripCandidate, type TripCandidatesResponse, type TripDismissalResponse, type TripSuggestionsResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
   type TripLineCreateRequest, type TripLinePatchRequest, type TripLink, type TripLinkPutRequest,
   type TripLinkReadResponse, type TripListResponse, type TripPatchRequest, type TripPrecision,
-  type TripRollupResponse, type TripSummary, type TripTab,
+  type TripRollupResponse, type TripSummary, type TripTab, type TripItemPlaceRequest,
 } from '@b8/contracts/trips';
 import {
-  differenceOf, gapOf, normaliseEstimate, periodEndOf, periodLabel, periodStartOf, pickerOrder,
-  sortForTab, spansTwoYears, tripTab,
+  differenceOf, gapOf, normaliseEstimate,
 } from './domain/trips';
 import { budgetDifferenceOf, plannedForYear } from './domain/tripBudget';
-import { tripSuggestionWindow } from './domain/tripWindow';
+import { itemSuggestionWindow } from './domain/tripWindow';
+import {
+  itemMemberIdsOf, itemPeriodOf, itemPickerOrder, itemPlacesOf, itemTab, sortItemsForTab, type StoredItemPlace,
+} from './domain/travelItems';
 
 /** Anything that runs a query: the pool, or one client inside a transaction. */
 type Queryable = { query: typeof db.query };
@@ -89,6 +109,17 @@ export async function pgToday(q: Queryable = db): Promise<string> {
   return (await q.query<{ d: string }>('SELECT CURRENT_DATE::text AS d')).rows[0].d;
 }
 
+/**
+ * A refusal decided inside a transaction. Thrown, not returned, so `inTransaction` rolls back whatever
+ * the transaction already wrote (a trip row inserted before its unknown member was found, for one);
+ * `refusedOr` turns it back into the failure the route answers.
+ */
+class Refusal extends Error {
+  constructor(readonly failure: TripFailure) {
+    super(failure.code);
+  }
+}
+
 async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await db.connect();
   try {
@@ -110,9 +141,15 @@ interface TripRow {
   id: number;
   name: string;
   note: string | null;
-  precision: TripPrecision;
-  start_text: string;
-  end_text: string;
+  /** The three period columns are NULL together for an undated item (TV1a). */
+  precision: TripPrecision | null;
+  start_text: string | null;
+  end_text: string | null;
+  went: boolean;
+  needs_confirm: boolean;
+  /** Every stored `trip_places` row of the trip, orphans included (`itemPlacesOf` drops them). */
+  places: StoredItemPlace[];
+  member_ids: number[];
   budget: string | null;
   estimate: string;
   line_count: number;
@@ -120,22 +157,23 @@ interface TripRow {
   charge_count: number;
 }
 
-/** The derived core of a trip: its period as days, its label, its tab, its three figures and its budget pair. */
+/**
+ * The derived core of a trip: its period as days (or the undated state), its label, its tab, its
+ * places and members, its three figures and its budget pair. The figures are computed exactly as
+ * before TV1a and read nothing of the period, the places, the members or the flags.
+ */
 function coreOf(r: TripRow, today: string) {
-  const periodStart = periodStartOf(r.precision, r.start_text);
-  const periodEnd = periodEndOf(r.precision, r.end_text);
+  const period = itemPeriodOf(r.precision, r.start_text, r.end_text);
   return {
     id: r.id,
     name: r.name,
     note: r.note,
-    precision: r.precision,
-    start: r.start_text,
-    end: r.end_text,
-    periodStart,
-    periodEnd,
-    periodLabel: periodLabel(r.precision, r.start_text, r.end_text),
-    spansTwoYears: spansTwoYears(r.start_text, r.end_text),
-    tab: tripTab(periodEnd, today),
+    ...period,
+    went: r.went,
+    needsConfirm: r.needs_confirm,
+    places: itemPlacesOf(r.places),
+    memberIds: itemMemberIdsOf(r.member_ids),
+    tab: itemTab({ periodEnd: period.periodEnd, went: r.went, needsConfirm: r.needs_confirm }, today),
     estimate: r.estimate,
     actual: r.actual,
     difference: differenceOf(r.estimate, r.actual),
@@ -146,13 +184,24 @@ function coreOf(r: TripRow, today: string) {
 }
 
 /**
+ * The stored places of trip `idExpr` as one JSON array (`[]` for none), and its member ids as one
+ * int array (`{}` for none). Scalar subqueries, so they add a column to the trip row and never a row;
+ * their order is not relied on (`itemPlacesOf` and `itemMemberIdsOf` order them by the contract).
+ */
+const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('kind', p.place_kind, 'code', p.place_code, 'name', p.place_name)), '[]'::json)
+             FROM trip_places p WHERE p.trip_id = ${idExpr})`;
+const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = ${idExpr})`;
+
+/**
  * Every trip (or the one `id`) with its estimate, line count, actual and charge count, in ONE query:
  * the lines and the charges are each aggregated per trip BEFORE the join, so a trip with three lines
  * and four charges is never multiplied by either.
  */
 async function tripRows(viewer: GiftViewer, id: number | null, q: Queryable = db): Promise<TripRow[]> {
   const r = await q.query<TripRow>(`
-    SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text, tr.budget::text AS budget,
+    SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text, tr.went, tr.needs_confirm,
+           ${PLACES_OF('tr.id')} AS places, ${MEMBERS_OF('tr.id')} AS member_ids,
+           tr.budget::text AS budget,
            ${money('COALESCE(l.estimate, 0)')} AS estimate, COALESCE(l.n, 0)::int AS line_count,
            ${money('COALESCE(c.actual, 0)')} AS actual, COALESCE(c.n, 0)::int AS charge_count
       FROM trips tr
@@ -170,7 +219,8 @@ export async function listTrips(viewer: GiftViewer, tab: TripTab): Promise<TripL
   const trips: TripSummary[] = rows
     .map((r) => ({ ...coreOf(r, today), lineCount: r.line_count }))
     .filter((t) => t.tab === tab);
-  return { tab, trips: sortForTab(tab, trips) };
+  // Dated items in the pre-TV1a order, undated ones after them, newest id first (SPEC.md Q6).
+  return { tab, trips: sortItemsForTab(tab, trips) };
 }
 
 /** One trip with its lines, the unplaced figure and its visible charges; null when there is none. */
@@ -217,9 +267,47 @@ const detailOrMissing = async (viewer: GiftViewer, id: number): Promise<TripResu
 
 /** A CHECK violation is the request's fault; the contract refuses it first, this is the backstop. */
 function fromPgError(err: unknown): TripFailure {
+  if (err instanceof Refusal) return err.failure;
   const e = err as { code?: string };
   if (e?.code === '23514') return invalid('A value is outside what this field allows.');
+  // TV1a: the place key (`trip_places_trip_place_key`) is the database's own word on "one place once";
+  // the contract refuses a duplicate in the body first, so this is the backstop.
+  if (e?.code === '23505') return invalid(DUPLICATE_PLACE_MESSAGE);
+  // A member deleted between the existence check and the insert: the same answer as an unknown one.
+  if (e?.code === '23503') return invalid(MEMBERS_MISSING_MESSAGE);
   throw err;
+}
+
+const DUPLICATE_PLACE_MESSAGE = 'places: must not name a place twice.';
+const MEMBERS_MISSING_MESSAGE = 'memberIds: every member must be a member of this household.';
+const PERIOD_INCOMPLETE_MESSAGE = 'precision: an undated item needs precision, start and end together.';
+const CONFIRM_NEEDS_DATE_MESSAGE = 'needsConfirm: answer "Did you go?" before removing the date.';
+
+/**
+ * Replaces the places of `tripId` with `places` (wholesale; `[]` clears them). Inside the caller's
+ * transaction, so a refused insert takes the delete back with it.
+ */
+async function replacePlaces(q: Queryable, tripId: number, places: readonly TripItemPlaceRequest[]): Promise<void> {
+  await q.query('DELETE FROM trip_places WHERE trip_id = $1', [tripId]);
+  if (places.length === 0) return;
+  await q.query(
+    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name)
+     SELECT $1, x.kind, x.code, x.name FROM jsonb_to_recordset($2::jsonb) AS x(kind text, code text, name text)`,
+    [tripId, JSON.stringify(places.map((p) => ({ kind: p.kind, code: p.code, name: p.name ?? null })))]);
+}
+
+/**
+ * Replaces the members of `tripId` with `memberIds` (wholesale; `[]` clears them). Every id must name
+ * an existing household member: the insert selects from `household_members`, so an unknown id inserts
+ * nothing for itself, and a row count short of the list is the refusal (the placePlansStore idiom).
+ */
+async function replaceMembers(q: Queryable, tripId: number, memberIds: readonly number[]): Promise<void> {
+  await q.query('DELETE FROM trip_members WHERE trip_id = $1', [tripId]);
+  if (memberIds.length === 0) return;
+  const r = await q.query(
+    `INSERT INTO trip_members (trip_id, member_id)
+     SELECT $1, m.id FROM household_members m WHERE m.id = ANY($2::int[])`, [tripId, memberIds]);
+  if (r.rowCount !== memberIds.length) throw new Refusal(invalid(MEMBERS_MISSING_MESSAGE));
 }
 
 /**
@@ -229,17 +317,31 @@ function fromPgError(err: unknown): TripFailure {
  */
 const budgetForColumn = (budget: string | null): string | null => (budget === null ? null : normaliseEstimate(budget));
 
+/**
+ * A new trip, with its places and members when the body names them, in ONE transaction: a refused
+ * member or place leaves no trip behind. A body with no period (all three absent or `null`, the
+ * contract's undated case) stores all three columns NULL; the contract has already refused a
+ * half-set period, so the three are passed as they parsed. `went` defaults to false and
+ * `needs_confirm` is never set here (only the TV1a migration sets it).
+ */
 export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): Promise<TripResult<TripDetail>> {
+  let id: number;
   try {
-    // An absent budget and an explicit `null` are the same on create: no budget, stored as NULL.
-    const id = (await db.query<{ id: number }>(
-      `INSERT INTO trips (name, note, precision, start_text, end_text, budget) VALUES ($1, $2, $3, $4, $5, $6::numeric) RETURNING id`,
-      [body.name, body.note ?? null, body.precision, body.start, body.end, budgetForColumn(body.budget ?? null)])).rows[0].id;
-    log.info('trip created', { count: 1 });
-    return detailOrMissing(viewer, id);
+    id = await inTransaction(async (client) => {
+      // An absent budget and an explicit `null` are the same on create: no budget, stored as NULL.
+      const created = (await client.query<{ id: number }>(
+        `INSERT INTO trips (name, note, precision, start_text, end_text, budget, went) VALUES ($1, $2, $3, $4, $5, $6::numeric, $7) RETURNING id`,
+        [body.name, body.note ?? null, body.precision ?? null, body.start ?? null, body.end ?? null,
+          budgetForColumn(body.budget ?? null), body.went ?? false])).rows[0].id;
+      if (body.places !== undefined) await replacePlaces(client, created, body.places);
+      if (body.memberIds !== undefined) await replaceMembers(client, created, body.memberIds);
+      return created;
+    });
   } catch (err) {
     return fromPgError(err);
   }
+  log.info('trip created', { count: 1 });
+  return detailOrMissing(viewer, id);
 }
 
 /**
@@ -248,35 +350,79 @@ export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): P
  * contract checks the request alone). The row is locked so two edits cannot interleave.
  */
 export async function patchTrip(viewer: GiftViewer, id: number, body: TripPatchRequest): Promise<TripResult<TripDetail>> {
-  const outcome = await inTransaction(async (client): Promise<TripResult<null>> => {
-    const cur = (await client.query<{ name: string; note: string | null; precision: TripPrecision; start_text: string; end_text: string; budget: string | null }>(
-      'SELECT name, note, precision, start_text, end_text, budget::text AS budget FROM trips WHERE id = $1 FOR UPDATE', [id])).rows[0];
-    if (!cur) return notFound();
-    const precision = body.precision ?? cur.precision;
-    const start = body.start ?? cur.start_text;
-    const end = body.end ?? cur.end_text;
-    const problem = tripPeriodProblem(precision, start, end);
-    if (problem) return invalid(`${problem.field}: ${problem.message}`);
-    const name = body.name ?? cur.name;
-    const note = body.note === undefined ? cur.note : body.note;
-    // THREE STATES, decided here and not by SQL: absent keeps the stored budget, `null` clears it,
-    // a text sets it. A `COALESCE($7, budget)` would make "clear" impossible, and writing the request
-    // value unconditionally would null the budget on a rename, so the merged value is computed first
-    // and written whole, as the other fields are.
-    const budget = body.budget === undefined ? cur.budget : budgetForColumn(body.budget);
-    try {
-      await client.query(
-        `UPDATE trips SET name = $2, note = $3, precision = $4, start_text = $5, end_text = $6, budget = $7::numeric, updated_at = NOW() WHERE id = $1`,
-        [id, name, note, precision, start, end, budget]);
-    } catch (err) {
-      return fromPgError(err);
-    }
-    return { ok: true, value: null };
-  });
+  let outcome: TripResult<null>;
+  try {
+    outcome = await inTransaction((client) => patchTripIn(client, id, body));
+  } catch (err) {
+    return fromPgError(err);
+  }
   return outcome.ok ? detailOrMissing(viewer, id) : outcome;
 }
 
-/** Deletes the trip, its lines and its links (the foreign keys cascade); no ledger row is touched. */
+/**
+ * The merged period of a PATCH (TV1a), or a refusal. Three cases, decided on the request together
+ * with the stored row: `precision: null` (the contract guarantees start and end null too) makes the
+ * item undated; a precision restates the whole period; `start` or `end` alone keep the STORED
+ * precision, which an undated item does not have, so on an undated item they are refused (there is
+ * no unit to read them in). Nothing in the request keeps the stored period.
+ */
+function mergedPeriod(
+  body: TripPatchRequest,
+  cur: { precision: TripPrecision | null; start_text: string | null; end_text: string | null },
+): TripResult<{ precision: TripPrecision | null; start: string | null; end: string | null }> {
+  if (body.precision === null) return { ok: true, value: { precision: null, start: null, end: null } };
+  const restated = body.precision !== undefined || body.start !== undefined || body.end !== undefined;
+  if (!restated) return { ok: true, value: { precision: cur.precision, start: cur.start_text, end: cur.end_text } };
+  const precision = body.precision ?? cur.precision;
+  const start = body.start ?? cur.start_text;
+  const end = body.end ?? cur.end_text;
+  if (precision === null || start === null || end === null) return invalid(PERIOD_INCOMPLETE_MESSAGE);
+  const problem = tripPeriodProblem(precision, start, end);
+  if (problem) return invalid(`${problem.field}: ${problem.message}`);
+  return { ok: true, value: { precision, start, end } };
+}
+
+async function patchTripIn(client: PoolClient, id: number, body: TripPatchRequest): Promise<TripResult<null>> {
+  const cur = (await client.query<{
+    name: string; note: string | null; precision: TripPrecision | null; start_text: string | null; end_text: string | null;
+    budget: string | null; went: boolean; needs_confirm: boolean;
+  }>(
+    'SELECT name, note, precision, start_text, end_text, budget::text AS budget, went, needs_confirm FROM trips WHERE id = $1 FOR UPDATE', [id])).rows[0];
+  if (!cur) return notFound();
+  const period = mergedPeriod(body, cur);
+  if (!period.ok) return period;
+  const { precision, start, end } = period.value;
+  // THE TWO FLAGS (SPEC.md A0a). `went` absent keeps the stored one. "Did you go?" stays pending
+  // unless the request answers it: `needsConfirm: false` ("no, keep it upcoming") or `went: true`
+  // ("yes"), both stored in this one UPDATE, so `trips_went_confirm_exclusive` can never see the
+  // pair half-changed. A pending question cannot lose its date (`trips_confirm_needs_date`): that
+  // would turn an unanswered plan into a visited place, the accident owner decision D11 forbids, so
+  // it is refused rather than silently answered.
+  const went = body.went ?? cur.went;
+  const needsConfirm = cur.needs_confirm && body.needsConfirm !== false && !went;
+  if (needsConfirm && precision === null) return invalid(CONFIRM_NEEDS_DATE_MESSAGE);
+  const name = body.name ?? cur.name;
+  const note = body.note === undefined ? cur.note : body.note;
+  // THREE STATES, decided here and not by SQL: absent keeps the stored budget, `null` clears it,
+  // a text sets it. A `COALESCE($7, budget)` would make "clear" impossible, and writing the request
+  // value unconditionally would null the budget on a rename, so the merged value is computed first
+  // and written whole, as the other fields are.
+  const budget = body.budget === undefined ? cur.budget : budgetForColumn(body.budget);
+  // A CHECK or key violation aborts the transaction; it propagates to `patchTrip`, which answers it
+  // after the rollback (`fromPgError`), so nothing of this request is stored.
+  await client.query(
+    `UPDATE trips SET name = $2, note = $3, precision = $4, start_text = $5, end_text = $6, budget = $7::numeric,
+                      went = $8, needs_confirm = $9, updated_at = NOW() WHERE id = $1`,
+    [id, name, note, precision, start, end, budget, went, needsConfirm]);
+  if (body.places !== undefined) await replacePlaces(client, id, body.places);
+  if (body.memberIds !== undefined) await replaceMembers(client, id, body.memberIds);
+  return { ok: true, value: null };
+}
+
+/**
+ * Deletes the trip, its lines and its links (the foreign keys cascade); no ledger row is touched.
+ * TV1a: its places, members and dismissals cascade too, and a fare watch mapped to it (`plan_fare_watches.trip_id`).
+ */
 export async function deleteTrip(id: number): Promise<TripResult<{ id: number }>> {
   const r = await db.query<{ id: number }>('DELETE FROM trips WHERE id = $1 RETURNING id', [id]);
   if (r.rowCount === 0) return notFound();
@@ -343,7 +489,8 @@ export async function deleteLine(viewer: GiftViewer, tripId: number, lineId: num
  * Read only: nothing here writes `budget_categories`.
  */
 export async function rollup(year: number): Promise<TripRollupResponse> {
-  const trips = await db.query<{ start_text: string; end_text: string; budget: string | null; estimate: string }>(`
+  // An undated item has NULL start and end and is dropped by `plannedForYear` (SPEC.md Q14).
+  const trips = await db.query<{ start_text: string | null; end_text: string | null; budget: string | null; estimate: string }>(`
     SELECT tr.start_text, tr.end_text, tr.budget::text AS budget, ${money('COALESCE(l.estimate, 0)')} AS estimate
       FROM trips tr
       LEFT JOIN (SELECT trip_id, SUM(estimate) AS estimate FROM trip_lines GROUP BY trip_id) l ON l.trip_id = tr.id`);
@@ -400,10 +547,16 @@ export async function candidates(viewer: GiftViewer, tripId: number): Promise<Tr
  * accepts. Landscape and `exclude_from_budget` are not consulted, as TR1a S10.
  */
 export async function suggestions(viewer: GiftViewer, tripId: number): Promise<TripResult<TripSuggestionsResponse>> {
-  const trip = (await db.query<{ precision: TripPrecision; start_text: string; end_text: string }>(
+  const trip = (await db.query<{ precision: TripPrecision | null; start_text: string | null; end_text: string | null }>(
     'SELECT precision, start_text, end_text FROM trips WHERE id = $1', [tripId])).rows[0];
   if (!trip) return notFound();
-  const { windowFrom, windowTo } = tripSuggestionWindow(trip.precision, trip.start_text, trip.end_text);
+  const window = itemSuggestionWindow(trip.precision, trip.start_text, trip.end_text);
+  // TV1a (SPEC.md Q13): an undated item has no date to window on. No ledger row is read for it, so
+  // nothing can be counted or listed; candidates and manual linking still work as for any item.
+  if (window.windowFrom === null) {
+    return { ok: true, value: { windowFrom: null, windowTo: null, total: 0, suggestions: [], dismissed: [] } };
+  }
+  const { windowFrom, windowTo } = window;
   const r = await db.query<{ id: number; date: string; amount: string; merchant: string | null; mapped_category: string | null; dismissed: boolean; n: number }>(`
     WITH waiting AS (
       SELECT t.id, t.date, t.amount, COALESCE(t.merchant_name, t.name) AS merchant, t.mapped_category,
@@ -509,11 +662,15 @@ async function linkOf(transactionId: number, q: Queryable = db): Promise<TripLin
   return r ? { tripId: r.trip_id, tripName: r.trip_name, lineId: r.line_id, lineLabel: r.line_label } : null;
 }
 
-/** The picker's options: every trip with its lines, Upcoming first in S4 order, then Past, capped. */
+/**
+ * The picker's options: every trip with its lines, Upcoming first in S4 order, then Past, capped.
+ * TV1a: an undated item is listed (a late charge of a trip whose date nobody typed must still be
+ * linkable), at the end of Past, and a `went` or pending item is on its own tab (`itemTab`).
+ */
 async function pickerOptions(): Promise<TripLinkReadResponse['options']> {
   const [trips, lines, today] = await Promise.all([
-    db.query<{ id: number; name: string; precision: TripPrecision; start_text: string; end_text: string }>(
-      'SELECT id, name, precision, start_text, end_text FROM trips'),
+    db.query<{ id: number; name: string; precision: TripPrecision | null; start_text: string | null; end_text: string | null; went: boolean; needs_confirm: boolean }>(
+      'SELECT id, name, precision, start_text, end_text, went, needs_confirm FROM trips'),
     db.query<{ id: number; trip_id: number; kind: TripLine['kind']; label: string }>(
       'SELECT id, trip_id, kind, label FROM trip_lines ORDER BY id'),
     pgToday(),
@@ -525,16 +682,14 @@ async function pickerOptions(): Promise<TripLinkReadResponse['options']> {
     byTrip.set(l.trip_id, list);
   }
   const keyed = trips.rows.map((t) => {
-    const periodEnd = periodEndOf(t.precision, t.end_text);
+    const period = itemPeriodOf(t.precision, t.start_text, t.end_text);
+    const tab = itemTab({ periodEnd: period.periodEnd, went: t.went, needsConfirm: t.needs_confirm }, today);
     return {
-      id: t.id, periodStart: periodStartOf(t.precision, t.start_text), periodEnd,
-      option: {
-        id: t.id, name: t.name, periodLabel: periodLabel(t.precision, t.start_text, t.end_text),
-        tab: tripTab(periodEnd, today), lines: byTrip.get(t.id) ?? [],
-      },
+      id: t.id, periodStart: period.periodStart, periodEnd: period.periodEnd, tab,
+      option: { id: t.id, name: t.name, periodLabel: period.periodLabel, tab, lines: byTrip.get(t.id) ?? [] },
     };
   });
-  return pickerOrder(keyed, today).slice(0, TRIP_PICKER_OPTIONS_CAP).map((k) => k.option);
+  return itemPickerOrder(keyed).slice(0, TRIP_PICKER_OPTIONS_CAP).map((k) => k.option);
 }
 
 /** `GET /transactions/[id]/trip`. A link on an ineligible row is still shown: a link is never invisible. */

@@ -436,7 +436,9 @@ describe('trip budget (TR1c)', () => {
     await trip('I8 plain');
     const seeded = await ledgerSnapshot();
     const KEYS = ['actual', 'budget', 'budgetDifference', 'chargeCount', 'difference', 'end', 'estimate', 'id', 'lineCount', 'name', 'note',
-      'periodEnd', 'periodLabel', 'periodStart', 'precision', 'spansTwoYears', 'start', 'tab'].sort();
+      'periodEnd', 'periodLabel', 'periodStart', 'precision', 'spansTwoYears', 'start', 'tab',
+      // TV1a: every trip payload also carries the travel-item keys (plan/tasks/TV1-travel-unify/CONTRACT.md).
+      'went', 'needsConfirm', 'places', 'memberIds'].sort();
     for (const tab of ['upcoming', 'past']) {
       const r = await api.list(tab);
       expect(await ledgerSnapshot()).toEqual(seeded);

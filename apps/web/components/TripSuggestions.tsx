@@ -96,6 +96,8 @@ function DismissedRow({ trip, c }: { trip: TripDetail; c: TripCandidate }) {
 
 export default function TripSuggestions({ trip, data }: { trip: TripDetail; data: TripSuggestionsResponse }) {
   const { windowFrom, windowTo, total, suggestions, dismissed } = data;
+  // An undated travel item has no window (TV1a A2): the server answers nothing to suggest, and the section shows nothing.
+  if (windowFrom === null || windowTo === null) return null;
   return (
     <section data-section="suggested" className="mb-8">
       <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-gray-400">Suggested</h2>

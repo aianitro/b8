@@ -56,9 +56,35 @@
 // instance, since a trip's estimate is exactly the sum of its lines — is exactly the key that must
 // be refused, never carried through.
 //
-// Layering as gifts.ts: `zod` only. No `next/*`, no `pg`, no `lib/**`.
+// TRAVEL ITEM (TV1a, plan/tasks/TV1-travel-unify/SPEC.md and its amendments A0a, A0d). A trip is now the "travel
+// item": the paths and type names above are unchanged, and the shape gains six things.
+//   1. The period may be ABSENT ("date unknown"). `precision`, `start`, `end`, `periodStart`, `periodEnd` and
+//      `spansTwoYears` are then ALL null, and `periodLabel` is `TRIP_UNDATED_LABEL`, never null. An undated item is Past,
+//      sorts after every dated past item, and counts toward no year (roll-up, suggestion window, fare search). A
+//      request states it by leaving precision, start and end all absent (create) or all `null` (patch); a half-set
+//      period is always refused.
+//   2. A period's YEAR unit runs from `TRIP_PERIOD_YEAR_MIN` (1900) to `TRIP_YEAR_MAX`, so a visit from before 2000 keeps
+//      its year. The roll-up year query and response keep `TRIP_YEAR_MIN` (2000) to `TRIP_YEAR_MAX`: a pre-2000 item is
+//      simply never in a roll-up.
+//   3. `went`: "we already went", although the period has not ended. A create or patch may set it.
+//   4. `needsConfirm`: "Did you go?" is pending (set only by the TV1a data conversion, for a past plan nobody confirmed).
+//      NO request may set it to true; a patch may send `needsConfirm: false` (keep it upcoming, not visited), and a patch
+//      with `went: true` on such an item stores went true and needs_confirm false in one statement ("Yes").
+//      Past = NOT needsConfirm AND (undated OR period end before today OR went); the pure rule is `tripIsPast` in
+//      travel.ts. An item with `needsConfirm` is Upcoming, so its places are planned, never visited.
+//   5. `places`: any number (at most `TRIP_MAX_PLACES`), each a catalog country, US state or national park, or a typed
+//      name INSIDE a catalog country or state (`name`, the parent in `kind` and `code`; a park never has one). Ordered by
+//      `compareTripItemPlaces`. An item with no place is valid and contributes nothing to the map.
+//   6. `memberIds`: the household members who went, ascending and distinct, at most `TRIP_MAX_MEMBERS`; empty is valid.
+// On a write, `places` and `memberIds` REPLACE the stored list wholesale; an absent key leaves it unchanged and an empty
+// array clears it. Places and members are household data: identical for both users. Only money differs per viewer.
+//
+// Layering: `zod`, `./places` and `./placePlans` only (the catalog lookups and the typed-name rule are shared, not
+// copied). No `next/*`, no `pg`, no `lib/**`.
 
 import { z } from 'zod';
+import { PlaceKindSchema, isPlaceInCatalog, type PlaceKind } from './places';
+import { PLACE_PLAN_NAME_MAX, normalizePlanName } from './placePlans';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────────────────
 
@@ -79,9 +105,18 @@ export const TRIP_PICKER_OPTIONS_CAP = 200;
 export const TRIP_NAME_MAX = 80;
 export const TRIP_NOTE_MAX = 500;
 export const TRIP_LINE_LABEL_MAX = 80;
-/** A trip's years run from this to `TRIP_YEAR_MAX` inclusive; so does the roll-up year. */
+/** The roll-up year runs from this to `TRIP_YEAR_MAX` inclusive. It is NOT the floor of a period's year (TV1a A0d). */
 export const TRIP_YEAR_MIN = 2000;
 export const TRIP_YEAR_MAX = 2100;
+/** A period's year unit runs from this to `TRIP_YEAR_MAX` inclusive (a visit from the 1980s keeps its year). */
+export const TRIP_PERIOD_YEAR_MIN = 1900;
+
+/** `periodLabel` of an undated item. Never null: the label is always text. */
+export const TRIP_UNDATED_LABEL = 'Date unknown';
+/** An item holds at most this many places. */
+export const TRIP_MAX_PLACES = 50;
+/** An item names at most this many members; far above any household, a bound against an unbounded body. */
+export const TRIP_MAX_MEMBERS = 50;
 
 export const TRIP_LINE_KINDS = ['flight', 'hotel', 'car_rental', 'tickets', 'other'] as const;
 export const TripLineKindSchema = z.enum(TRIP_LINE_KINDS);
@@ -112,7 +147,7 @@ const YEAR_SHAPE = /^([0-9]{4})$/;
 
 /**
  * Why `text` is not a valid unit of `precision`, or `null` when it is. A unit is valid when it has the
- * precision's exact layout, a year from 2000 to 2100, a month from 1 to 12 and (for a day) a day
+ * precision's exact layout, a year from 1900 to 2100, a month from 1 to 12 and (for a day) a day
  * that exists in that month (the 30th of February does not).
  */
 export function tripUnitProblem(precision: TripPrecision, text: string): string | null {
@@ -123,8 +158,8 @@ export function tripUnitProblem(precision: TripPrecision, text: string): string 
     return `must be ${layout} for a ${precision} trip`;
   }
   const year = Number(m[1]);
-  if (year < TRIP_YEAR_MIN || year > TRIP_YEAR_MAX) {
-    return `year must be ${TRIP_YEAR_MIN} to ${TRIP_YEAR_MAX}`;
+  if (year < TRIP_PERIOD_YEAR_MIN || year > TRIP_YEAR_MAX) {
+    return `year must be ${TRIP_PERIOD_YEAR_MIN} to ${TRIP_YEAR_MAX}`;
   }
   if (precision === 'year') return null;
   const month = Number(m[2]);
@@ -205,6 +240,161 @@ export const TripEstimateMoneyTextSchema = z
 
 const DayTextSchema = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
 
+// ─── Places and members of an item (TV1a) ────────────────────────────────────────────────────
+
+const ITEM_PLACE_NAME_MESSAGE = `must be 1 to ${PLACE_PLAN_NAME_MAX} characters with no control or invisible characters`;
+
+/** Unicode code point order (UTF-16 order differs for astral characters, and the database does not use it). */
+function compareCodePoints(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i) as number;
+    const cb = b.codePointAt(j) as number;
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    i += ca > 0xffff ? 2 : 1;
+    j += cb > 0xffff ? 2 : 1;
+  }
+  if (i < a.length) return 1;
+  if (j < b.length) return -1;
+  return 0;
+}
+
+const PLACE_KIND_ORDER: readonly PlaceKind[] = ['country', 'state', 'park'];
+
+export interface TripItemPlaceKey {
+  kind: PlaceKind;
+  code: string;
+  /** Present only on a typed place; `kind` and `code` are then the parent's. */
+  name?: string | undefined;
+}
+
+/**
+ * The total order of an item's `places`: kind (country, state, park), then code in byte order (so `DC` before `De`), then
+ * the name (no name BEFORE any named place; named places by code point order, not locale order and not case-folded). The
+ * store's ORDER BY must equal this (`COLLATE "C"`). Two places that compare 0 are the same place.
+ */
+export function compareTripItemPlaces(a: TripItemPlaceKey, b: TripItemPlaceKey): number {
+  const ka = PLACE_KIND_ORDER.indexOf(a.kind);
+  const kb = PLACE_KIND_ORDER.indexOf(b.kind);
+  if (ka !== kb) return ka - kb;
+  if (a.code !== b.code) return a.code < b.code ? -1 : 1;
+  if (a.name === b.name) return 0;
+  if (a.name === undefined) return -1;
+  if (b.name === undefined) return 1;
+  return compareCodePoints(a.name, b.name);
+}
+
+/** The identity of a place on an item: kind, code and the lower-cased typed name (none = ''), as the unique index. */
+function itemPlaceKey(p: TripItemPlaceKey): string {
+  const name = p.name === undefined ? '' : (normalizePlanName(p.name) ?? p.name).toLowerCase();
+  return `${p.kind}\u0000${p.code}\u0000${name}`;
+}
+
+/** The two per-place rules, shared by the request and the response schema: catalog membership, no typed name on a park. */
+function itemPlaceProblems(
+  v: TripItemPlaceKey,
+  add: (message: string, path: string) => void,
+): void {
+  if (!isPlaceInCatalog(v.kind, v.code)) add('is not in that catalog', 'code');
+  if (v.name !== undefined && v.kind === 'park') add('a typed place needs a country or state', 'kind');
+}
+
+/** A typed place name in a request: refused unless `normalizePlanName` accepts it; parsed to the normalised form. */
+const ItemPlaceNameRequestSchema = z
+  .string()
+  .refine((s) => normalizePlanName(s) !== null, ITEM_PLACE_NAME_MESSAGE)
+  .transform((s) => normalizePlanName(s) ?? s);
+
+/** One place in a create or patch body. `name` absent = a catalog place; present = typed, inside the parent in kind/code. */
+export const TripItemPlaceRequestSchema = z
+  .strictObject({
+    kind: PlaceKindSchema,
+    code: z.string(),
+    name: ItemPlaceNameRequestSchema.optional(),
+  })
+  .superRefine((v, ctx) => {
+    itemPlaceProblems(v, (message, path) => ctx.addIssue({ code: 'custom', message, path: [path] }));
+  });
+export type TripItemPlaceRequest = z.infer<typeof TripItemPlaceRequestSchema>;
+
+/**
+ * One stored place of an item whose code is in its catalog (an orphan is not listed). `name` is present ONLY on a typed
+ * place, already normalised; a catalog place has no `name` key at all, not `null` and not `""`.
+ */
+export const TripItemPlaceSchema = z
+  .strictObject({
+    kind: PlaceKindSchema,
+    code: z.string().min(1),
+    name: z.string().optional(),
+  })
+  .superRefine((v, ctx) => {
+    itemPlaceProblems(v, (message, path) => ctx.addIssue({ code: 'custom', message, path: [path] }));
+    if (v.name !== undefined && normalizePlanName(v.name) !== v.name) {
+      ctx.addIssue({ code: 'custom', message: ITEM_PLACE_NAME_MESSAGE, path: ['name'] });
+    }
+  });
+export type TripItemPlace = z.infer<typeof TripItemPlaceSchema>;
+
+/** `places` in a body: at most `TRIP_MAX_PLACES`, no place twice (a duplicate is refused without echoing it). */
+export const TripItemPlacesRequestSchema = z
+  .array(TripItemPlaceRequestSchema)
+  .max(TRIP_MAX_PLACES)
+  .superRefine((places, ctx) => {
+    const seen = new Set<string>();
+    for (const p of places) {
+      const key = itemPlaceKey(p);
+      if (seen.has(key)) {
+        ctx.addIssue({ code: 'custom', message: 'must not name a place twice' });
+        return;
+      }
+      seen.add(key);
+    }
+  });
+
+/** `places` in a response: strictly ascending by `compareTripItemPlaces` (so also distinct), at most `TRIP_MAX_PLACES`. */
+const TripItemPlacesResponseSchema = z
+  .array(TripItemPlaceSchema)
+  .max(TRIP_MAX_PLACES)
+  .superRefine((places, ctx) => {
+    for (let i = 1; i < places.length; i += 1) {
+      const cur = places[i];
+      const prev = places[i - 1];
+      if (cur === undefined || prev === undefined || compareTripItemPlaces(prev, cur) >= 0) {
+        ctx.addIssue({ code: 'custom', message: 'must be in the fixed order and distinct' });
+        return;
+      }
+    }
+    if (new Set(places.map(itemPlaceKey)).size !== places.length) {
+      ctx.addIssue({ code: 'custom', message: 'must not name a place twice' });
+    }
+  });
+
+/** `memberIds` in a body: at most `TRIP_MAX_MEMBERS` distinct positive int4 ids, any order, empty allowed. */
+export const TripMemberIdsRequestSchema = z
+  .array(PositiveIdSchema)
+  .max(TRIP_MAX_MEMBERS)
+  .superRefine((ids, ctx) => {
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: 'custom', message: 'must not name a member twice' });
+    }
+  });
+
+/** `memberIds` in a response: ascending and distinct, at most `TRIP_MAX_MEMBERS`; empty is a real answer ("nobody named"). */
+const TripMemberIdsResponseSchema = z
+  .array(PositiveIdSchema)
+  .max(TRIP_MAX_MEMBERS)
+  .superRefine((ids, ctx) => {
+    for (let i = 1; i < ids.length; i += 1) {
+      const cur = ids[i];
+      const prev = ids[i - 1];
+      if (cur === undefined || prev === undefined || cur <= prev) {
+        ctx.addIssue({ code: 'custom', message: 'must be ascending and distinct' });
+        return;
+      }
+    }
+  });
+
 // ─── Requests ────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -216,12 +406,24 @@ export const TripCreateRequestSchema = z
     name: TripNameSchema,
     note: TripNoteSchema.optional(),
     budget: TripBudgetRequestSchema.optional(),
-    precision: TripPrecisionSchema,
-    start: z.string(),
-    end: z.string(),
+    // TV1a: the period is all-or-nothing. All three absent (or null) = undated; all three set = a period; anything else
+    // is refused on the first missing field.
+    precision: TripPrecisionSchema.nullable().optional(),
+    start: z.string().nullable().optional(),
+    end: z.string().nullable().optional(),
+    went: z.boolean().optional(),
+    places: TripItemPlacesRequestSchema.optional(),
+    memberIds: TripMemberIdsRequestSchema.optional(),
   })
   .superRefine((v, ctx) => {
-    const problem = tripPeriodProblem(v.precision, v.start, v.end);
+    const given = [v.precision, v.start, v.end].filter((x) => x !== undefined && x !== null).length;
+    if (given === 0) return;
+    if (given !== 3) {
+      const missing = v.precision == null ? 'precision' : v.start == null ? 'start' : 'end';
+      ctx.addIssue({ code: 'custom', message: 'a period needs precision, start and end together', path: [missing] });
+      return;
+    }
+    const problem = tripPeriodProblem(v.precision as TripPrecision, v.start as string, v.end as string);
     if (problem) ctx.addIssue({ code: 'custom', message: problem.message, path: [problem.field] });
   });
 export type TripCreateRequest = z.infer<typeof TripCreateRequestSchema>;
@@ -239,26 +441,52 @@ export const TripPatchRequestSchema = z
     name: TripNameSchema.optional(),
     note: TripNoteSchema.optional(),
     budget: TripBudgetRequestSchema.optional(),
-    precision: TripPrecisionSchema.optional(),
-    start: z.string().optional(),
-    end: z.string().optional(),
+    // TV1a: `precision: null` with `start: null` and `end: null` makes the item undated. Any other null is refused.
+    precision: TripPrecisionSchema.nullable().optional(),
+    start: z.string().nullable().optional(),
+    end: z.string().nullable().optional(),
+    went: z.boolean().optional(),
+    // Only `false` is accepted: the question is answered "no, keep it upcoming". The migration alone sets it to true.
+    needsConfirm: z.literal(false).optional(),
+    places: TripItemPlacesRequestSchema.optional(),
+    memberIds: TripMemberIdsRequestSchema.optional(),
   })
   .superRefine((v, ctx) => {
     if (Object.values(v).every((x) => x === undefined)) {
       ctx.addIssue({ code: 'custom', message: 'nothing to change' });
       return;
     }
+    if (v.precision === null) {
+      if (v.start !== null || v.end !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'clearing the period needs precision, start and end all null',
+          path: [v.start !== null ? 'start' : 'end'],
+        });
+      }
+      return;
+    }
     if (v.precision !== undefined) {
-      if (v.start === undefined || v.end === undefined) {
+      if (v.start == null || v.end == null) {
         ctx.addIssue({
           code: 'custom',
           message: 'a precision change must restate both start and end',
-          path: [v.start === undefined ? 'start' : 'end'],
+          path: [v.start == null ? 'start' : 'end'],
         });
         return;
       }
       const problem = tripPeriodProblem(v.precision, v.start, v.end);
       if (problem) ctx.addIssue({ code: 'custom', message: problem.message, path: [problem.field] });
+      return;
+    }
+    // No precision: start or end alone keep the stored precision (the handler checks the merged triple), but a null here
+    // would clear half of a period.
+    if (v.start === null || v.end === null) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'clearing the period needs precision, start and end all null',
+        path: [v.start === null ? 'start' : 'end'],
+      });
     }
   });
 export type TripPatchRequest = z.infer<typeof TripPatchRequestSchema>;
@@ -341,14 +569,23 @@ const TripCoreShape = {
   id: PositiveIdSchema,
   name: z.string().min(1),
   note: z.string().nullable(),
-  precision: TripPrecisionSchema,
-  start: z.string().min(1),
-  end: z.string().min(1),
-  periodStart: DayTextSchema,
-  periodEnd: DayTextSchema,
+  // The six period fields are null TOGETHER (an undated item); `periodLabel` is then `TRIP_UNDATED_LABEL`, never null.
+  precision: TripPrecisionSchema.nullable(),
+  start: z.string().min(1).nullable(),
+  end: z.string().min(1).nullable(),
+  periodStart: DayTextSchema.nullable(),
+  periodEnd: DayTextSchema.nullable(),
   periodLabel: z.string().min(1),
-  /** True when the start year differs from the end year; the trip still counts in its start year only. */
-  spansTwoYears: z.boolean(),
+  /** True when the start year differs from the end year; the trip still counts in its start year only. Null when undated. */
+  spansTwoYears: z.boolean().nullable(),
+  /** "We already went" although the period has not ended (an item with this flag is Past). */
+  went: z.boolean(),
+  /** "Did you go?" is pending: the item is Upcoming whatever its date, and its places are planned, never visited. */
+  needsConfirm: z.boolean(),
+  /** Catalog-valid places in `compareTripItemPlaces` order; empty is valid. Household data, the same for every viewer. */
+  places: TripItemPlacesResponseSchema,
+  /** The members who went, ascending and distinct; empty is valid. */
+  memberIds: TripMemberIdsResponseSchema,
   tab: TripTabSchema,
   estimate: TripEstimateMoneyTextSchema,
   actual: TripMoneyTextSchema,
@@ -360,8 +597,52 @@ const TripCoreShape = {
   budgetDifference: TripMoneyTextSchema.nullable(),
 };
 
-const budgetNullTogether = (v: { budget: string | null; budgetDifference: string | null }) =>
-  (v.budget === null) === (v.budgetDifference === null);
+interface TripCoreChecked {
+  budget: string | null;
+  budgetDifference: string | null;
+  precision: string | null;
+  start: string | null;
+  end: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  spansTwoYears: boolean | null;
+  periodLabel: string;
+  went: boolean;
+  needsConfirm: boolean;
+  tab: TripTab;
+}
+
+/**
+ * The cross-field rules every trip payload obeys: budget and budgetDifference are null together; the six period fields are
+ * null together and an undated item carries `TRIP_UNDATED_LABEL` (a dated one never does); an undated item is Past; a
+ * `went` item is Past; a `needsConfirm` item is Upcoming, has a date, and is never also `went`.
+ */
+function checkTripCore(v: TripCoreChecked, ctx: { addIssue: (issue: { code: 'custom'; message: string; path?: string[] }) => void }) {
+  if ((v.budget === null) !== (v.budgetDifference === null)) {
+    ctx.addIssue({ code: 'custom', message: 'budget and budgetDifference are null together' });
+  }
+  const nulls = [v.precision, v.start, v.end, v.periodStart, v.periodEnd, v.spansTwoYears].map((x) => x === null);
+  const undated = nulls.every(Boolean);
+  if (!undated && nulls.some(Boolean)) {
+    ctx.addIssue({ code: 'custom', message: 'the period fields are null together', path: ['periodStart'] });
+    return;
+  }
+  if (undated !== (v.periodLabel === TRIP_UNDATED_LABEL)) {
+    ctx.addIssue({ code: 'custom', message: 'periodLabel is "Date unknown" exactly when the period is null', path: ['periodLabel'] });
+  }
+  if (v.went && v.needsConfirm) {
+    ctx.addIssue({ code: 'custom', message: 'went and needsConfirm are never both true', path: ['needsConfirm'] });
+  }
+  if (v.needsConfirm && undated) {
+    ctx.addIssue({ code: 'custom', message: 'a pending "Did you go?" needs a date', path: ['needsConfirm'] });
+  }
+  if (v.needsConfirm && v.tab !== 'upcoming') {
+    ctx.addIssue({ code: 'custom', message: 'a pending "Did you go?" is upcoming', path: ['tab'] });
+  }
+  if ((undated || v.went) && v.tab !== 'past') {
+    ctx.addIssue({ code: 'custom', message: 'an undated or "went" item is past', path: ['tab'] });
+  }
+}
 
 /** One trip in a list: totals and counts, no charge rows. */
 export const TripSummarySchema = z
@@ -369,7 +650,7 @@ export const TripSummarySchema = z
     ...TripCoreShape,
     lineCount: z.number().int().nonnegative(),
   })
-  .refine(budgetNullTogether, 'budget and budgetDifference are null together');
+  .superRefine(checkTripCore);
 export type TripSummary = z.infer<typeof TripSummarySchema>;
 
 /** One trip with its lines, the unplaced total and its visible charges. */
@@ -380,7 +661,7 @@ export const TripDetailSchema = z
     unplaced: TripUnplacedSchema,
     charges: z.array(TripChargeSchema),
   })
-  .refine(budgetNullTogether, 'budget and budgetDifference are null together');
+  .superRefine(checkTripCore);
 export type TripDetail = z.infer<typeof TripDetailSchema>;
 
 export const TripListResponseSchema = z.strictObject({
@@ -446,13 +727,25 @@ export const TRIP_SUGGESTION_DAYS_AFTER = 7;
  * `suggestions`: charges that qualify and are not dismissed for this trip. `dismissed`: charges dismissed
  * for this trip that would otherwise qualify. `total`: qualifying, undismissed charges before the cap.
  */
-export const TripSuggestionsResponseSchema = z.strictObject({
-  windowFrom: DayTextSchema,
-  windowTo: DayTextSchema,
-  total: z.number().int().nonnegative(),
-  suggestions: z.array(TripCandidateSchema).max(TRIP_SUGGESTIONS_CAP),
-  dismissed: z.array(TripCandidateSchema).max(TRIP_SUGGESTIONS_CAP),
-});
+export const TripSuggestionsResponseSchema = z
+  .strictObject({
+    // TV1a (Q13): both null when the item is undated (there is no date to window on); then `total` is 0 and both lists are
+    // empty. One null without the other is refused.
+    windowFrom: DayTextSchema.nullable(),
+    windowTo: DayTextSchema.nullable(),
+    total: z.number().int().nonnegative(),
+    suggestions: z.array(TripCandidateSchema).max(TRIP_SUGGESTIONS_CAP),
+    dismissed: z.array(TripCandidateSchema).max(TRIP_SUGGESTIONS_CAP),
+  })
+  .superRefine((v, ctx) => {
+    if ((v.windowFrom === null) !== (v.windowTo === null)) {
+      ctx.addIssue({ code: 'custom', message: 'windowFrom and windowTo are null together', path: ['windowTo'] });
+      return;
+    }
+    if (v.windowFrom === null && (v.total !== 0 || v.suggestions.length > 0 || v.dismissed.length > 0)) {
+      ctx.addIssue({ code: 'custom', message: 'an undated item has no suggestions', path: ['total'] });
+    }
+  });
 export type TripSuggestionsResponse = z.infer<typeof TripSuggestionsResponseSchema>;
 
 /** `PUT` answers `dismissed: true`, `DELETE` answers `dismissed: false`; both 200, also when nothing changed. */

@@ -59,7 +59,8 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       <TripCharges trip={trip} />
       <TripSuggestions trip={trip} data={near.value} />
       <TripCandidates trip={trip} candidates={waiting.ok ? waiting.value.candidates : []} />
-      <TripPlaces tripId={trip.id} ended={places !== null && tripHasEnded(trip.periodEnd, places.today)} data={places} members={members} />
+      {/* An undated travel item (TV1a A2) counts as ended here, as `loadTripPlaces` treats it: nothing can be linked to it. */}
+      <TripPlaces tripId={trip.id} ended={places !== null && (trip.periodEnd === null || tripHasEnded(trip.periodEnd, places.today))} data={places} members={members} />
     </div>
   );
 }

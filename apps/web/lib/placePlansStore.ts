@@ -250,10 +250,22 @@ async function insertMembers(q: Queryable, planId: number, memberIds: readonly n
   if (r.rowCount !== memberIds.length) throw new Refusal(invalid(MEMBERS_MISSING_MESSAGE));
 }
 
-interface TripPeriodRow { id: number; name: string; precision: TripPeriodPrecision; start_text: string; end_text: string }
+/**
+ * A `trips` row as this file reads it. Since TV1a (plan/tasks/TV1-travel-unify/SPEC.md amendment A2, B4) the three period
+ * columns are NULL together for an undated travel item; `DatedTripRow` is the same row once that case is ruled out.
+ */
+interface TripPeriodRow { id: number; name: string; precision: TripPeriodPrecision | null; start_text: string | null; end_text: string | null }
+type DatedTripRow = TripPeriodRow & { precision: TripPeriodPrecision; start_text: string; end_text: string };
+
+/**
+ * Whether the trip has a period. AN UNDATED ITEM COUNTS AS ENDED HERE (TV1a A2, B4): it is Past by the travel rule, it has
+ * no day a plan's date could overlap, and the contract's `tripPeriodBounds` cannot expand it. So the plan form never offers
+ * it, a link to it is the "has ended" 400, and the trip page's Places section offers nothing to add.
+ */
+const isDated = (t: TripPeriodRow): t is DatedTripRow => t.precision !== null && t.start_text !== null && t.end_text !== null;
 
 /** A trip's first and last day and its label, from the three period columns (the contract's rule). */
-const optionOf = (t: TripPeriodRow): PlanTripOption => {
+const optionOf = (t: DatedTripRow): PlanTripOption => {
   const bounds = tripPeriodBounds(t.precision, t.start_text, t.end_text);
   return { id: Number(t.id), name: t.name, periodLabel: periodLabel(t.precision, t.start_text, t.end_text), periodStart: bounds.start, periodEnd: bounds.end };
 };
@@ -272,7 +284,7 @@ async function lockTrip(q: Queryable, tripId: number): Promise<TripPeriodRow | n
 /** The trip rule on a row `lockTrip` returned: absent is the "does not exist" refusal, ended the "has ended" one. */
 function judgeTrip(trip: TripPeriodRow | null, today: string): void {
   if (!trip) throw new Refusal(invalid(TRIP_MISSING_MESSAGE));
-  if (tripHasEnded(optionOf(trip).periodEnd, today)) throw new Refusal(invalid(TRIP_ENDED_MESSAGE));
+  if (!isDated(trip) || tripHasEnded(optionOf(trip).periodEnd, today)) throw new Refusal(invalid(TRIP_ENDED_MESSAGE));
 }
 
 /** Locks and judges a trip in one step, for a write that holds no plan row yet (a create). */
@@ -311,8 +323,10 @@ export async function loadPlans(): Promise<PlansResponse> {
 export async function loadTripOptions(): Promise<PlanTripOption[]> {
   return inTransaction('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', async (q) => {
     const today = await todayOf(q);
-    const rows = await q.query<TripPeriodRow>('SELECT id, name, precision, start_text, end_text FROM trips');
-    const live = rows.rows.map(optionOf).filter((t) => !tripHasEnded(t.periodEnd, today));
+    // An undated item is never offered (TV1a A2, B4): it is ended by `isDated`'s rule, and filtered in SQL so it is
+    // never expanded at all.
+    const rows = await q.query<DatedTripRow>('SELECT id, name, precision, start_text, end_text FROM trips WHERE precision IS NOT NULL');
+    const live = rows.rows.filter(isDated).map(optionOf).filter((t) => !tripHasEnded(t.periodEnd, today));
     const bySmallest = live.sort((a, b) => (a.periodStart !== b.periodStart ? (a.periodStart < b.periodStart ? -1 : 1) : a.id - b.id));
     return orderTripOptions(bySmallest.slice(0, PLAN_TRIP_OPTIONS_CAP), null);
   });
@@ -332,9 +346,12 @@ export async function loadTripPlaces(tripId: number): Promise<TripPlaces | null>
     const trip = (await q.query<TripPeriodRow>(
       'SELECT id, name, precision, start_text, end_text FROM trips WHERE id = $1', [tripId])).rows[0];
     if (!trip) return null;
-    const { periodStart, periodEnd } = optionOf(trip);
     const linked = await q.query<PlanRow>(
       `${PLAN_SELECT} WHERE ${IN_CATALOG} AND p.trip_id = $4 ${PLAN_GROUP} ${PLAN_ORDER}`, [...CATALOG_PARAMS, tripId]);
+    // An undated item offers nothing to add (TV1a A2, B4): a link to it is refused as ended, and there is no period to
+    // order the open plans against. Its linked plans, if any, are still listed.
+    if (!isDated(trip)) return { today, linked: linked.rows.map(planOf), available: [] };
+    const { periodStart, periodEnd } = optionOf(trip);
     const unlinked = await q.query<PlanRow>(
       `${PLAN_SELECT} WHERE ${IN_CATALOG} AND p.trip_id IS NULL ${PLAN_GROUP} ${PLAN_ORDER}`, CATALOG_PARAMS);
     const open = unlinked.rows.map(planOf).filter((p) => !planIsPast(p.date, today));

@@ -171,6 +171,10 @@ export const ROUTES: Surface[] = [
   // place_plans only, so nothing here can carry a gift.
   { file: 'app/api/v1/places/plans/[id]/fare-watch/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/fares/settings/route.ts', classes: ['no-transaction-data'] },
+  // Travel (TV1a). The map derived from travel items: member ids, pin colour keys, place codes, item ids and
+  // period labels. It reads household_members, trips' period columns and flags, trip_places and trip_members,
+  // never a ledger row, an item name, a note or a figure, so nothing here can carry a gift.
+  { file: 'app/api/v1/travel/map/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/trips/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/rollup/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/[id]/route.ts', classes: ['text-bearing'], scenario: 'X1' },

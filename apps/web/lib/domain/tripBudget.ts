@@ -36,10 +36,13 @@ export function tripContribution(budget: string | null, estimate: string): strin
   return budget === null ? estimate : budget;
 }
 
-/** What the roll-up needs of a trip: its two period ends as stored, its budget and its line sum. */
+/**
+ * What the roll-up needs of a trip: its two period ends as stored, its budget and its line sum. The
+ * ends are `null` together for an undated travel item (TV1a), which belongs to no year.
+ */
 export interface TripRollupInput {
-  start: string;
-  end: string;
+  start: string | null;
+  end: string | null;
   budget: string | null;
   estimate: string;
 }
@@ -48,9 +51,13 @@ export interface TripRollupInput {
  * The planned total and the trip count of `year`: every trip that STARTS in it (TR1a's start-year
  * rule, `rollupYearOf`, unchanged), each at its contribution, summed exactly once. A trip with
  * neither a budget nor lines still counts as a trip, contributing `"0.00"`.
+ *
+ * AN UNDATED ITEM IS IN NO YEAR (TV1a SPEC.md Q14), whatever its budget or lines: it is dropped
+ * before the year test, so it is neither in `planned` nor in `tripCount`. Testing the start for
+ * `null` explicitly, not by truthiness, keeps "no date" from ever being read as some year.
  */
 export function plannedForYear(trips: readonly TripRollupInput[], year: number): { planned: string; tripCount: number } {
-  const counted = trips.filter((t) => rollupYearOf(t.start, t.end) === year);
+  const counted = trips.filter((t) => t.start !== null && t.end !== null && rollupYearOf(t.start, t.end) === year);
   return { planned: sumMoney(counted.map((t) => tripContribution(t.budget, t.estimate))), tripCount: counted.length };
 }
 

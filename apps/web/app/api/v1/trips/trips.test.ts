@@ -217,7 +217,9 @@ describe('trips (TR1a)', () => {
       expect(read.tab).toBe(c.period[1] < '2050-01-01' ? 'past' : 'upcoming');
       expect(read.name).toBe(c.body.name.trim());
       expect(Object.keys(read).sort()).toEqual(['actual', 'budget', 'budgetDifference', 'chargeCount', 'charges', 'difference', 'end', 'estimate', 'id', 'lines', 'name', 'note',
-        'periodEnd', 'periodLabel', 'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', 'unplaced'].sort());
+        'periodEnd', 'periodLabel', 'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', 'unplaced',
+        // TV1a: every trip payload also carries the travel-item keys (plan/tasks/TV1-travel-unify/CONTRACT.md).
+        'went', 'needsConfirm', 'places', 'memberIds'].sort());
       expect([read.estimate, read.actual, read.difference, read.chargeCount, read.lines, read.charges]).toEqual(['0.00', '0.00', '0.00', 0, [], []]);
     }
     expect(detailOf(await api.detail(apiSuccessResponseSchema(TripDetailSchema).parse(JSON.parse(bodies[0])).data.id)).note).toBeNull();
@@ -655,9 +657,10 @@ describe('trips (TR1a)', () => {
     const ok = detailOf(await api.patch(t, { precision: 'day', start: '2099-03-01', end: '2099-03-01', note: 'ZQ1A x' }));
     expect([ok.precision, ok.periodLabel, ok.note]).toEqual(['day', 'Mar 1, 2099', 'ZQ1A x']);
     expect((await api.patch(2 ** 30, { name: 'ZQ1A x' })).status).toBe(404);
-    // A create in two precisions, a non-calendar day, an end before the start.
+    // A create in two precisions, a non-calendar day, an end before the start, a year below the period floor (TV1a
+    // amendment A0d moved the floor from 2000 to 1900, so the out-of-range year here is 1899; the roll-up keeps 2000).
     for (const body of [{ name: 'ZQ1A b', precision: 'month', start: '2027-04-15', end: '2027-04-15' }, { name: 'ZQ1A b', precision: 'day', start: '2027-02-30', end: '2027-02-30' },
-      { name: 'ZQ1A b', precision: 'year', start: '2028', end: '2027' }, { name: 'ZQ1A b', precision: 'year', start: '1999', end: '1999' }, { name: '', precision: 'year', start: '2027', end: '2027' }]) {
+      { name: 'ZQ1A b', precision: 'year', start: '2028', end: '2027' }, { name: 'ZQ1A b', precision: 'year', start: '1899', end: '1899' }, { name: '', precision: 'year', start: '2027', end: '2027' }]) {
       expect((await api.create(body)).status, JSON.stringify(body)).toBe(400);
     }
   });

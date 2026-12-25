@@ -72,3 +72,19 @@ export function suggestionWindow(periodStart: string, periodEnd: string): { wind
 export function tripSuggestionWindow(precision: TripPrecision, start: string, end: string): { windowFrom: string; windowTo: string } {
   return suggestionWindow(periodStartOf(precision, start), periodEndOf(precision, end));
 }
+
+/**
+ * A travel item's window (TV1a SPEC.md Q13): `tripSuggestionWindow` for a dated item, unchanged, and
+ * both ends `null` for an undated one, which has no date to window on (the contract then requires
+ * `total` 0 and both lists empty). The triple is null together or not at all, as the database stores it; a half-null one throws.
+ */
+export function itemSuggestionWindow(
+  precision: TripPrecision | null,
+  start: string | null,
+  end: string | null,
+): { windowFrom: string; windowTo: string } | { windowFrom: null; windowTo: null } {
+  if (precision === null && start === null && end === null) return { windowFrom: null, windowTo: null };
+  // A half-null triple is unstorable (`trips_period_all_or_none`); meeting one is a wrong read, not "no date".
+  if (precision === null || start === null || end === null) throw new RangeError('tripWindow: a stored period is half null');
+  return tripSuggestionWindow(precision, start, end);
+}

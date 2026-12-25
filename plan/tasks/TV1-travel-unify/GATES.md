@@ -1,0 +1,59 @@
+# TV1-travel-unify — gate log
+
+## Tier — Full (BUILD.md A8)
+Merges three tables' worth of data (trips, place_plans, place_visits) into one record: migration with
+data conversion, contract changes in trips.ts / places.ts / placePlans.ts, route moves, and the FW1
+fare watch (outbound SerpApi + push) re-pointed. Stated to the owner 2026-12-25; owner decisions D1–D10
+in ITEM.md.
+
+## G0 — PASS 2026-12-25 (orchestrator), sub-task TV1a
+SPEC.md from spec-writer (fresh dispatch; persisted verbatim, amendments appended). Split TV1a (data) →
+TV1b (pages) → TV1c (fare watch) → TV1d (retire old); only TV1a specified in full.
+Toolchain: T1 `1`; T4 `1`; T5 `0`; T7 `0` dataless; T8 port free, `.next/dev` removed, gift script
+`OK H1-H27` exit 0. T2/T3 at G1.
+- A0a owner D11: `trips.needs_confirm` — unanswered past plans stay upcoming "Did you go?".
+- A0b owner D14 (TV1b): Nights & Miles "Trips" tab → "Bookings".
+- A0c owner D13 (TV1b): sidebar one Travel row, no Nights & Miles row.
+Frozen.
+
+## G1 — RETURN 1 2026-12-25 (contract-guardian, nothing written)
+B1 visit years 1900–1999 vs trips 2000–2100: prod has such visits (read-only check) → A0d option (a),
+widen the period year to 1900, roll-up stays 2000+. Minor: A0e (#8 `1|1`, explicit converted ids +
+setval, Q8 VALUES name table). Guardian has no shell: orchestrator runs G1 commands after authoring.
+
+## G1 — PASS 2026-12-25 (orchestrator ran the commands; guardian has no shell)
+Files: migration `1794600000000_travel_items.sql` (up+down), `db/schema.sql`, `packages/contracts/{trips,
+travel,index}.ts`, `travel.test.ts` (new), `trips.test.ts`, CONTRACT.md (class breaking-controlled, 15
+deviations accepted; notably new `trip_conversion_origins` provenance table, CHECK
+`trips_confirm_needs_date`, map members carry no display name, `trips.ts` imports places/placePlans).
+Results: contracts suite 21 files / 846 tests green; contracts tsc 0 errors; eslint exit 0; fresh
+`b8_tv1a_throwaway` up/down/up exit 0, 3 new tables. Scale check (927 visits, every catalog place × 3
+members, years NULL/1984/2019/current): converted visit items = distinct (place, year) `t`; 248 undated,
+210 went, 232 at 1984, 0 items without a place; down leaves 0 trips. Blocks C–F need the implementer's
+fixture files and run at G2 with the guardian's post-V9 literals (CONTRACT.md / its report).
+Web `tsc` expected red until consumers are adapted. Lease closed. Contracts frozen.
+
+## G2 — RETURN 1 2026-12-25 (implementer self-report: #1, #13/#14, #25 red)
+B1 tsc only in out-of-scope consumer files; B2 fixture V3 unstorable (unique member+place); B3 Block D
+final query invalid SQL; B4 placePlansStore throws on undated items. Orchestrator added B5: picker cap
+vs hundreds of undated converted items. All → A2. Contracts untouched.
+
+## G2 — PASS 2026-12-25 (orchestrator, after A2)
+Implementer's run: all 25 acceptance commands green under A2 (#16/#20/#21 print only A2-exempt files);
+conversion table and Block C–F literals in EVIDENCE.md. Orchestrator re-ran: dataless 0; web tsc 0;
+unit suite 179 files / 2498 tests; fresh throwaway DB, integration trips+travel+places 11 files / 189
+tests (+19 conversion tests skipped off `b8_tv1a_conv`, green in the implementer's #10); money scan of
+the diff and untracked files clean.
+
+## G3 — ACCEPT_WITH_NITS 2026-12-25 (adversarial-reviewer, fresh)
+23 hypotheses, 22 refuted by reading, nits N1–N5 in NITS.md. Inconclusives settled by the orchestrator:
+I1 prod read: ~113 distinct visit (place, year) groups, 7 trips, 3 unlinked plans → under picker cap, N1
+stays a nit. I2: the only removed assertion is the 2000-floor year case, replaced per A0d. I3 prod-dump
+dry run DENIED by the permission classifier (copying prod data locally); replaced by read-only prod
+checks: visits 98 country / 75 state / 61 park, 3 plans all typed names (max 41 chars), 0 trips needing
+a fare-watch merge. Scale run at G1 covered every catalog code.
+
+## G4 — PASS 2026-12-25 (orchestrator), TV1a
+eslint apps/web packages/contracts: 0 errors (3 pre-existing warnings in untouched files); `npm run build`
+exit 0; web tsc 0 and unit suite 179 / 2498 (G2); pre-commit hook runs the suite again. Committed on local
+main ONLY — per SPEC Rollout, not pushed until TV1b is G4-PASS and committed. Next: TV1b spec.

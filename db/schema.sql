@@ -2712,10 +2712,20 @@ CREATE INDEX loyalty_alert_notices_due ON loyalty_alert_notices (due_on);
 -- on today's date), and no CHECK compares a column with CURRENT_DATE.
 
 -- One row per trip, with ONE precision. start_text and end_text are TEXT in that precision
--- (YYYY-MM-DD, YYYY-MM or YYYY; years 2000 to 2100), not DATE: a month or a year is not a day. The
--- CHECKs make a mixed-precision or reversed period unstorable; that a day exists in its month is the
+-- (YYYY-MM-DD, YYYY-MM or YYYY; years 1900 to 2100 since TV1a), not DATE: a month or a year is not a day.
+-- The CHECKs make a mixed-precision or reversed period unstorable; that a day exists in its month is the
 -- contract's and the route's rule. Fixed-width digits make text comparison chronological. note NULL =
 -- none, never ''.
+-- TV1a (migrations/1794600000000_travel_items.sql has the argument): a trip is now the "travel item".
+--   precision, start_text, end_text — NULL TOGETHER (trips_period_all_or_none) = "date unknown": the item is Past,
+--     sorts after every dated past item and counts toward no year. Never '' and never a sentinel year. The year unit
+--     widened from 2000-2100 to 1900-2100 so a visit made before 2000 keeps its year; the roll-up year query keeps
+--     2000-2100 in the contract.
+--   went          — TRUE = "we already went" although the period has not ended (a visit of the current year is a
+--     year-period item, which ends on 31 December). Default FALSE.
+--   needs_confirm — TRUE = "Did you go?" pending (an item converted from an unlinked plan whose date had passed). Set
+--     only by the migration; never both flags (trips_went_confirm_exclusive); needs a date (trips_confirm_needs_date).
+-- Past / Upcoming is NOT stored: past = NOT needs_confirm AND (undated OR period end before CURRENT_DATE OR went).
 CREATE TABLE trips (
   id          SERIAL PRIMARY KEY,
   name        TEXT NOT NULL
@@ -2727,10 +2737,10 @@ CREATE TABLE trips (
                   note IS NULL
                   OR (note = btrim(note, E' \t\n\r\f\x0B')
                       AND char_length(note) BETWEEN 1 AND 500)),
-  precision   TEXT NOT NULL
+  precision   TEXT
                 CONSTRAINT trips_precision_check CHECK (precision IN ('day', 'month', 'year')),
-  start_text  TEXT NOT NULL,
-  end_text    TEXT NOT NULL,
+  start_text  TEXT,
+  end_text    TEXT,
   -- TR1c (migrations/1794000000000_trip_budget.sql): the typed budget. NULL = no budget; zero is a
   -- real budget of zero and is NOT the same as NULL, so there is no DEFAULT and no NOT NULL. Never
   -- negative. The difference from what was spent is derived per viewer at read time, never stored.
@@ -2738,21 +2748,29 @@ CREATE TABLE trips (
                 CONSTRAINT trips_budget_nonnegative CHECK (budget >= 0),
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  went           BOOLEAN NOT NULL DEFAULT FALSE,
+  needs_confirm  BOOLEAN NOT NULL DEFAULT FALSE,
+  CONSTRAINT trips_period_all_or_none CHECK (
+    (precision IS NULL) = (start_text IS NULL) AND (precision IS NULL) = (end_text IS NULL)),
   CONSTRAINT trips_start_text_shape CHECK (
-    CASE precision
-      WHEN 'day'   THEN start_text ~ '^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
-      WHEN 'month' THEN start_text ~ '^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])$'
-      WHEN 'year'  THEN start_text ~ '^(20[0-9]{2}|2100)$'
-      ELSE false
-    END),
+    precision IS NULL
+    OR CASE precision
+         WHEN 'day'   THEN start_text ~ '^(19[0-9]{2}|20[0-9]{2}|2100)-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+         WHEN 'month' THEN start_text ~ '^(19[0-9]{2}|20[0-9]{2}|2100)-(0[1-9]|1[0-2])$'
+         WHEN 'year'  THEN start_text ~ '^(19[0-9]{2}|20[0-9]{2}|2100)$'
+         ELSE false
+       END),
   CONSTRAINT trips_end_text_shape CHECK (
-    CASE precision
-      WHEN 'day'   THEN end_text ~ '^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
-      WHEN 'month' THEN end_text ~ '^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])$'
-      WHEN 'year'  THEN end_text ~ '^(20[0-9]{2}|2100)$'
-      ELSE false
-    END),
-  CONSTRAINT trips_end_not_before_start CHECK (end_text >= start_text)
+    precision IS NULL
+    OR CASE precision
+         WHEN 'day'   THEN end_text ~ '^(19[0-9]{2}|20[0-9]{2}|2100)-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+         WHEN 'month' THEN end_text ~ '^(19[0-9]{2}|20[0-9]{2}|2100)-(0[1-9]|1[0-2])$'
+         WHEN 'year'  THEN end_text ~ '^(19[0-9]{2}|20[0-9]{2}|2100)$'
+         ELSE false
+       END),
+  CONSTRAINT trips_end_not_before_start CHECK (end_text >= start_text),
+  CONSTRAINT trips_went_confirm_exclusive CHECK (NOT (went AND needs_confirm)),
+  CONSTRAINT trips_confirm_needs_date CHECK (NOT needs_confirm OR precision IS NOT NULL)
 );
 
 -- Serves the roll-up (a trip counts in the year of its start) and the tab ordering.
@@ -3012,8 +3030,15 @@ CREATE TABLE plan_fare_watches (
   target_price  INTEGER
                   CONSTRAINT plan_fare_watches_target_range CHECK (target_price BETWEEN 1 AND 99999),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  -- TV1a (migrations/1794600000000_travel_items.sql): the travel item this watch's plan became (the trip it was
+  -- linked to, or the new item). NULL = not mapped (a watch superseded by a lower plan id on the same trip, or an
+  -- orphan plan). Unique where not NULL (below). Deleting the item deletes the watch, its checks and deals.
+  trip_id       INTEGER
+                  CONSTRAINT plan_fare_watches_trip_id_fkey REFERENCES trips(id) ON DELETE CASCADE
 );
+
+CREATE UNIQUE INDEX plan_fare_watches_trip_key ON plan_fare_watches (trip_id) WHERE trip_id IS NOT NULL;
 
 -- One row per search ATTEMPT, whatever its outcome; append-only.
 --   search_key               — identifies one search (outbound, return, adults, departure codes, arrival codes; built by
@@ -3104,4 +3129,58 @@ CREATE TABLE fare_search_usage (
            CONSTRAINT fare_search_usage_month_first CHECK (EXTRACT(DAY FROM month) = 1),
   used   INTEGER NOT NULL DEFAULT 0
            CONSTRAINT fare_search_usage_used_range CHECK (used >= 0)
+);
+
+-- ─── Travel items (TV1a, migrations/1794600000000_travel_items.sql has the argument) ────────
+-- A trip is now the "travel item" (see the trips table above for its nullable period and its two flags). Its places and
+-- the household members who went are children of the item. No row is ever seeded: this repository is public.
+
+-- The places of an item: a catalog country, US state or national park, or (place_name NOT NULL) a typed name INSIDE a
+-- catalog country or state, in which case (place_kind, place_code) is the PARENT. NULL place_name means "the place is the
+-- catalog entry", not "unknown name". Same code shape and name rules as place_plans. No foreign key to a catalog (the
+-- catalogs live in code): an orphan is invisible to the app and deletable. An item may have no place (every trip that
+-- existed before TV1a); it then contributes nothing to the map.
+CREATE TABLE trip_places (
+  trip_id     INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  place_kind  TEXT NOT NULL
+                CONSTRAINT trip_places_kind_check CHECK (place_kind IN ('country', 'state', 'park')),
+  place_code  TEXT NOT NULL,
+  place_name  TEXT,
+  CONSTRAINT trip_places_code_shape CHECK (
+    CASE place_kind
+      WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'state'   THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'park'    THEN place_code ~ '^[a-z]{4}$'
+      ELSE false
+    END),
+  CONSTRAINT trip_places_name_parent_kind CHECK (place_name IS NULL OR place_kind IN ('country', 'state')),
+  CONSTRAINT trip_places_name_length CHECK (place_name IS NULL OR char_length(place_name) BETWEEN 1 AND 60),
+  CONSTRAINT trip_places_name_check CHECK (
+    place_name IS NULL
+    OR (place_name = btrim(place_name, ' ')
+        AND place_name !~ '  '
+        AND place_name !~ '[[:cntrl:]]'))
+);
+
+-- One place once per item ('' stands for "no name"; "Kyoto" and "kyoto" are one). An expression index, so a duplicate is
+-- SQLSTATE 23505 and ON CONFLICT cannot name it as a constraint.
+CREATE UNIQUE INDEX trip_places_trip_place_key
+  ON trip_places (trip_id, place_kind, place_code, (COALESCE(lower(place_name), '')));
+
+-- Who went (or intends to go). Deleting a member removes only that membership; the item survives, even with no member
+-- left (the memberless-plan trigger of place_plans does NOT apply to items).
+CREATE TABLE trip_members (
+  trip_id    INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  member_id  INTEGER NOT NULL REFERENCES household_members(id) ON DELETE CASCADE,
+  CONSTRAINT trip_members_pkey PRIMARY KEY (trip_id, member_id)
+);
+
+-- Serves the member-deletion cascade and the per-member map derivation.
+CREATE INDEX trip_members_member_idx ON trip_members (member_id);
+
+-- Provenance only: the items the TV1a migration created and from what, so its Down removes exactly those. Nothing reads
+-- it at run time; TV1d may drop it.
+CREATE TABLE trip_conversion_origins (
+  trip_id  INTEGER PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE,
+  source   TEXT NOT NULL CONSTRAINT trip_conversion_origins_source_check CHECK (source IN ('visit', 'plan'))
 );
