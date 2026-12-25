@@ -42,6 +42,10 @@ export const CASHFLOW_HEX = {
 // grouping a long tail into "Other" isn't a good/bad judgment.
 export const NEUTRAL_HEX = '#94a3b8'; // slate-400
 
+// The same neutral, darker: for a chart with two series that are both "no judgment" (MR1's two
+// published mortgage rates). The pair must also differ by dash, never by shade alone.
+export const NEUTRAL_STRONG_HEX = '#475569'; // slate-600
+
 export const STATUS_CLASS = {
   red: 'text-red-500',
   amber: 'text-amber-500',

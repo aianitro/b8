@@ -115,6 +115,8 @@ export const ROUTES: Surface[] = [
   // program and membership ids, point amounts and dates; no ledger row is read.
   { file: 'app/api/v1/loyalty/transfers/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/loyalty/transfers/[id]/route.ts', classes: ['no-transaction-data'] },
+  // MR1. Two published national mortgage rates read from an outside source: no ledger row is read.
+  { file: 'app/api/v1/mortgage-rates/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/overview/route.ts', classes: ['text-bearing'], scenario: 'X1' },
   { file: 'app/api/v1/plaid/create-link-token/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/plaid/exchange-token/route.ts', classes: ['no-transaction-data'] },

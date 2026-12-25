@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import db from '@/lib/db';
 import AddPropertyForm from '@/components/AddPropertyForm';
+import MortgageRatesPopup from '@/components/MortgageRatesPopup';
 import { computePropertyEquity, latestValuationByProperty, toDateInputValue } from '@/lib/domain/property';
 import { latestValuationByAccount } from '@/lib/domain/valuation';
 import type { Property, PropertyType } from '@b8/contracts/types';
@@ -97,8 +98,10 @@ export default async function PropertiesPage() {
 
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <div>
+      {/* On a phone the open add form is wider than what the title leaves, so the controls wrap onto their
+          own line; the title's small basis keeps the two closed buttons beside it. One line from `sm:`. */}
+      <div className="flex flex-wrap items-center justify-between gap-y-3 mb-6 sm:flex-nowrap">
+        <div className="flex-1 basis-32 sm:flex-initial sm:basis-auto">
           <h1 className="text-2xl font-bold text-slate-900">Properties</h1>
           <p className="text-sm text-slate-500 mt-1">
             {properties.length === 0
@@ -106,7 +109,12 @@ export default async function PropertiesPage() {
               : `${fmt(totalEquity)} total equity${unvaluedCount > 0 ? ` · ${unvaluedCount} unvalued` : ''}`}
           </p>
         </div>
-        <AddPropertyForm />
+        {/* The rates icon asks the server for nothing until it is clicked (MR1). `items-start` keeps it at
+            the top when the add form opens beside it; `min-w-0` lets that form shrink to the line. */}
+        <div className="flex min-w-0 items-start gap-2">
+          <MortgageRatesPopup />
+          <AddPropertyForm />
+        </div>
       </div>
 
       {properties.length === 0 ? (

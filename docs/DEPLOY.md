@@ -528,6 +528,25 @@ curl -s -H "Authorization: Bearer $TOKEN" https://<machine>.ts.net/api/v1/overvi
 
 ---
 
+## Mortgage rates on /properties — `FRED_API_KEY`
+
+The "Refinance rates" icon on the Properties page shows two published 30-year mortgage rate histories,
+read from the FRED API of the Federal Reserve Bank of St. Louis. It is optional: without a key the
+dialog says it is not set up, no request leaves the server, and everything else works.
+
+1. Request a free API key at `https://fred.stlouisfed.org/docs/api/api_key.html`; it needs a FRED
+   account. A key is 32 lowercase letters and digits.
+2. Add it on the server, in `apps/web/.env.local`: `FRED_API_KEY=<key>`, with no quotes or spaces. A
+   value of any other form counts as not set up.
+3. Restart the web process. It reads the file only when it starts.
+
+**The data is never stored.** FRED's terms of use forbid storing, caching or archiving it without
+written consent, so the server asks for the full history each time the dialog opens and keeps none of
+it. When the source is down the dialog shows an error, not an earlier rate. The key stays on the server:
+it is never sent to the browser and never logged.
+
+---
+
 ## Deploying a change — `com.b8.deploy`
 
 The server polls `origin/main` every two minutes and deploys what it finds. **Pushing is the
