@@ -39,12 +39,24 @@ export const dynamic = 'force-dynamic';
 // `null`: the plans still render and the field says "Trips could not be loaded." instead of offering an
 // empty list, and a save from the form keeps the plan's stored trip.
 
+// FARE WATCHING (FW1, SPEC.md Q7) is a fourth load: the household's fare settings (home airports, whether
+// the server holds a source key, this month's searches against the cap) and a summary per watched plan,
+// from `lib/fareWatchStore.ts`, page data rather than a route, so no plan answer changes. Both read fare
+// tables and `place_plans` only, so the page stays `no-transaction-data`. A failed load is `null`: the
+// plans render exactly as before, with no fare line and no home-airports control, and the failure goes
+// to the server log as one fixed line with the error's class only.
+
 import { loadPlaces } from '@/lib/placesStore';
 import { loadPlans } from '@/lib/placePlansStore';
 import { loadTripOptions } from '@/lib/placePlansStore';
 import { plansForWho } from '@/lib/places/planPins';
 import type { PlanTripOption, PlansResponse } from '@b8/contracts/placePlans';
 import PlacePlans from '@/components/PlacePlans';
+import FareHomeAirports from '@/components/FareHomeAirports';
+import { loadFareSettings, loadFareSummaries } from '@/lib/fareWatchStore';
+import { fareServerFacts } from '@/lib/fareWatch';
+import { createLogger } from '@/lib/logger';
+import type { FareSettingsResponse, FareSummaries } from '@b8/contracts/fares';
 import { resolvePlacesParams, resolveWho, type PlacesSearchParams } from '@/lib/places/params';
 import { visitsOfKind } from '@/lib/places/fill';
 import type { PlacesResponse } from '@b8/contracts/places';
@@ -81,6 +93,13 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
     console.error(JSON.stringify({ level: 'error', scope: 'places', message: 'plan trip options load failed', error: err instanceof Error ? err.name : typeof err, code }));
     trips = null;
   }
+  let fares: { settings: FareSettingsResponse; summaries: FareSummaries } | null = null;
+  try {
+    fares = { settings: await loadFareSettings(fareServerFacts()), summaries: await loadFareSummaries() };
+  } catch (failure) {
+    createLogger('places').error('fare watch load failed', { error: failure instanceof Error ? failure.name : typeof failure });
+    fares = null;
+  }
   const who = data === null ? null : resolveWho(await searchParams, data.members.map((m) => m.id));
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
@@ -98,8 +117,9 @@ export default async function PlacesPage({ searchParams }: PageProps = {}) {
           {plans === null ? (
             <p data-plans-error="" className="mb-4 text-red-500 text-sm">Planned visits could not be loaded. Reload the page to try again.</p>
           ) : (
-            <PlacePlans today={plans.today} plans={plansForWho(plans.plans, who)} members={data.members} trips={trips} who={who} />
+            <PlacePlans today={plans.today} plans={plansForWho(plans.plans, who)} members={data.members} trips={trips} fares={fares} who={who} />
           )}
+          {fares !== null ? <FareHomeAirports settings={fares.settings} /> : null}
           <PlacesBucketTabs map={map} bucket={bucket} who={who} />
           <PlacesList
             key={bucket}

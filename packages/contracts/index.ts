@@ -71,6 +71,9 @@ export * from './placesCatalog';
 // PL2. Planned visits: per-route request/response surface plus pure date functions, like places: not in
 // CONTRACT_SCHEMAS.
 export * from './placePlans';
+// FW1. Fare watching for planned visits: per-route request/response surface plus pure planner, cadence, parser and
+// deal functions, like placePlans: not in CONTRACT_SCHEMAS.
+export * from './fares';
 
 /**
  * Every non-envelope export of shared/types.ts, keyed by the exact name that file exports.

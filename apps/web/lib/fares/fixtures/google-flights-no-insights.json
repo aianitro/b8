@@ -1,0 +1,11 @@
+{
+  "search_metadata": { "status": "Success" },
+  "best_flights": [
+    {
+      "flights": [
+        { "airline": "ZQFW1 Air", "departure_airport": { "id": "ATL" }, "arrival_airport": { "id": "HND" } }
+      ],
+      "price": 600
+    }
+  ]
+}

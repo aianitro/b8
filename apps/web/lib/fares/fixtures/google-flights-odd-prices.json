@@ -1,0 +1,22 @@
+{
+  "best_flights": [
+    { "price": "450", "flights": [{ "airline": "ZQFW1 Air" }] },
+    { "price": 450.5, "flights": [{ "airline": "ZQFW1 Air" }] },
+    { "price": 0, "flights": [{ "airline": "ZQFW1 Air" }] },
+    null,
+    5,
+    "text",
+    { "price": 640, "flights": [{ "airline": "ZQFW1 Wings" }], "layovers": [] }
+  ],
+  "other_flights": [
+    { "price": -1, "flights": [{ "airline": "ZQFW1 Air" }] },
+    { "price": 100000, "flights": [{ "airline": "ZQFW1 Air" }] },
+    { "price": "NaN", "flights": [{ "airline": "ZQFW1 Air" }] },
+    { "price": null, "flights": null },
+    { "price": 650, "flights": [{ "airline": "ZQFW1 Air" }] }
+  ],
+  "price_insights": {
+    "price_level": 5,
+    "typical_price_range": [900, 800]
+  }
+}

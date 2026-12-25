@@ -12,6 +12,9 @@ import ValuationStalenessCard from '@/components/ValuationStalenessCard';
 import { loadValuationFindings } from '@/lib/valuationStalenessRead';
 import LoyaltyFindingsCard from '@/components/LoyaltyFindingsCard';
 import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';
+import FareDealsCard from '@/components/FareDealsCard';
+import { loadFareDealAlerts } from '@/lib/fareWatchStore';
+import { createLogger } from '@/lib/logger';
 import { loadOverview as loadLoyaltyOverview } from '@/lib/loyaltyStore';
 import { loadSuggestions } from '@/lib/categorySuggester';
 import { loadBuckets } from '@/lib/unspentStore';
@@ -210,6 +213,14 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   // And those whose next week of recurring charges would take them there.
   const forecastsPromise = loadForecasts();
   const loyaltyExpiryPromise = loadLoyaltyExpiry();
+  // Fare deals (FW1): the open airfare deals of planned visits not yet past, read from the fare tables and
+  // place_plans only. A failed read hides the card rather than costing the whole dashboard: the deal is
+  // still on /places, and the push that announced it has already gone. The failure is logged as one fixed
+  // line with the error's class only, as /places does, never the driver's message, which can quote a value.
+  const fareDealsPromise = loadFareDealAlerts().catch((failure: unknown) => {
+    createLogger('dashboard').error('fare deals load failed', { error: failure instanceof Error ? failure.name : typeof failure });
+    return [];
+  });
   const valuationFindingsPromise = loadValuationFindings(
     `${asOf.year}-${String(asOf.month + 1).padStart(2, '0')}-${String(asOf.day).padStart(2, '0')}`);
 
@@ -240,6 +251,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   // overview is read only when there is something to name, for the program and member names.
   const loyaltyExpiry = await loyaltyExpiryPromise;
   const loyaltyNames = loyaltyExpiry.findings.length > 0 ? await loadLoyaltyOverview() : null;
+  const fareDeals = await fareDealsPromise;
   const { thisMonth: offCycleThisMonth } = await offCyclePromise;
   // Unspent budget from closed months still waiting to be allocated, across both landscapes.
   const overdrafts = await overdraftsPromise;
@@ -292,7 +304,8 @@ export default async function DashboardPage({ searchParams }: PageProps) {
             many things there are to read, which is the only sense in which a reader counts them. */}
         <AlertBell count={(overdrafts.length > 0 ? 1 : 0) + (forecasts.length > 0 ? 1 : 0) + (feedFindings.length > 0 ? 1 : 0) + (driftFindings.length > 0 ? 1 : 0)
           + (jobHealth.status !== 'fresh' ? 1 : 0) + (walletFindings.length > 0 ? 1 : 0)
-          + (valuationFindings.length > 0 ? 1 : 0) + (receiptAlerts.length > 0 ? 1 : 0) + (loyaltyExpiry.findings.length > 0 ? 1 : 0)}>
+          + (valuationFindings.length > 0 ? 1 : 0) + (receiptAlerts.length > 0 ? 1 : 0) + (loyaltyExpiry.findings.length > 0 ? 1 : 0)
+          + (fareDeals.length > 0 ? 1 : 0)}>
           {/* Ahead of everything: the others say a figure may be wrong or old, this says a fee is
               coming, and it is the one with a deadline. */}
           <OverdraftCard findings={overdrafts} />
@@ -316,6 +329,9 @@ export default async function DashboardPage({ searchParams }: PageProps) {
           {/* After it, the loyalty findings: a certificate or points about to be lost, with the link to
               /travel where they are listed. Silent when nothing is due. */}
           <LoyaltyFindingsCard findings={loyaltyExpiry.findings} overview={loyaltyNames} />
+          {/* Last, the airfare deals of planned visits (FW1): good news with no deadline the others carry,
+              linking to /places where each watched plan shows its fare. Silent when nothing is open. */}
+          <FareDealsCard deals={fareDeals} />
         </AlertBell>
         {/* The installed app's notification switch, in the app bar after the warning sign. It
             portals there, so its place in this markup only decides that it comes second. */}

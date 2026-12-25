@@ -3,3 +3,7 @@ apps/web/lib/fixtures/loyalty-read-forwards/cases.json:generic-api-key:924
 apps/web/lib/fixtures/loyalty-read-forwards/cases.json:generic-api-key:934
 apps/web/lib/fixtures/loyalty-read-forwards/cases.json:generic-api-key:1015
 apps/web/lib/fixtures/loyalty-read-forwards/cases.json:generic-api-key:1024
+# False positives approved by the owner 2026-12-25: FW1 test canary for the SerpApi key ('ZQFW1KEYCANARY'), fabricated, not a secret.
+apps/web/app/api/v1/fares/fares.test.ts:generic-api-key:21
+apps/web/lib/fares/serpApi.test.ts:generic-api-key:16
+apps/web/app/api/v1/fares/fareRun.test.ts:generic-api-key:100

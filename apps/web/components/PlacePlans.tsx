@@ -10,6 +10,11 @@
 // when that read failed; they go to the Add form and to every row's Edit form unchanged. A linked row
 // shows its trip as a link (PlacePlanRow); an unlinked row is drawn exactly as before.
 //
+// FARE WATCHING (FW1). The page may also hand in `fares`: the household's fare settings and a summary per
+// watched plan (`loadFareSummaries`), or nothing when that read failed. Each row then gets its own entry
+// (the plan's summary, or `null` for an unwatched plan) and draws its fare line; with no `fares` no row
+// gets one, so the section's markup is exactly PL2b's (PL2a-UI6).
+//
 // NOTHING PLANNED is one sentence with the next action, never an empty box and never a "0".
 //
 // The Add control is the app's outlined Add style (CategoryManager, LoyaltyAddPanel, TripAddControl), which is
@@ -20,13 +25,14 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { PlaceMember } from '@b8/contracts/places';
 import type { PlacePlan, PlanTripOption } from '@b8/contracts/placePlans';
+import type { FareSettingsResponse, FareSummaries } from '@b8/contracts/fares';
 import { groupPlans } from '@/lib/places/planPins';
 import PlacePlanForm from './PlacePlanForm';
 import PlacePlanRow from './PlacePlanRow';
 
 const ADD_STYLE = 'flex items-center gap-1 px-3 py-2 text-sm text-slate-500 hover:text-slate-700 border border-slate-200 hover:border-slate-300 rounded-lg transition-colors';
 
-export default function PlacePlans({ today, plans, members, trips = null, who }: {
+export default function PlacePlans({ today, plans, members, trips = null, fares = null, who }: {
   /** The server's today, 'YYYY-MM-DD'. */
   today: string;
   /** The plans to list, already filtered for `who`, in the server's order. */
@@ -34,12 +40,17 @@ export default function PlacePlans({ today, plans, members, trips = null, who }:
   members: readonly PlaceMember[];
   /** The trips that have not ended, for the Trip field, or `null` when they could not be loaded. */
   trips?: readonly PlanTripOption[] | null;
+  /** The fare settings and the summary of each watched plan, or `null` when absent or not loaded (FW1). */
+  fares?: { settings: FareSettingsResponse; summaries: FareSummaries } | null;
   /** The focused member, resolved by the page, or `null` for Everyone. */
   who: number | null;
 }) {
   const [adding, setAdding] = useState(false);
   const { past, upcoming } = groupPlans(plans, today);
-  const row = (plan: PlacePlan, isPast: boolean) => <PlacePlanRow key={plan.id} plan={plan} past={isPast} today={today} members={members} trips={trips} />;
+  const row = (plan: PlacePlan, isPast: boolean) => (
+    <PlacePlanRow key={plan.id} plan={plan} past={isPast} today={today} members={members} trips={trips}
+      fare={fares === null ? undefined : { settings: fares.settings, summary: fares.summaries[String(plan.id)] ?? null }} />
+  );
   return (
     <section data-plans="" aria-labelledby="plans-heading" className="mb-6 rounded-xl border border-gray-200 p-4">
       <div className="mb-2 flex items-center justify-between gap-2">

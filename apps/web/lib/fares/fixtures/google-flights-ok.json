@@ -1,0 +1,44 @@
+{
+  "search_metadata": { "status": "Success" },
+  "best_flights": [
+    {
+      "flights": [
+        { "airline": "ZQFW1 Air", "departure_airport": { "id": "ATL" }, "arrival_airport": { "id": "HND" } }
+      ],
+      "layovers": [],
+      "total_duration": 800,
+      "price": 900,
+      "departure_token": "ZQFW1TOKEN"
+    },
+    {
+      "flights": [
+        { "airline": "ZQFW1 Wings", "departure_airport": { "id": "JFK" }, "arrival_airport": { "id": "NRT" } }
+      ],
+      "total_duration": 760,
+      "price": 800
+    }
+  ],
+  "other_flights": [
+    {
+      "flights": [
+        { "airline": "ZQFW1 Air", "departure_airport": { "id": "ATL" }, "arrival_airport": { "id": "SEA" } },
+        { "airline": "ZQFW1 Wings", "departure_airport": { "id": "SEA" }, "arrival_airport": { "id": "NRT" } }
+      ],
+      "layovers": [{ "id": "SEA", "duration": 90 }],
+      "total_duration": 1000,
+      "price": 700,
+      "departure_token": "ZQFW1TOKEN"
+    },
+    {
+      "flights": [
+        { "airline": "ZQFW1 Air", "departure_airport": { "id": "ATL" }, "arrival_airport": { "id": "NRT" } }
+      ],
+      "price": 1100
+    }
+  ],
+  "price_insights": {
+    "lowest_price": 700,
+    "price_level": "low",
+    "typical_price_range": [800, 1200]
+  }
+}

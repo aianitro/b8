@@ -2965,3 +2965,143 @@ CREATE CONSTRAINT TRIGGER place_plan_members_drop_memberless
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW
   EXECUTE FUNCTION place_plan_members_drop_memberless();
+
+-- ─── Airfare watching (FW1, migrations/1794500000000_fare_watch.sql has the argument) ───────
+-- Six new tables; nothing existing was altered. A planned visit may carry ONE fare watch; the daily job asks a fare
+-- source for the cheapest round trip per watch and departure date and appends one fare_checks row per attempt. No row
+-- is ever seeded: this repository is public.
+-- Nothing "current" is stored. fare_checks is append-only, and the fare a row shows, "is this a new low" and a fare's age
+-- are derived reads over it (the same rule as account_valuations). The one piece of state kept besides history is the
+-- open deal, because an alert must fire once per change and that memory cannot be re-derived from prices.
+-- NULL means "unknown", never zero: a NULL price is an attempt that obtained no fare (empty or failed), a NULL
+-- target_price is "no target" (the target rule never holds), and NULL airlines, stops, price_level and typical range are
+-- values the source did not give. Prices are INTEGER whole US dollars, 1 to 99999, exactly as the source gave them
+-- (nothing is summed, averaged or converted, so there is no scale); a source value that is not a positive whole number
+-- never reaches these tables. "Plan date in the future", "a destination is not a home airport" and "the monthly cap" are
+-- the route's and the job's rules against CURRENT_DATE, not constraints (a CHECK reading the date is not immutable).
+-- Deleting a plan by any path removes its watch, checks, deals and notices by cascade, in the same statement.
+
+-- The household's home airports. A singleton (the boolean primary key must be true); no row = "not set". One to six
+-- distinct three-letter upper-case codes, checked as one joined text because a CHECK cannot hold a subquery.
+CREATE TABLE fare_settings (
+  singleton      BOOLEAN PRIMARY KEY DEFAULT TRUE
+                   CONSTRAINT fare_settings_singleton_check CHECK (singleton),
+  home_airports  TEXT[] NOT NULL
+                   CONSTRAINT fare_settings_airports_shape CHECK (
+                     array_ndims(home_airports) = 1
+                     AND array_position(home_airports, NULL) IS NULL
+                     AND array_to_string(home_airports, ',') ~ '^[A-Z]{3}(,[A-Z]{3}){0,5}$')
+                   CONSTRAINT fare_settings_airports_distinct CHECK (
+                     array_to_string(home_airports, ',') !~ '(^|,)([A-Z]{3}),(.*,)?\2(,|$)')
+);
+
+-- One watch per planned visit (the primary key). destinations: one to six distinct airport codes, same rule as above.
+-- nights: whole nights of the stay, 1 to 60; its default (7) lives in the contract, not here. target_price: NULL = no
+-- target. Deleting the plan deletes the watch; deleting the watch never deletes the plan.
+CREATE TABLE plan_fare_watches (
+  plan_id       INTEGER PRIMARY KEY REFERENCES place_plans(id) ON DELETE CASCADE,
+  destinations  TEXT[] NOT NULL
+                  CONSTRAINT plan_fare_watches_destinations_shape CHECK (
+                    array_ndims(destinations) = 1
+                    AND array_position(destinations, NULL) IS NULL
+                    AND array_to_string(destinations, ',') ~ '^[A-Z]{3}(,[A-Z]{3}){0,5}$')
+                  CONSTRAINT plan_fare_watches_destinations_distinct CHECK (
+                    array_to_string(destinations, ',') !~ '(^|,)([A-Z]{3}),(.*,)?\2(,|$)'),
+  nights        SMALLINT NOT NULL
+                  CONSTRAINT plan_fare_watches_nights_range CHECK (nights BETWEEN 1 AND 60),
+  target_price  INTEGER
+                  CONSTRAINT plan_fare_watches_target_range CHECK (target_price BETWEEN 1 AND 99999),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- One row per search ATTEMPT, whatever its outcome; append-only.
+--   search_key               — identifies one search (outbound, return, adults, departure codes, arrival codes; built by
+--                              the contract). New low, deal dedupe and the current fare are all per search_key.
+--   checked_at / checked_on  — the instant and the database's calendar day of it; cadence and a fare's age are counted
+--                              on checked_on. The latest attempt is the latest (checked_at, id).
+--   status / failure         — ok = a fare was found (price set); empty = the source answered with no usable fare;
+--                              failed = no answer (failure is the fixed class word, never an error text, URL or key).
+--   price                    — NULL unless status is ok; whole US dollars.
+--   airlines, stops          — of the cheapest option; NULL = the source did not say.
+--   price_level              — the source's own rating text as received (at most 20 characters); only the exact word
+--                              'low' matters to a rule. NULL = not given.
+--   typical_low, typical_high — the source's typical price range; both NULL or both given, ascending.
+CREATE TABLE fare_checks (
+  id             BIGSERIAL PRIMARY KEY,
+  plan_id        INTEGER NOT NULL REFERENCES plan_fare_watches(plan_id) ON DELETE CASCADE,
+  search_key     TEXT NOT NULL
+                   CONSTRAINT fare_checks_search_key_nonempty CHECK (search_key <> ''),
+  outbound_date  DATE NOT NULL,
+  return_date    DATE NOT NULL,
+  adults         SMALLINT NOT NULL
+                   CONSTRAINT fare_checks_adults_range CHECK (adults BETWEEN 1 AND 9),
+  departure_ids  TEXT NOT NULL,
+  arrival_ids    TEXT NOT NULL,
+  checked_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  checked_on     DATE NOT NULL DEFAULT CURRENT_DATE,
+  status         TEXT NOT NULL
+                   CONSTRAINT fare_checks_status_check CHECK (status IN ('ok', 'empty', 'failed')),
+  failure        TEXT
+                   CONSTRAINT fare_checks_failure_check CHECK (failure IN ('http', 'timeout', 'network', 'api_error', 'bad_body')),
+  price          INTEGER
+                   CONSTRAINT fare_checks_price_range CHECK (price BETWEEN 1 AND 99999),
+  airlines       TEXT,
+  stops          SMALLINT
+                   CONSTRAINT fare_checks_stops_range CHECK (stops BETWEEN 0 AND 9),
+  price_level    TEXT
+                   CONSTRAINT fare_checks_level_length CHECK (char_length(price_level) BETWEEN 1 AND 20),
+  typical_low    INTEGER
+                   CONSTRAINT fare_checks_typical_low_range CHECK (typical_low BETWEEN 1 AND 99999),
+  typical_high   INTEGER
+                   CONSTRAINT fare_checks_typical_high_range CHECK (typical_high BETWEEN 1 AND 99999),
+  CONSTRAINT fare_checks_price_iff_ok CHECK ((status = 'ok') = (price IS NOT NULL)),
+  CONSTRAINT fare_checks_failure_iff_failed CHECK ((status = 'failed') = (failure IS NOT NULL)),
+  CONSTRAINT fare_checks_typical_order CHECK (typical_low IS NULL OR typical_high IS NULL OR typical_low <= typical_high),
+  CONSTRAINT fare_checks_return_after_outbound CHECK (return_date > outbound_date)
+);
+
+-- Serves the latest-attempt read per search (cadence), the current-fare read and the history read.
+CREATE INDEX fare_checks_plan_search_idx ON fare_checks (plan_id, search_key, checked_at DESC, id DESC);
+
+-- A deal found by a check; OPEN while closed_at IS NULL. kind: target (price strictly below the watch's target),
+-- new_low (strictly below every earlier ok price of the same search_key), price_level (the source rates it 'low').
+-- price is the opening check's price and is never updated (a lower price closes the row and opens a new one).
+CREATE TABLE fare_deals (
+  id          BIGSERIAL PRIMARY KEY,
+  plan_id     INTEGER NOT NULL REFERENCES plan_fare_watches(plan_id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL
+                CONSTRAINT fare_deals_kind_check CHECK (kind IN ('target', 'new_low', 'price_level')),
+  search_key  TEXT NOT NULL
+                CONSTRAINT fare_deals_search_key_nonempty CHECK (search_key <> ''),
+  check_id    BIGINT NOT NULL REFERENCES fare_checks(id) ON DELETE CASCADE,
+  price       INTEGER NOT NULL
+                CONSTRAINT fare_deals_price_range CHECK (price BETWEEN 1 AND 99999),
+  opened_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  closed_at   TIMESTAMPTZ
+);
+
+-- At most one OPEN deal per watch, kind and search key, decided by the database so overlapping runs cannot race two in.
+CREATE UNIQUE INDEX fare_deals_one_open_idx ON fare_deals (plan_id, kind, search_key) WHERE closed_at IS NULL;
+
+-- Serves the cascade from fare_checks.
+CREATE INDEX fare_deals_check_idx ON fare_deals (check_id);
+
+-- Which user was pinged about which deal; written only when the ping reached at least one device, so an unreached user is
+-- retried alone. user_id has no foreign key on purpose (as the loyalty alert notices): a user change never blocks.
+CREATE TABLE fare_deal_notices (
+  deal_id      BIGINT NOT NULL REFERENCES fare_deals(id) ON DELETE CASCADE,
+  user_id      INTEGER NOT NULL,
+  notified_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT fare_deal_notices_pkey PRIMARY KEY (deal_id, user_id)
+);
+
+-- The monthly search counter, one row per calendar month (the FIRST day, as the CHECK says), incremented BEFORE a request
+-- is sent and only while below the cap. Deliberately tied to no watch or plan, so deleting and re-creating watches cannot
+-- reset the allowance.
+CREATE TABLE fare_search_usage (
+  month  DATE PRIMARY KEY
+           CONSTRAINT fare_search_usage_month_first CHECK (EXTRACT(DAY FROM month) = 1),
+  used   INTEGER NOT NULL DEFAULT 0
+           CONSTRAINT fare_search_usage_used_range CHECK (used >= 0)
+);
