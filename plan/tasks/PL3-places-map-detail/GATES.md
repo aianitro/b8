@@ -33,3 +33,6 @@ smooth. World render about 3% under its raw cap. Open: delivered /travel HTML is
 payload repeats the map markup (not budgeted by D5); not tried in Safari or on an iPhone.
 
 ## G3 — advisory, skipped (Light tier). Orchestrator diff read above in its place.
+
+## G4 — PASS 2026-12-26 (orchestrator)
+Committed `39bb59c` on local main; pre-commit suite green. Push awaits the owner.
