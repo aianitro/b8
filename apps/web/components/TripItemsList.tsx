@@ -18,6 +18,7 @@
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
+import { placeFlag } from '@/lib/places/flag';
 import type { TripSummary, TripTab } from '@b8/contracts/trips';
 import { showsMoney, type TravelListGroups } from '@/lib/travel/travelPage';
 import { TripMoneyBlock } from './TripsList';
@@ -34,7 +35,9 @@ export function placesLine(t: Pick<TripSummary, 'places'>): string {
   const out: string[] = [];
   for (const p of t.places) {
     const label = travelPlaceLabel(p);
-    if (label !== null) out.push(label);
+    if (label === null) continue;
+    const flag = placeFlag(p);
+    out.push(flag === null ? label : `${flag} ${label}`);
   }
   return out.join(', ');
 }

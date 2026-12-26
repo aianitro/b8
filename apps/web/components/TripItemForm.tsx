@@ -33,6 +33,7 @@ import {
   type TravelItemFormValue,
 } from '@/lib/travel/travelPage';
 import PlacePlanPlace, { type PlanPlaceMode } from './PlacePlanPlace';
+import { placeFlag } from '@/lib/places/flag';
 
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
 const LABEL = 'text-xs font-medium text-gray-500';
@@ -259,7 +260,7 @@ export default function TripItemForm({ item, members, today, onDone }: {
           <ul data-item-places-edit="" className="mt-1 flex min-w-0 flex-wrap gap-2">
             {v.places.map((p) => (
               <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="flex min-w-0 items-center gap-1 rounded-full border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
-                <span className="min-w-0 break-words">{travelPlaceLabel(p) ?? p.code}</span>
+                <span className="min-w-0 break-words">{placeFlag(p) !== null ? <span aria-hidden="true" className="mr-1">{placeFlag(p)}</span> : null}{travelPlaceLabel(p) ?? p.code}</span>
                 <button type="button" disabled={busy} aria-label={`Remove ${travelPlaceLabel(p) ?? p.code}`}
                   onClick={() => set({ places: v.places.filter((x) => !samePlaces([x], [p])) })}
                   className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 disabled:opacity-50 sm:min-h-6 sm:min-w-6">×</button>

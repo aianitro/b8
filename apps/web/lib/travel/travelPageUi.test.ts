@@ -226,7 +226,7 @@ describe('TB-S3: the rows (Q3)', () => {
     const row = rowOf(list([SUMMARY(5, { name: `ZQTV ${'Long'.repeat(30)}`, places: codes.map((code) => ({ kind: 'country' as const, code })), memberIds: [1, 2, 3] })]), 5);
     expect(row).toMatch(/data-item-link="5" class="[^"]*min-w-0[^"]*break-words/);
     expect(row).toMatch(/data-item-places="" class="[^"]*min-w-0[^"]*break-words/);
-    expect(textOf(row)).toContain('Japan, France, Italy');
+    expect(textOf(row)).toContain('🇯🇵 Japan, 🇫🇷 France, 🇮🇹 Italy');
     expect(count(row, 'data-item-member=')).toBe(3);
   });
   it('links every row\'s name to /travel/<id>, and names a typed place "Kyoto, Japan"', () => {

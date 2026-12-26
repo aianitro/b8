@@ -21,6 +21,7 @@
 
 import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/placesCatalog';
 import type { PlaceKind } from '@b8/contracts/places';
+import { countryFlag } from '@/lib/places/flag';
 
 /** Which way the place is given: a catalog entry, or a typed name inside a catalog parent. */
 export type PlanPlaceMode = 'catalog' | 'typed';
@@ -75,7 +76,10 @@ export default function PlacePlanPlace({ mode, kind, code, name, busy, onMode, o
         <span className={LABEL}>{typed ? KIND_LABEL[kind] : 'Place'}</span>
         <select data-plan-field="place" value={code} disabled={busy} required className={FIELD} onChange={(e) => onCode(e.target.value)}>
           <option value="">{typed ? `Choose a ${kind === 'state' ? 'state' : 'country'}` : 'Choose a place'}</option>
-          {CATALOG[kind].map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+          {CATALOG[kind].map((p) => {
+            const flag = kind === 'country' ? countryFlag(p.code) : null;
+            return <option key={p.code} value={p.code}>{flag === null ? p.name : `${flag} ${p.name}`}</option>;
+          })}
         </select>
       </label>
     </>

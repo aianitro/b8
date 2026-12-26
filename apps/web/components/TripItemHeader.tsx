@@ -15,6 +15,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
+import { placeFlag } from '@/lib/places/flag';
 import type { TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
 import { NO_MEMBER_NOTE } from '@/lib/travel/travelPage';
@@ -88,7 +89,7 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
               <h2 className="text-xs font-medium text-gray-400">Places</h2>
               {trip.places.length === 0 ? <p className="mt-1 text-sm text-gray-400">No places yet.</p> : (
                 <ul data-item-places="" className="mt-1 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-sm text-gray-700">
-                  {trip.places.map((p) => <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="min-w-0 break-words">{travelPlaceLabel(p) ?? p.code}</li>)}
+                  {trip.places.map((p) => <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="min-w-0 break-words">{placeFlag(p) !== null ? <span aria-hidden="true" className="mr-1">{placeFlag(p)}</span> : null}{travelPlaceLabel(p) ?? p.code}</li>)}
                 </ul>
               )}
             </div>
