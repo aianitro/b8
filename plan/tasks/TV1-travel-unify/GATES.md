@@ -173,3 +173,14 @@ Owner ran the header backups on the server (`~/b8-backups/tv1d-2026-12-26`, mode
 equal live counts re-read at check time: place_visits 234, place_plans 3, place_plan_members 7,
 trip_conversion_origins 116, trip_fare_watch_origins 0. `full-before-tv1d.dump` present, `pg_restore -l`
 lists TABLE DATA for all five tables. Push cleared.
+
+## TV1e-nits — intake 2026-12-26 (orchestrator)
+Owner: "fix the TV1d nits". Tier Full (packages/contracts edits, contract-guardian only), no runtime change; spec-writer
+skipped, exact edits given to the guardian. Scope: N3 (PL2b-C8 imports exactly `./places`), N4 (three un-exported schemas
+in places.ts become plain types; names unchanged). N1/N5 won't fix (migration applied on prod 2026-12-26T06:44Z), N2 done.
+
+## TV1e-nits — G1/G2/G3/G4 2026-12-26
+G1 guardian edits under lease (opened/closed twice; second pass comments only). G2 contracts vitest 21 files / 742,
+web tsc 0, web unit 181 / 2506, eslint places.ts + tests 0 problems. G3 ACCEPT_WITH_NITS: shapes identical to HEAD
+(I1 resolved: no optional/nullish in the old schemas), no reference to removed names, catalog-check claim true
+(fill.ts, pins.ts, TravelMapFactSchema); N1–N3 stale comments fixed in-cycle; N4 logged. G4 PASS.

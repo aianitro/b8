@@ -64,11 +64,11 @@ describe('PL2b-C4 trip bounds and ended', () => {
 describe('PL2b-C8 layering and unchanged PL2 outputs', () => {
   const source = readFileSync(fileURLToPath(new URL('./placePlans.ts', import.meta.url)), 'utf8');
 
-  it('imports only ./places (and zod, if it ever returns)', () => {
-    // TV1d removed the request and response schemas, so zod is no longer imported; the rule that nothing else may be is unchanged.
+  it('imports only ./places', () => {
+    // TV1d removed the schemas, so zod is no longer imported.
     const specifiers = [...source.matchAll(new RegExp("from '([^']+)'", 'g'))].map((m) => m[1]);
     expect(specifiers.length).toBeGreaterThan(0);
-    for (const s of new Set(specifiers)) expect(['./places', 'zod'], String(s)).toContain(s);
+    expect([...new Set(specifiers)]).toEqual(['./places']);
   });
 
   it('contains no platform date object, collator or locale comparison', () => {

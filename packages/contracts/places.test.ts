@@ -3,10 +3,10 @@
 //
 // Removed with the old place model (no assertion about a retained export was dropped): the PUT visit request (PL1-C5),
 // `placeYearProblem` (PL1-C5), `PlaceCodeSchema` (PL1-C6), the `PlacesResponseSchema`, `PlaceVisitPutResponseSchema` and
-// `PlaceVisitDeleteResponseSchema` assertions (PL1-C7) and the `pinInitial` cases. `PlaceMemberSchema` and
-// `PlaceMemberPatchResponseSchema` are no longer exported (they back the exported `PlaceMember` and `PlaceMemberPatchResponse`
-// types), so their direct assertions in PL1-C7 can no longer be written (the member strict-object, null pin colour and
-// patch-response extra-key checks). That is a coverage loss forced by the un-export; it is listed in CONTRACT.md "## TV1d".
+// `PlaceVisitDeleteResponseSchema` assertions (PL1-C7) and the `pinInitial` cases. TV1d un-exported
+// `PlaceMemberSchema` and `PlaceMemberPatchResponseSchema` and TV1e removed them; `PlaceMember` and `PlaceMemberPatchResponse`
+// are now plain types, so there is no runtime schema left to assert (the member strict-object, null pin colour and
+// patch-response extra-key checks of PL1-C7). See CONTRACT.md "## TV1e".
 
 import { describe, expect, it } from 'vitest';
 import {

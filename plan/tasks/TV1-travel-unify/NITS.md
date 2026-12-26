@@ -47,3 +47,10 @@
   "only used as a type" in places.ts.
 - N5 Up takes AccessExclusive locks inside one transaction; readers queue behind it while it waits. Brief
   once granted (no rewrite). No lock_timeout added.
+
+# TV1e nits (G3 ACCEPT_WITH_NITS, 2026-12-26)
+
+- TV1d N3, N4 FIXED (TV1e): PL2b-C8 exact again; three runtime-dead schemas replaced by plain types, 0 lint warnings.
+- TV1d N1, N5 WON'T FIX: migration applied on prod 2026-12-26T06:44Z; recovery steps above stay the reference.
+- N1–N3 (stale comments in places.ts / places.test.ts) FIXED in-cycle.
+- N4 PL2b-C8 regex sees only single-quoted `from '…'` imports (pre-existing; repo style is single quotes).

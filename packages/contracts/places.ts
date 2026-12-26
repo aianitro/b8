@@ -15,7 +15,7 @@
 // WHO RECEIVES THESE SHAPES: both b8 users, as peers; pin colours are household data and either user may edit any member's. No
 // `userId` appears in any payload: the member strip must not reveal which member is which login.
 //
-// A VISIT shape (`PlaceVisit`) is the fact the map draws: `year` is the year of FIRST visit, an integer 1900 to 2100, or `null`
+// A VISIT shape (`PlaceVisit`) is the fact the map draws: `year` is the year of FIRST visit (a whole number), or `null`
 // meaning "visited, year unknown". It is never 0.
 //
 // COUNTS are integers computed by the server, so a member with no visits has `0`, `0`, `0` (a real count, never null).
@@ -25,7 +25,7 @@
 // PIN COLOUR is one of 8 palette KEYS, never a hex, so the hex values can change for contrast without
 // touching stored data. Keys are never removed. Colours are unique per member through the API only.
 //
-// STRICT OBJECTS throughout, the trips precedent: an extra key is exactly the key that must be refused.
+// Request and count SCHEMAS are strict objects (the three response shapes are plain types now), the trips precedent: an extra key is exactly the key that must be refused.
 //
 // Layering as trips.ts: `zod` and the sibling catalog module only. No `next/*`, no `pg`, no `lib/**`.
 
@@ -47,10 +47,6 @@ export const PLACE_BUCKETS = [
   { key: 'parks', kind: 'park' },
 ] as const;
 export type PlaceBucketKey = (typeof PLACE_BUCKETS)[number]['key'];
-
-/** A visit's year runs from this to `PLACE_YEAR_MAX` inclusive; the current year is a tighter ceiling. */
-const PLACE_YEAR_MIN = 1900;
-const PLACE_YEAR_MAX = 2100;
 
 /** The `?map=` URL values. */
 export const PLACE_MAP_VIEWS = ['world', 'us'] as const;
@@ -144,11 +140,6 @@ export const PlaceIdSchema = z
   .transform((s) => Number(s))
   .refine((n) => n <= 2147483647, 'must be a positive whole number');
 
-const PositiveIdSchema = z.number().int().positive().max(2147483647);
-
-/** A first-visit year in a stored or emitted visit: an integer 1900 to 2100 or `null` (unknown). */
-const PlaceYearSchema = z.number().int().min(PLACE_YEAR_MIN).max(PLACE_YEAR_MAX).nullable();
-
 // ─── Requests ────────────────────────────────────────────────────────────────────────────────
 
 /** `PATCH /places/members/[id]`: the key is required and must be a palette key. */
@@ -163,33 +154,29 @@ export const PlaceCountsSchema = z.strictObject({
   parks: z.number().int().nonnegative(),
 });
 
-/** A household member as the page shows them. No `userId`, on purpose. */
-const PlaceMemberSchema = z.strictObject({
-  id: PositiveIdSchema,
-  displayName: z.string().min(1),
-  pinColor: PinColorSchema,
-  counts: PlaceCountsSchema,
-});
-export type PlaceMember = z.infer<typeof PlaceMemberSchema>;
+export type PlaceCounts = z.infer<typeof PlaceCountsSchema>;
 
-/** One stored visit whose code is in its catalog. `year` null = visited, year unknown; never 0. */
-const PlaceVisitSchema = z
-  .strictObject({
-    memberId: PositiveIdSchema,
-    kind: PlaceKindSchema,
-    code: z.string().min(1),
-    year: PlaceYearSchema,
-  })
-  .superRefine((v, ctx) => {
-    if (!isPlaceInCatalog(v.kind, v.code)) {
-      ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
-    }
-  });
-export type PlaceVisit = z.infer<typeof PlaceVisitSchema>;
+/** A household member as the page shows them. No `userId`, on purpose. */
+export type PlaceMember = {
+  id: number;
+  displayName: string;
+  pinColor: PinColor;
+  counts: PlaceCounts;
+};
+
+/**
+ * One stored visit. `year` null = visited, year unknown; never 0. The code is expected to be in its catalog
+ * (`isPlaceInCatalog`); that is checked where visits are read, not by this type.
+ */
+export type PlaceVisit = {
+  memberId: number;
+  kind: PlaceKind;
+  code: string;
+  year: number | null;
+};
 
 /** `PATCH` answers the member id and the colour now stored. */
-const PlaceMemberPatchResponseSchema = z.strictObject({
-  id: PositiveIdSchema,
-  pinColor: PinColorSchema,
-});
-export type PlaceMemberPatchResponse = z.infer<typeof PlaceMemberPatchResponseSchema>;
+export type PlaceMemberPatchResponse = {
+  id: number;
+  pinColor: PinColor;
+};

@@ -367,3 +367,11 @@ Migration and schema only, because the contracts are untouched:
 2. Spec block D (the Down recreates the structure) expects `ref-up=0 dn-up=0 dn-down=0 struct-diff=0` then `5`.
 3. Spec block C expects its 16 lines once the implementer's fixtures exist; the `keep-diff=0`, `13` and `1|1|1` lines are the ones this migration controls.
 4. `diff <(git show HEAD:db/schema.sql | grep -oE '^CREATE TABLE [a-z_0-9]+' | sort) <(grep -oE '^CREATE TABLE [a-z_0-9]+' db/schema.sql | sort) | grep -c '^<'` expects `5`, then the same with `'^>'` expects `0`.
+
+## TV1e
+
+Classification: non-breaking and type-only. No exported type name or shape changes, and no runtime behaviour changes.
+
+- `packages/contracts/places.ts`: `PlaceMember`, `PlaceVisit` and `PlaceMemberPatchResponse` are now plain exported TypeScript types of the same names and shapes, instead of `z.infer` of three schemas that were not exported and were used only for their types. `PlaceCounts` is exported again as `z.infer<typeof PlaceCountsSchema>` because `PlaceMember` names it. The un-exported helpers that only the three schemas used (`PositiveIdSchema`, `PlaceYearSchema`, `PLACE_YEAR_MIN`, `PLACE_YEAR_MAX`) are removed. The catalog check that `PlaceVisitSchema` carried in a `superRefine` is not part of the type; the code is expected to be in its catalog and that is checked where visits are read (`isPlaceInCatalog`).
+- N3: `placePlansTrip.test.ts` PL2b-C8 again asserts exact layering, `['./places']` and nothing else, restoring what TV1d adjustment 1 had loosened. TV1d removed the schemas from `placePlans.ts`, so zod is no longer imported there.
+- N4: the three schemas were runtime-dead, so TV1d adjustment 6 (the coverage loss in PL1-C7, where their strict-object, null-pin-colour and extra-key checks could not be written against un-exported schemas) no longer applies. There is nothing left to cover.
