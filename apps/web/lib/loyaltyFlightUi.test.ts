@@ -162,7 +162,7 @@ describe('the Flights section (P8-42e1b)', () => {
     expect(empty).not.toMatch(/\b0 flights/);
     expect(standaloneFlights(render({ overview: OVERVIEW, flights: { airlineMembershipIds: [], upcoming: [], recent: [], queue: [] } }))).toBe(0);
 
-    const page = read('app/travel/page.tsx');
+    const page = read('app/travel/miles/page.tsx');
     expect(page).toMatch(/import \{ loadFlights \} from '@\/lib\/loyaltyFlightStore';/);
     expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} tab=\{params\.tab\} \/>/);
     expect(page).not.toMatch(/@\/lib\/db|raw_mail/);

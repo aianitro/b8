@@ -233,7 +233,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
       expect(current.map((t) => [t.tab, /aria-current="page"/.test(t.attrs)])).toEqual([['balances', true]]);
     }
     expect(tabLinks(render()).map((t) => t.attrs.match(/href="([^"]*)"/)?.[1])).toEqual([
-      '/travel?tab=balances', '/travel?tab=trips', '/travel?tab=certificates', '/travel?tab=inbox',
+      '/travel/miles?tab=balances', '/travel/miles?tab=trips', '/travel/miles?tab=certificates', '/travel/miles?tab=inbox',
     ]);
     // Trips: the per-trip sections in their order, each under its own rule, and no table.
     const bookings = { year: 2026, nights: [{ membershipId: A, nightsThisYear: 2 }], upcoming: [], completed: [], queue: [] };
@@ -378,7 +378,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
     expect(rowIds(bare)).toEqual([A, B, C, D, F, E]);
 
     // (h) The page: a server component that awaits `searchParams`, renders with no props, and hands the board both values.
-    const page = read('app/travel/page.tsx');
+    const page = read('app/travel/miles/page.tsx');
     expect(page).not.toMatch(/^'use client'/);
     expect(page).toMatch(/export default async function TravelPage\(\{ searchParams \}: PageProps = \{\}\)/);
     expect(page).toMatch(/const params = \(await searchParams\) \?\? \{\};/);
@@ -542,7 +542,7 @@ describe('/travel as tabs and one balances table (P8-42i)', () => {
       expect(dialogs, String(id)).toHaveLength(1);
       const items = [...dialogs[0].matchAll(/<li data-instrument-id="(\d+)"[^>]*>([\s\S]*?)<\/li>/g)];
       expect(items.map((x) => Number(x[1])), String(id)).toEqual(want.ids);
-      expect(dialogs[0]).toMatch(/<a [^>]*href="\/travel\?tab=certificates"[^>]*>View all certificates<\/a>/);
+      expect(dialogs[0]).toMatch(/<a [^>]*href="\/travel\/miles\?tab=certificates"[^>]*>View all certificates<\/a>/);
     }
     const aItems = new Map([...certDialog(r.get(A)!)[0].matchAll(/<li data-instrument-id="(\d+)"[^>]*>([\s\S]*?)<\/li>/g)].map((x) => [Number(x[1]), textOf(x[2])]));
     expect(aItems.get(8)).toBe('Travel credit · ZQ42I Spa Credit Expires 2026-06-13 a certificate or credit expires in 3 days');

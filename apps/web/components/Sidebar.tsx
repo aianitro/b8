@@ -6,10 +6,6 @@ import { usePathname } from 'next/navigation';
 import { ArrowLeftRight, Building2, FlaskConical, Gift, Home, LayoutDashboard, Menu, PieChart, Sparkles, Tag, TrendingUp, Wallet, X, Zap } from 'lucide-react';
 // A line of its own rather than an edit of the one above: this change only adds to the file.
 import { Plane } from 'lucide-react';
-// TR1a, the same way: its own line, so the change only adds to the file.
-import { Luggage } from 'lucide-react';
-// PL1, the same way: its own line, so the change only adds to the file.
-import { MapPin } from 'lucide-react';
 import type { Me } from '@b8/contracts/auth';
 import { mayInvite } from '@/lib/invitationLink';
 import InviteControl from './InviteControl';
@@ -25,18 +21,15 @@ const NAV = [
   { href: '/transactions', label: 'Transactions',  icon: ArrowLeftRight, also: ['/receipts'] },
   { href: '/net-worth',    label: 'Net Worth',     icon: Wallet },
   { href: '/properties',   label: 'Properties',    icon: Home },
-  // P8-42a. Loyalty balances sit beside the household's other holdings but are never money in the
-  // ledger's sense, so the page is its own entry rather than a section of Net Worth or Accounts.
-  { href: '/travel',       label: 'Nights & Miles', icon: Plane },
   // P7-41b. A constant entry, the same for both people whether or not either has marked a gift: a
   // badge or a count here would tell the recipient a gift exists.
   { href: '/gifts',        label: 'Gifts',         icon: Gift },
-  // TR1a. Planning trips against the Travel budget. Its own entry, not a tab of Nights & Miles: that
-  // page is loyalty and stays as it is, and its order is pinned (/travel between Properties and Gifts).
-  { href: '/trips',        label: 'Trips',         icon: Luggage },
-  // PL1. Which household member has visited which country, US state and national park. Last, after
-  // Trips: it shares no data with the pages above and the /travel position stays pinned.
-  { href: '/places',       label: 'Places',        icon: MapPin },
+  // TV1b (owner decisions D13, A0a). ONE Travel entry, last, where Places was: the travel items (trips,
+  // planned visits and visited places merged in TV1a) with the map on top. It replaces the Trips and
+  // Places entries, whose old URLs redirect to /travel. Nights & Miles is no longer an entry of its own:
+  // it is a child page, /travel/miles, opened by a button on the Travel page, and this row stays
+  // highlighted there and on every /travel/<id> because `NavItem` matches by prefix.
+  { href: '/travel',       label: 'Travel',        icon: Plane },
 ];
 
 // WHAT SHAPES THE LEDGER, not places you go to read it — so these sit under their own

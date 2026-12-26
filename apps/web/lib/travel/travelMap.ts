@@ -1,0 +1,107 @@
+// Travel (TV1b) — the Places map, fed from the travel items (plan/tasks/TV1-travel-unify/SPEC-TV1b.md Q17, owner decision
+// D8). Pure: the answer of `GET /api/v1/travel/map` (`deriveTravelMap`, the contract's rule) and the members' names in;
+// what the existing map component draws out. The map component and its fill, pin and tooltip modules are PL1's and PL2's;
+// this module only translates the derived facts into the shapes they already take, so the outlines, the ramp, the
+// teardrop and fir-tree pins, the hollow planned pins and the zoom behave exactly as on the old /places page.
+//
+// THE RULES, as observed on the page:
+//   - A `visited` fact is a filled pin for that member at that place, and counts in the region's fill ramp. It is
+//     handed to the map as a visit with no year: the first-visit year is gone (D8); the tooltip shows the item's date.
+//   - A `planned` fact is a HOLLOW pin, but only when the same member has no `visited` fact for the same place: a
+//     place already visited and planned again shows the filled pin alone, as /places did (PL2 P8).
+//   - With a `who` focus only that member's pins are drawn; `mapFill` does the same for the filled ones.
+//   - A typed place ("Kyoto" inside Japan) already pins at its parent: the facts carry only the parent's kind and code,
+//     and an orphan code yields no fact at all (`deriveTravelMap`). Nothing here can draw either.
+//   - The chip counts are the answer's `counts`, verbatim; nothing is recounted here.
+//   - A tooltip line reads `Visited <label>` or `Planned <label>`, `<label>` being the item's period label as the
+//     answer carries it, or just `Visited` / `Planned` when the label is null (an undated item): never a 0, never
+//     "Date unknown".
+//
+// Plain `for` loops on purpose, as in the places modules: their source scans refuse a `.filter(` over visits or plans.
+
+import { PIN_PALETTE, PLACE_KINDS, placeLookup, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
+import type { TravelMapFact, TravelMapResponse } from '@b8/contracts/travel';
+import type { HollowPin, PlanPinRow } from '@/lib/places/planPins';
+import type { PinTip, PinTipLine } from '@/lib/places/pinTips';
+
+/** A household member's name and colour, from `household_members` (the map answer carries no name). */
+export interface MemberName {
+  id: number;
+  displayName: string;
+}
+
+/**
+ * The members as the map and the chips take them: the answer's members in its order (id ascending), each with its pin
+ * colour and its counts from the answer, and the display name from `names`. A member the answer lists but `names` does
+ * not (impossible within one snapshot) is left out rather than drawn nameless.
+ */
+export function travelMembers(map: TravelMapResponse, names: readonly MemberName[]): PlaceMember[] {
+  const byId = new Map(names.map((n) => [n.id, n.displayName]));
+  const out: PlaceMember[] = [];
+  for (const m of map.members) {
+    const displayName = byId.get(m.id);
+    if (displayName === undefined) continue;
+    out.push({ id: m.id, displayName, pinColor: m.pinColor, counts: { ...m.counts } });
+  }
+  return out;
+}
+
+/** The `visited` facts as the map's visits: one per member and place, year unknown (the tooltip says when). */
+export function travelVisits(facts: readonly TravelMapFact[]): PlaceVisit[] {
+  const out: PlaceVisit[] = [];
+  for (const f of facts) if (f.status === 'visited') out.push({ memberId: f.memberId, kind: f.kind, code: f.code, year: null });
+  return out;
+}
+
+/**
+ * The hollow pins: one per `planned` fact whose member has no `visited` fact for the same place, only `who`'s when focused.
+ * Ordered by kind, code in byte order, then member id, as `hollowPins` orders them.
+ */
+export function travelHollowPins(facts: readonly TravelMapFact[], who: number | null): HollowPin[] {
+  const visited = new Set<string>();
+  for (const f of facts) if (f.status === 'visited') visited.add(`${f.kind} ${f.code} ${f.memberId}`);
+  const out: HollowPin[] = [];
+  for (const f of facts) {
+    if (f.status !== 'planned') continue;
+    if (who !== null && f.memberId !== who) continue;
+    if (visited.has(`${f.kind} ${f.code} ${f.memberId}`)) continue;
+    out.push({ kind: f.kind, code: f.code, memberId: f.memberId });
+  }
+  return out.sort((a, b) =>
+    PLACE_KINDS.indexOf(a.kind) - PLACE_KINDS.indexOf(b.kind) || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) || a.memberId - b.memberId);
+}
+
+/** "Visited 2019", "Visited", "Planned Jun 2099", "Planned". */
+export function factDetail(status: TravelMapFact['status'], label: string | null): string {
+  const word = status === 'visited' ? 'Visited' : 'Planned';
+  return label === null ? word : `${word} ${label}`;
+}
+
+/**
+ * What each pin row's tooltip says, keyed as the row's `data-pin-row`: one line per pin drawn, in the row's order (member
+ * id), a filled pin from that member's `visited` fact and a hollow one from their `planned` fact.
+ */
+export function travelPinTips(rows: readonly PlanPinRow[], members: readonly PlaceMember[], facts: readonly TravelMapFact[]): Record<string, PinTip> {
+  const byFact = new Map<string, TravelMapFact>();
+  for (const f of facts) byFact.set(`${f.kind} ${f.code} ${f.memberId} ${f.status}`, f);
+  const byId = new Map(members.map((m) => [m.id, m]));
+  const out: Record<string, PinTip> = {};
+  for (const row of rows) {
+    const lines: PinTipLine[] = [];
+    for (const pin of row.pins) {
+      const member = byId.get(pin.memberId);
+      if (!member) continue;
+      const planned = pin.planned === true;
+      const fact = byFact.get(`${row.kind} ${row.code} ${pin.memberId} ${planned ? 'planned' : 'visited'}`);
+      lines.push({
+        memberId: pin.memberId,
+        name: member.displayName,
+        hex: (PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0]).hex,
+        planned,
+        detail: factDetail(planned ? 'planned' : 'visited', fact?.label ?? null),
+      });
+    }
+    out[`${row.kind}-${row.code}`] = { place: placeLookup(row.kind, row.code)?.name ?? row.code, lines };
+  }
+  return out;
+}

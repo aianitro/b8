@@ -92,7 +92,11 @@ describe('Suggested of an undated item', () => {
 });
 
 describe('the trip page', () => {
+  // TV1b: the trip page is /travel/[id] and its plan-keyed Places section is gone (D3, D8). What it reads of the date is
+  // the item's tab alone (an undated item is past), so a null end is never read: the fare line is for upcoming items.
   it('treats an undated item as ended for its Places section instead of reading a null end', () => {
-    expect(read('app/trips/[id]/page.tsx')).toContain('(trip.periodEnd === null || tripHasEnded(trip.periodEnd, places.today))');
+    const page = read('app/travel/[id]/page.tsx');
+    expect(page).toContain("trip.tab === 'upcoming'");
+    expect(page).not.toMatch(/trip\.periodEnd|trip\.start\b|\.slice\(/);
   });
 });

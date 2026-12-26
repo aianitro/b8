@@ -1,73 +1,117 @@
 export const dynamic = 'force-dynamic';
 
-import TravelBoard from '@/components/TravelBoard';
-import { loadOverview } from '@/lib/loyaltyStore';
-import { loadBookings } from '@/lib/loyaltyBookingStore';
-import { loadFlights } from '@/lib/loyaltyFlightStore';
-import { loadRedemptions } from '@/lib/loyaltyRedemptionStore';
-import { loadStayCharges } from '@/lib/loyaltyChargeStore';
-import { loadTransfers } from '@/lib/loyaltyTransferStore';
-import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';
+// Travel (TV1b) — /travel: the one Travel page (plan/tasks/TV1-travel-unify/SPEC-TV1b.md, owner decisions D1, D3, D8, D13).
+// On top the Places map, fed by the travel items; below it the tabs Upcoming and Past listing those items, a "Date unknown"
+// group at the bottom of Past, the year roll-up beside the Travel budget, an Add control, and the button to Nights & Miles.
+// There is no visited checklist any more (D3): a past visit is a past item, opened and edited like any trip.
+//
+// THE URL (Q1). `tab` upcoming|past, `map` world|us, `who` a member id, `year` 2000 to 2100, each resolved by
+// `lib/travel/travelPage.ts` with a default for anything else; `bucket` is ignored. The old Nights & Miles tab values
+// (`?tab=balances|trips|certificates|inbox`, alone) redirect to `/travel/miles` with every parameter kept, BEFORE anything
+// is loaded (307, `redirect` outside every try, so it is never swallowed as a load failure).
+//
+// TODAY IS POSTGRES'S `CURRENT_DATE`, read here as `/trips` read it; no JS clock decides a tab, a default year or a
+// "We already went" offer.
+//
+// FOUR LOADS, EACH FAILING ON ITS OWN. The map (`loadTravelPageMap`: the derived travel map, exactly what
+// `GET /api/v1/travel/map` answers, with the members' names from the same snapshot), the tab's list (`listTrips`, the
+// store `GET /api/v1/trips` calls, for this viewer), the roll-up (`rollup`), and the fare settings for the retained home
+// airports control. A failed map is one red sentence where the map would be and the lists still render; a failed list
+// is its own sentence; a failed roll-up or fare settings draws nothing in its place. Never a zero for a failure. Each
+// failure goes to the server log as one fixed JSON line: the error's class and Postgres code, never its message (which
+// could quote a stored value), never a member's or an item's name.
+//
+// WHO (Q8, A0c). The focus is resolved against the map's members. It focuses the map (fill and pins of that member only)
+// AND keeps, in both lists, only the items that list that member; an item with nobody is then hidden. The roll-up is the
+// household's and is never filtered. The list is re-grouped by `groupForTab` (Past by start day, Q4); the API's own
+// order is unchanged.
+//
+// NUMERIC-ONLY for the gift surface check: item names, places and members, the household's own estimates and the actual
+// figures this viewer may see (through the store's eligible charges), never a ledger row's text. The map reads no ledger.
+//
+// The map component draws the outlines on the server and is the only importer of the geometry (PL1-UI7); the zoom, the
+// tooltips and the chips are its client islands, unchanged from /places.
 
-// Nights & Miles (P8-42a). Reads the database directly, like app/properties/page.tsx, and hands the
-// client board exactly what `GET /api/v1/loyalty` returns: member numbers MASKED, balances as
-// decimal text, dates as YYYY-MM-DD text. Unlike the properties page it maps no NUMERIC through
-// Number(...) and no DATE through a JS Date — the store selects both as text — so a cash balance
-// keeps its cents exactly and no server time zone can move an as-of date by a day.
-//
-// Same for both b8 users: there is no per-user filter, because they are peers over these rows. The
-// proxy has already refused a request with no session before this renders.
-//
-// P8-42b: a membership with a linked credit card also carries that card's fee watch — the posted
-// date of its most recent annual fee and where the expected benefit stands. The store finds the fee
-// through the gift read path and never as any one viewer, so a gift-held row is a fee for nobody and
-// this page shows the same dates to both users. It carries a date derived from a ledger row, never
-// the row's text or amount, which makes it `numeric-only` in the gift surface registry (H12). This
-// page still reads no ledger table itself; `loadOverview` does.
-//
-// P8-42e1: the `Hotel stays` section's payload is loaded beside the overview, by its own loader, and
-// never inside it: the overview's shape is pinned and unchanged. It carries stays (dates, nights and
-// MASKED confirmation codes) and held bookings, all read from the loyalty tables; no ledger row.
-//
-// P8-42e1b: the `Flights` section's payload is loaded the same way, by its own loader, in the same
-// `Promise.all`. It carries flight legs (dates, airport, carrier and flight codes, MASKED confirmation
-// codes) and held flight bookings, read from the loyalty tables alone; it counts nothing.
-//
-// P8-42e2: the redemptions payload is loaded the same way, by its own loader, in the same
-// `Promise.all`. It carries masked codes, cash prices as decimal text and instrument ids, read from the
-// loyalty tables alone; no ledger row. (P8-42i removed elite progress from the page, so its loader is
-// no longer called here; the loader, its route and the stored yearly target are untouched.)
-//
-// P8-42e2c: the `Stay charges` payload is loaded the same way, by its own loader, in the same
-// `Promise.all`. It is the first payload of this page that carries ledger rows one by one: a row's id,
-// posted date, amount as decimal text and account name, read through the gift read path as viewer null
-// with gift-held rows excluded for everyone, and never the row's text — so it stays `numeric-only` and
-// both users see the same section. This page still reads no ledger table itself; the loader does.
-//
-// P8-42f: the `Point transfers` payload is loaded the same way, by its own loader, in the same
-// `Promise.all`. It carries program and membership ids, point amounts as stored digit text and dates,
-// read from the loyalty tables alone; no ledger row, reference, evidence key or member name.
-//
-// P8-42g: the expiry payload (findings and rules) is loaded the same way, by its own loader, in the same
-// `Promise.all`. It carries program, membership and instrument ids, day counts, dates, an instrument's
-// own description and the typed rules. Its one ledger-derived fact is the fee watch's `overdue` state,
-// read by the overview's own fee watch (gift-held rows excluded for everyone), so the page stays
-// `numeric-only` and both users see the same section. This page still reads no ledger table itself.
-//
-// P8-42i: four tabs (Balances, Trips, Certificates, Inbox), and the open one is the URL's `tab`, with
-// no other parameter (the Balances `filter` was retired in P8-42i11). `searchParams` is a promise in
-// this Next version and is awaited here; the raw `tab` value (a string, an array when the key is
-// repeated, or absent) is handed to the board, which accepts only an exact known value and falls back
-// to Balances otherwise. The
-// page also renders when called with no props at all, as Balances. Every payload is still loaded
-// whatever the tab, so a tab switch is a plain navigation and no loader a tab needs can be skipped.
-type PageProps = { searchParams?: Promise<Record<string, string | string[] | undefined>> };
+import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import db from '@/lib/db';
+import { pageViewer } from '@/lib/giftViewer';
+import { listTrips, rollup } from '@/lib/tripsStore';
+import { loadTravelPageMap, type TravelPageMap } from '@/lib/travelStore';
+import { loadFareSettings } from '@/lib/fareWatchStore';
+import { fareServerFacts } from '@/lib/fareWatch';
+import type { FareSettingsResponse } from '@b8/contracts/fares';
+import type { TripListResponse, TripRollupResponse } from '@b8/contracts/trips';
+import {
+  groupForTab, itemsForWho, legacyMilesTarget, resolveTravelParams, resolveTravelWho, type TravelSearchParams,
+} from '@/lib/travel/travelPage';
+import { travelMembers, travelVisits } from '@/lib/travel/travelMap';
+import PlacesMap from '@/components/PlacesMap';
+import PlacesMembers from '@/components/PlacesMembers';
+import { PlacesMapSwitch } from '@/components/PlacesTabs';
+import TripsTabs from '@/components/TripsTabs';
+import TripRollup from '@/components/TripRollup';
+import TripItemsList from '@/components/TripItemsList';
+import TripItemAddControl from '@/components/TripItemAddControl';
+import FareHomeAirports from '@/components/FareHomeAirports';
+
+type PageProps = { searchParams?: Promise<TravelSearchParams> };
+
+/** The one fixed failed-load line: the error's class and Postgres code only. */
+function logFailure(message: string, err: unknown): void {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : undefined;
+  console.error(JSON.stringify({ level: 'error', scope: 'travel', message, error: err instanceof Error ? err.name : typeof err, code }));
+}
 
 export default async function TravelPage({ searchParams }: PageProps = {}) {
   const params = (await searchParams) ?? {};
-  const [overview, bookings, flights, redemptions, charges, transfers, expiry] = await Promise.all([
-    loadOverview(), loadBookings(), loadFlights(), loadRedemptions(), loadStayCharges(), loadTransfers(),
-    loadLoyaltyExpiry(),
+  const legacy = legacyMilesTarget(params);
+  if (legacy !== null) redirect(legacy);
+  const [viewer, today] = await Promise.all([
+    pageViewer('/travel'),
+    db.query<{ d: string }>('SELECT CURRENT_DATE::text AS d').then((r) => r.rows[0].d),
   ]);
-  return <TravelBoard overview={overview} bookings={bookings} flights={flights} redemptions={redemptions} charges={charges} transfers={transfers} expiry={expiry} tab={params.tab} />;
+  const view = resolveTravelParams(params, today);
+  const [mapData, list, roll, fares] = await Promise.all([
+    loadTravelPageMap().catch((err: unknown): TravelPageMap | null => { logFailure('travel map load failed', err); return null; }),
+    listTrips(viewer, view.tab).catch((err: unknown): TripListResponse | null => { logFailure('travel list load failed', err); return null; }),
+    rollup(view.year).catch((err: unknown): TripRollupResponse | null => { logFailure('travel rollup load failed', err); return null; }),
+    loadFareSettings(fareServerFacts()).catch((err: unknown): FareSettingsResponse | null => { logFailure('fare settings load failed', err); return null; }),
+  ]);
+  const members = mapData === null ? [] : travelMembers(mapData.map, mapData.names);
+  const who = resolveTravelWho(params, members.map((m) => m.id));
+  const listMembers = mapData === null ? [] : mapData.names;
+  return (
+    <div className="p-4 sm:p-8 max-w-5xl mx-auto">
+      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold text-gray-900">Travel</h1>
+          <p className="text-xs text-gray-400 mt-1">Where you have been and where you are going, with what each trip costs.</p>
+        </div>
+        <Link href="/travel/miles" data-miles-link=""
+          className="flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-700 sm:min-h-0 sm:py-2">
+          Nights &amp; Miles ›
+        </Link>
+      </div>
+      {mapData === null ? (
+        <p data-map-error="" className="mb-4 text-red-500 text-sm">Travel could not be loaded. Reload the page to try again.</p>
+      ) : (
+        <>
+          <PlacesMapSwitch map={view.map} bucket="countries" who={who} tab={view.tab} year={view.year} />
+          <PlacesMap view={view.map} members={members} visits={travelVisits(mapData.map.facts)} who={who} facts={mapData.map.facts} />
+          <PlacesMembers members={members} map={view.map} who={who} tab={view.tab} year={view.year} />
+        </>
+      )}
+      <TripItemAddControl members={listMembers} today={today}>
+        <TripsTabs tab={view.tab} year={view.year} map={view.map} who={who} />
+      </TripItemAddControl>
+      {roll !== null ? <TripRollup r={roll} tab={view.tab} /> : null}
+      {list === null ? (
+        <p data-list-error="" className="mb-4 text-red-500 text-sm">The list could not be loaded. Reload the page to try again.</p>
+      ) : (
+        <TripItemsList groups={groupForTab(view.tab, itemsForWho(list.trips, who))} tab={view.tab} members={listMembers} />
+      )}
+      {fares !== null ? <div className="mt-8"><FareHomeAirports settings={fares} /></div> : null}
+    </div>
+  );
 }

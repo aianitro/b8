@@ -36,8 +36,8 @@ const filesUnder = (dir: string) =>
 type Src = { file: string; text: string };
 const isTest = (f: string) => /\.test\.tsx?$/.test(f);
 const realSources = (): Src[] =>
-  [...filesUnder('components'), ...filesUnder('app/travel'), ACCOUNT_PAGE].filter((f) => !isTest(f)).map((file) => ({ file, text: read(file) }));
-const isLoyaltyPageFile = (f: string) => /^components\/(Loyalty|Travel)[A-Za-z]*\.tsx$/.test(f) || f.startsWith('app/travel/');
+  [...filesUnder('components'), ...filesUnder('app/travel/miles'), ACCOUNT_PAGE].filter((f) => !isTest(f)).map((file) => ({ file, text: read(file) }));
+const isLoyaltyPageFile = (f: string) => /^components\/(Loyalty|Travel)[A-Za-z]*\.tsx$/.test(f) || f.startsWith('app/travel/miles/');
 
 // ─── The checkers ───────────────────────────────────────────────────────────────────────────────
 

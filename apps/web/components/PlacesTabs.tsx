@@ -19,11 +19,15 @@ const BUCKET_LABEL: Record<PlaceBucketKey, string> = { countries: 'Countries', s
 const tab = (current: boolean) =>
   `flex min-h-11 sm:min-h-8 items-center justify-center rounded-md px-3 text-sm font-medium ${current ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`;
 
-export function PlacesMapSwitch({ map, bucket, who = null }: { map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null }) {
+export function PlacesMapSwitch({ map, bucket, who = null, tab: openTab, year }: {
+  map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null;
+  /** TV1b: the Travel page's open tab and roll-up year, kept by the switch. */
+  tab?: 'upcoming' | 'past'; year?: number;
+}) {
   return (
     <nav aria-label="Map" className="mb-3 inline-grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1">
       {(['world', 'us'] as const).map((m) => (
-        <Link key={m} href={placesHref({ map: m, bucket, who })} data-map-link={m} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
+        <Link key={m} href={placesHref({ map: m, bucket, who, tab: openTab, year })} data-map-link={m} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
           {MAP_LABEL[m]}
         </Link>
       ))}

@@ -25,7 +25,7 @@ export default function TripHeader({ trip }: { trip: TripDetail }) {
     setError(null);
     try {
       await tripRequest('DELETE', `/api/v1/trips/${trip.id}`);
-      router.push(`/trips?tab=${trip.tab}`);
+      router.push(`/travel?tab=${trip.tab}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'That did not work. Try again.');
       setBusy(false);
@@ -34,7 +34,7 @@ export default function TripHeader({ trip }: { trip: TripDetail }) {
 
   return (
     <div className="mb-6">
-      <Link href={`/trips?tab=${trip.tab}`} className="text-sm text-gray-500 hover:text-gray-800">‹ Trips</Link>
+      <Link href={`/travel?tab=${trip.tab}`} className="text-sm text-gray-500 hover:text-gray-800">‹ Travel</Link>
       {editing ? (
         <div className="mt-3">
           <TripForm

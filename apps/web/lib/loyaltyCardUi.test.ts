@@ -36,10 +36,10 @@ const isTest = (f: string) => /\.test\.tsx?$/.test(f);
 
 /** Every page-side source the wording and the controls may live in. */
 const realSources = (): Src[] =>
-  [...filesUnder('components'), ...filesUnder('app/travel'), ACCOUNT_PAGE].filter((f) => !isTest(f)).map((file) => ({ file, text: read(file) }));
+  [...filesUnder('components'), ...filesUnder('app/travel/miles'), ACCOUNT_PAGE].filter((f) => !isTest(f)).map((file) => ({ file, text: read(file) }));
 
 /** The loyalty-scoped page files, which must leave the ledger to the store. */
-const isLoyaltyPageFile = (f: string) => /^components\/(Loyalty|Travel|AccountEarns)[A-Za-z]*\.tsx$/.test(f) || f.startsWith('app/travel/');
+const isLoyaltyPageFile = (f: string) => /^components\/(Loyalty|Travel|AccountEarns)[A-Za-z]*\.tsx$/.test(f) || f.startsWith('app/travel/miles/');
 
 // ─── The checkers ───────────────────────────────────────────────────────────────────────────────
 
@@ -160,8 +160,8 @@ describe('the card controls and the fee-watch wording (P8-42b)', () => {
 
     const rawRead = [...clean, { file: 'components/LoyaltyZqRaw.tsx', text: "import db from '@/lib/db';\nconst q = `SELECT date FROM transactions WHERE account_id = $1`;" }];
     expect(ledgerProblems(rawRead)).toEqual(['components/LoyaltyZqRaw.tsx: imports db', 'components/LoyaltyZqRaw.tsx: reads transactions']);
-    const travelRaw = [...clean, { file: 'app/travel/page.tsx', text: 'const q = `SELECT 1 FROM t JOIN transactions x ON x.id = t.id`;' }];
-    expect(ledgerProblems(travelRaw)).toEqual(['app/travel/page.tsx: reads transactions']);
+    const travelRaw = [...clean, { file: 'app/travel/miles/page.tsx', text: 'const q = `SELECT 1 FROM t JOIN transactions x ON x.id = t.id`;' }];
+    expect(ledgerProblems(travelRaw)).toEqual(['app/travel/miles/page.tsx: reads transactions']);
 
     // The real tree.
     const real = realSources();

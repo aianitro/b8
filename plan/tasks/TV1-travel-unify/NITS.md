@@ -10,3 +10,16 @@
 - N4 A merged fare watch and the superseded one search overlapping airports until TV1c (Q12/F2). Prod:
   no merges needed (0 trips with two watches).
 - N5 Converted labels over 80 chars are cut. Prod: longest typed plan name 41 → not hit.
+
+# TV1b nits (G3 ACCEPT_WITH_NITS, REVIEW of 2026-12-25)
+
+- N1 FIXED in-cycle (orchestrator): a one-unit month/year item edited by its start became a span (stale
+  hidden end). `formValueOf` now opens a one-unit month/year with a blank end; test "G3 N1" in
+  travelPage.test.ts. The old TripForm/TripHeader keep the behaviour but are unreferenced (TV1d removes).
+- N2 Failed member/map reads show empty-state words ("No household members yet.", "Nobody picked yet.")
+  instead of a failure sentence; `who` falls back to everyone. No data lost.
+- N3 Legacy `/travel?tab=…` redirect rebuilds the query (`+` → `%20`, repeated keys grouped);
+  semantically equal. Accepted.
+- N4 TB-S9 "still bites" check partly re-implements the filter; covers 4 of 9 loyalty Ui suites.
+- N5 Fare history dialog and "Open in Google Flights" unreachable until TV1c; new watches cannot be
+  started (owner accepted, A0b).

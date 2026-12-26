@@ -90,3 +90,48 @@ export async function loadTravelMap(): Promise<TravelMapResponse> {
     client.release();
   }
 }
+
+// ─── TV1b: the Travel page's map read (added; nothing above changes) ─────────────────────────────────────────────────
+
+/** A household member as the Travel page names them: the id, the display name and the pin colour key. */
+export interface TravelMemberName {
+  id: number;
+  displayName: string;
+  pinColor: PinColor;
+}
+
+/** The map and the household members' names, read in ONE snapshot so a member can never be on one and not the other. */
+export interface TravelPageMap {
+  map: TravelMapResponse;
+  names: TravelMemberName[];
+}
+
+/**
+ * The Travel page's read (TV1b SPEC-TV1b.md Q8, Q17): the derived map exactly as `GET /travel/map` answers it, through the
+ * same `travelMapFrom`, and beside it the members' display names, which the map answer deliberately does not carry
+ * (CONTRACT.md deviation 7). Both in one REPEATABLE READ, READ ONLY snapshot. The names are household data, the same for both
+ * people; no ledger table is named here either. A failed read throws: the page says so in a sentence, never zeros.
+ */
+export async function loadTravelPageMap(): Promise<TravelPageMap> {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const map = await travelMapFrom(client);
+    const names = await client.query<{ id: number; display_name: string; pin_color: PinColor }>(
+      'SELECT id, display_name, pin_color FROM household_members ORDER BY id');
+    await client.query('COMMIT');
+    return { map, names: names.rows.map((r) => ({ id: r.id, displayName: r.display_name, pinColor: r.pin_color })) };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** The household members' names and pin colours alone, id ascending, for `/travel/[id]` (which draws no map). */
+export async function loadTravelMemberNames(): Promise<TravelMemberName[]> {
+  const r = await db.query<{ id: number; display_name: string; pin_color: PinColor }>(
+    'SELECT id, display_name, pin_color FROM household_members ORDER BY id');
+  return r.rows.map((m) => ({ id: m.id, displayName: m.display_name, pinColor: m.pin_color }));
+}

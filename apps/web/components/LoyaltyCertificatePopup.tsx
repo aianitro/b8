@@ -80,7 +80,7 @@ export default function LoyaltyCertificatePopup({ unused, findings, holder }: {
               );
             })}
           </ul>
-          <Link href="/travel?tab=certificates" className="mt-3 inline-flex min-h-8 items-center text-sm text-blue-600 hover:underline">
+          <Link href="/travel/miles?tab=certificates" className="mt-3 inline-flex min-h-8 items-center text-sm text-blue-600 hover:underline">
             View all certificates
           </Link>
         </div>

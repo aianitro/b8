@@ -94,11 +94,14 @@ describe('places fill (PL1a-U1 to U8)', () => {
   });
 
   it('PL1a-U3: placesHref is PL1\'s without who, and carries who last as a decimal integer', () => {
-    expect(placesHref({ map: 'us', bucket: 'parks' })).toBe('/places?map=us&bucket=parks');
-    expect(placesHref({ map: 'us', bucket: 'parks', who: null })).toBe('/places?map=us&bucket=parks');
-    expect(placesHref({ map: 'us', bucket: 'parks', who: 3 })).toBe('/places?map=us&bucket=parks&who=3');
-    expect(placesHref({ map: 'world', bucket: 'states', who: 12 })).toBe('/places?map=world&bucket=states&who=12');
+    // TV1b (SPEC-TV1b.md Q15): the map lives on /travel and the bucket lists are gone (D3), so the URL is /travel's and
+    // carries no bucket; everything else is as it was, who still last.
+    expect(placesHref({ map: 'us', bucket: 'parks' })).toBe('/travel?map=us');
+    expect(placesHref({ map: 'us', bucket: 'parks', who: null })).toBe('/travel?map=us');
+    expect(placesHref({ map: 'us', bucket: 'parks', who: 3 })).toBe('/travel?map=us&who=3');
+    expect(placesHref({ map: 'world', bucket: 'states', who: 12 })).toBe('/travel?map=world&who=12');
     expect(placesHref({ map: 'world', bucket: 'states', who: 12 }).split('&').pop()).toBe('who=12');
+    expect(placesHref({ map: 'world', tab: 'past', year: 2031, who: 12 })).toBe('/travel?map=world&tab=past&year=2031&who=12');
   });
 
   it('PL1a-U4: the ramp clears the legibility floor against the land, its neighbours and the white ring', () => {

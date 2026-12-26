@@ -513,7 +513,7 @@ describe('loyalty routes (P8-42a)', () => {
     for (const f of files) expect(ROUTES.find((r) => r.file === f)?.classes).toEqual(MEMBERSHIP_VIEW_ROUTES.includes(f) ? ['numeric-only'] : ['no-transaction-data']);
     const sources = [
       'lib/loyaltyStore.ts', 'lib/domain/loyalty.ts', 'lib/domain/loyaltyImport.ts', 'scripts/import-loyalty.ts',
-      'app/travel/page.tsx', ...files, 'app/api/v1/loyalty/loyaltyResponses.ts',
+      'app/travel/miles/page.tsx', ...files, 'app/api/v1/loyalty/loyaltyResponses.ts',
     ];
     for (const f of sources) expect(readFileSync(join(WEB, f), 'utf8'), f).not.toMatch(/\b(FROM|JOIN)\s+transactions\b/i);
   });

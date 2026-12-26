@@ -32,7 +32,8 @@ const TRIP_COMPONENTS = [
   'components/TripCandidates.tsx', 'components/TripPicker.tsx', 'components/TripSuggestions.tsx',
   'components/TripFigures.tsx',
 ];
-const TRIP_PAGES = ['app/trips/page.tsx', 'app/trips/[id]/page.tsx'];
+// TV1b: /trips and /trips/[id] moved to /travel and /travel/[id] (the old URLs redirect).
+const TRIP_PAGES = ['app/travel/page.tsx', 'app/travel/[id]/page.tsx'];
 
 const parse = (file: string, text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function walk(node: ts.Node, visit: (n: ts.Node) => void): void {
@@ -80,23 +81,27 @@ const DETAIL: TripDetail = {
 };
 
 describe('trips UI', () => {
+  // TV1b (D13): one Travel entry replaces Trips (and Places); Nights & Miles is a child page with no entry of its own.
   it('T1A-UI1: the sidebar has Trips at /trips, and Budget and Nights & Miles are still there by their labels', () => {
     const src = read('components/Sidebar.tsx');
-    expect(src).toMatch(/\{ href: '\/trips',\s+label: 'Trips',/);
-    expect(src).toMatch(/\{ href: '\/travel',\s+label: 'Nights & Miles',/);
+    expect(src).toMatch(/\{ href: '\/travel',\s+label: 'Travel',/);
+    expect(src).not.toMatch(/\{ href: '\/trips',/);
+    expect(src).not.toMatch(/label: 'Nights & Miles'/);
     expect(src).toMatch(/\{ href: '\/budget',\s+label: 'Budget',/);
   });
 
   it('T1A-UI2: /trips reads its tab from searchParams with Upcoming the default, renders both tabs, and takes today from Postgres', () => {
-    const page = read('app/trips/page.tsx');
+    // TV1b: the list is /travel's; its tab is resolved by lib/travel/travelPage.ts, Upcoming unless exactly `past`.
+    const page = read('app/travel/page.tsx');
     expect(page).toMatch(/await searchParams/);
-    expect(page).toContain(`const tab: TripTab = params.tab === 'past' ? 'past' : 'upcoming';`);
+    expect(page).toContain('const view = resolveTravelParams(params, today);');
+    expect(read('lib/travel/travelPage.ts')).toContain(`const tab: TripTab = single(params, 'tab') === 'past' ? 'past' : 'upcoming';`);
     expect(page).toContain('CURRENT_DATE');
     const code = page.replace(/\/\/[^\n]*/g, '');
     expect(code).not.toMatch(/new Date|Date\.now/);
     const tabs = renderToStaticMarkup(createElement(TripsTabs, { tab: 'upcoming', year: 2099 }));
-    expect(tabs).toContain('href="/trips?tab=upcoming&amp;year=2099"');
-    expect(tabs).toContain('href="/trips?tab=past&amp;year=2099"');
+    expect(tabs).toContain('href="/travel?tab=upcoming&amp;year=2099"');
+    expect(tabs).toContain('href="/travel?tab=past&amp;year=2099"');
     expect(textOf(tabs)).toBe('Upcoming Past');
     expect(tabs).toMatch(/data-tab="upcoming" aria-current="page"/);
   });

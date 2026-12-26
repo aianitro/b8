@@ -220,7 +220,7 @@ describe('P8-42g contract, section, card, client and wiring', () => {
     expect(one).not.toContain('more.');
     const three = cardHtml([INSTRUMENT, LAPSE, MISSING]);
     expect(three).toContain('And 2 more.');
-    expect(three).toMatch(/<a [^>]*href="\/travel"[^>]*>Open<\/a>/);
+    expect(three).toMatch(/<a [^>]*href="\/travel\/miles"[^>]*>Open<\/a>/);
     expect(three).not.toContain(CANARY);
     expect(cardHtml([INSTRUMENT], null)).not.toContain('ZQ42G');
 
@@ -266,7 +266,7 @@ describe('P8-42g contract, section, card, client and wiring', () => {
     expect(dash).toMatch(/import \{ loadLoyaltyExpiry \} from '@\/lib\/loyaltyAlertStore';/);
     expect(dash).toMatch(/import LoyaltyFindingsCard from '@\/components\/LoyaltyFindingsCard';/);
     expect(dash).not.toContain('@b8/contracts/findings');
-    const page = read('app/travel/page.tsx');
+    const page = read('app/travel/miles/page.tsx');
     expect(page).toMatch(/await Promise\.all\(\[[^\]]*loadLoyaltyExpiry\(\)[^\]]*\]\)/);
   });
 });

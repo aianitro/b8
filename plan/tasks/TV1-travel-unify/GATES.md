@@ -57,3 +57,36 @@ a fare-watch merge. Scale run at G1 covered every catalog code.
 eslint apps/web packages/contracts: 0 errors (3 pre-existing warnings in untouched files); `npm run build`
 exit 0; web tsc 0 and unit suite 179 / 2498 (G2); pre-commit hook runs the suite again. Committed on local
 main ONLY — per SPEC Rollout, not pushed until TV1b is G4-PASS and committed. Next: TV1b spec.
+
+## TV1b — Tier Full (sub-task of TV1; no contract change declared)
+## G0 — PASS 2026-12-25 (orchestrator), TV1b
+SPEC-TV1b.md from spec-writer (fresh dispatch, persisted verbatim, amendments appended). Contracts: none.
+Toolchain on HEAD `8267cb0`: T1 `1`; T3 `1`; T4 `1`; T5 `0`; T6 `0` dataless; T7 port free, `.next/dev`
+removed, `OK H1-H27`; T8 baselines N0=179 files, M0=2498 tests, R0=106 `ƒ /api/v1/` lines.
+- A0a owner: Travel row LAST in the sidebar.
+- A0b owner: push TV1a+TV1b together after TV1b G4 + owner go, not waiting for TV1c (new fare watch
+  unavailable meantime; no dead control).
+- A0c owner confirms defaults: `who` filters map + lists; Past by start date; pending stays flagged.
+- A0d block S allows additions to lib/travelStore.ts and lib/fareWatchStore.ts.
+G1 skipped: no contract change (any need → return to G0/G1). Frozen.
+
+## G2 — PASS 2026-12-25 (orchestrator), TV1b
+Implementer: 16/18 green; #14 (whole-file scan hits pre-existing lines) and #18 (two old Ui tests that read
+deleted pages) ruled by A1. Orchestrator found two ADDED `Fare $<n>` literals in tests → rewritten via
+`formatFarePrice` (one tsc slip fixed). Orchestrator re-ran: dataless 0; frozen paths untouched (only a new
+test under app/api/v1/travel); web tsc 0; unit 181 files / 2601 tests (4 source-scan timeouts under load,
+the 4 files pass alone: 59/59 — known flake); integration 75 files / 782 tests (+19 conversion skipped);
+gift script `OK H1-H28`; build exit 0 with `/travel`, `/travel/[id]`, `/travel/miles`. Phone probe 390 px
+scrollWidth 390 on every URL (implementer's EVIDENCE-TV1b.md).
+
+## G3 — ACCEPT_WITH_NITS 2026-12-25 (adversarial-reviewer, fresh), TV1b
+26 hypotheses, no BLOCK; nits N1–N5 in NITS.md, N1 fixed in-cycle. Inconclusives run by orchestrator:
+I1 removed assertions: 80 lines over 16 files, every file has its EVIDENCE-TV1b.md entry; I2 store diffs
+additions only (no `-` lines); I3 one remaining `filesUnder('app/travel')` in loyaltyNits.test.ts — wider
+scan (stricter), accepted; 5/5 loyalty Ui suites narrowed to app/travel/miles. I4/I5 covered by H28b.
+
+## G4 — PASS 2026-12-25 (orchestrator), TV1b
+eslint of the new/edited page, component and lib files: no errors; `npm run build` exit 0 (`/travel`,
+`/travel/[id]`, `/travel/miles`); travel unit tests 112 green after the N1 fix; web tsc 0; full suite in
+the pre-commit hook. Committed on local main with TV1a; push of both awaits the owner's go-ahead and the
+migration-header backups.

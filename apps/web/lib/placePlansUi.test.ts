@@ -112,44 +112,25 @@ beforeEach(() => {
   stores.plans = async () => ({ today: TODAY, plans: PLANS } satisfies PlansResponse);
 });
 
-async function renderPage(params: Record<string, string> = {}): Promise<string> {
-  const { default: PlacesPage } = await import('@/app/places/page');
-  return renderToStaticMarkup(await PlacesPage({ searchParams: Promise.resolve(params) }));
-}
-
 describe('place plans UI (PL2-UI1 to UI8)', () => {
+  // TV1b (SPEC-TV1b.md Q17, D3, D8): /places became /travel, which draws the map from the travel items and lists no plans;
+  // the Planned section, its rows and its failed-load sentence are gone with the plan form (removed assertions listed in
+  // the TV1b evidence). What stays of PL2-UI1: the map's page imports no geometry, reads no clock and hands the resolved
+  // `who` to the map, the plans route still calls the store, and a focused map draws only that member's hollow pins.
   it('PL2-UI1: the page loads plans through the store, imports no geometry, reads no clock, hands the resolved who on, and survives a failed plans load', async () => {
-    const page = read('app/places/page.tsx');
-    expect(page).toContain("import { loadPlans } from '@/lib/placePlansStore';");
-    expect(page).toContain('plans = await loadPlans();');
+    const page = read('app/travel/page.tsx');
+    expect(page).toContain("import { loadTravelPageMap, type TravelPageMap } from '@/lib/travelStore';");
     expect(page).not.toMatch(/mapWorld|mapUs/);
     expect(strip(page)).not.toMatch(/new Date\(/);
-    expect(page).toContain('plans={plansForWho(plans.plans, who)}');
-    expect(page).toMatch(/<PlacesMap [^>]*who=\{who\} plans=\{plans\?\.plans\} \/>/);
-    expect(page).toContain('who={who} />');
+    expect(page).toMatch(/<PlacesMap [^>]*who=\{who\} facts=\{mapData\.map\.facts\} \/>/);
+    expect(page).toContain('who={who} tab={view.tab} year={view.year} />');
     // The route calls the same store function.
     expect(read('app/api/v1/places/plans/route.ts')).toContain('return ok(await loadPlans());');
-    // Rendered: focused on member 9, only 9's plans are listed and the map draws only 9's hollow pins.
-    const focused = await renderPage({ who: '9' });
-    expect([...focused.matchAll(/data-plan-row="(\d+)"/g)].map((m) => m[1])).toEqual(['1', '2', '3']);
+    // Rendered: focused on member 9, the map draws only 9's hollow pins.
+    const visits: PlaceVisit[] = [{ memberId: 4, kind: 'country', code: 'FR', year: 2001 }];
+    const focused = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: PL2_MEMBERS, visits, who: 9, plans: PLANS }));
     expect([...focused.matchAll(/data-plan-pin="" data-member="(\d+)" data-kind="country" data-code="(\w+)"/g)].map((m) => `${m[1]} ${m[2]}`))
       .toEqual(['9 AU', '9 DE', '9 JP']);
-    // A failed plans load: one sentence, the rest of the page still there, no hollow pin.
-    stores.plans = async () => { throw Object.assign(new Error('boom'), { code: '42P01' }); };
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const failed = await renderPage();
-    spy.mockRestore();
-    expect(failed.match(/Planned visits could not be loaded\./g)).toHaveLength(1);
-    expect(failed).toContain('data-map="world"');
-    expect(failed).toContain('data-pin=""');
-    expect(failed).toContain('data-bucket-link="countries"');
-    expect(failed).not.toContain('data-plan-pin');
-    expect(failed).not.toContain('data-plans=""');
-    // PL1's behaviour on a failed visits load is kept.
-    stores.places = async () => { throw new Error('boom'); };
-    const spy2 = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(await renderPage()).toContain('Places could not be loaded. Reload the page to try again.');
-    spy2.mockRestore();
   });
 
   it('PL2-UI2: with no plans the map renders byte-identically to before PL2; hollow pins are outlined, filled pins never carry the hollow seams', () => {
@@ -289,10 +270,11 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
     for (const f of [...COMPONENTS, 'lib/places/planPins.ts', 'lib/placePlansStore.ts']) expect(read(f)).not.toMatch(/mapWorld|mapUs/);
   });
 
+  // TV1b: the map's page is /travel, and app/trips/ is gone (its URLs redirect, Q7), so the guard keeps TripForm only.
   it('PL2-UI8: no clock on the page; TripForm and the trips pages are untouched; the month field is local to a plan component', () => {
-    expect(strip(read('app/places/page.tsx'))).not.toMatch(/Date\.now|new Date\(/);
+    expect(strip(read('app/travel/page.tsx'))).not.toMatch(/Date\.now|new Date\(/);
     const root = join(WEB, '../..');
-    expect(() => execFileSync('git', ['diff', '--quiet', 'HEAD', '--', 'apps/web/components/TripForm.tsx', 'apps/web/app/trips', ':(exclude)apps/web/app/trips/[[]id]/page.tsx'], { cwd: root })).not.toThrow();
+    expect(() => execFileSync('git', ['diff', '--quiet', 'HEAD', '--', 'apps/web/components/TripForm.tsx'], { cwd: root })).not.toThrow();
     const form = read('components/PlacePlanForm.tsx');
     expect(form).toContain('data-plan-field="month"');
     expect(form).toContain('data-plan-field="year"');

@@ -28,7 +28,7 @@ export default function AccountEarnsInto({ programName, membership }: { programN
           Earns into {programName}
           <span className="font-normal text-slate-500"> · {membership.memberDisplayName}</span>
         </p>
-        <Link href="/travel" className="inline-flex min-h-8 items-center text-xs font-medium text-slate-500 hover:text-slate-900">
+        <Link href="/travel/miles" className="inline-flex min-h-8 items-center text-xs font-medium text-slate-500 hover:text-slate-900">
           Nights &amp; Miles
         </Link>
       </div>

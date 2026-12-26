@@ -76,7 +76,7 @@ export default function TripPlaces({ tripId, ended, data, members }: {
     <section data-trip-places="" aria-labelledby="trip-places-heading" className="mb-8">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 id="trip-places-heading" className="text-sm font-semibold uppercase tracking-wide text-gray-400">Places</h2>
-        <Link href="/places" className="text-xs text-blue-600 hover:text-blue-700">Plan a place on the Places page</Link>
+        <Link href="/travel" className="text-xs text-blue-600 hover:text-blue-700">Plan a place on the Places page</Link>
       </div>
       {data === null ? (
         <p data-trip-places-error="" className="text-red-500 text-sm">Places could not be loaded.</p>

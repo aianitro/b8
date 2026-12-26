@@ -7,14 +7,19 @@
 // annual figure, so the block says so in words rather than implying a budget for the year chosen.
 // NO BUDGET IS "—", never zero dollars and never a gap computed against zero. Every figure is the
 // payload's text, formatted; nothing is added or subtracted here.
+//
+// TV1b (SPEC-TV1b.md Q5): the roll-up sits on the Travel page, whose rows are travel items (trips, converted visits and
+// plans alike), so the count says "item(s)" and the footnote says that an undated item is never counted. The year links
+// go to `/travel`, keeping the tab and nothing else. The figures are unchanged.
 
 import Link from 'next/link';
 import type { TripRollupResponse, TripTab } from '@b8/contracts/trips';
 import { TRIP_YEAR_MAX, TRIP_YEAR_MIN } from '@b8/contracts/trips';
 import { formatMoney, isNegative } from '@/lib/domain/trips';
+import { ROLLUP_FOOTNOTE, rollupCountLabel, rollupYearHref } from '@/lib/travel/travelPage';
 
 export default function TripRollup({ r, tab }: { r: TripRollupResponse; tab: TripTab }) {
-  const href = (y: number) => `/trips?tab=${tab}&year=${y}`;
+  const href = (y: number) => rollupYearHref(tab, y);
   const gapText = r.gap === null || r.budget === null
     ? 'No Travel budget set'
     : isNegative(r.gap)
@@ -31,7 +36,7 @@ export default function TripRollup({ r, tab }: { r: TripRollupResponse; tab: Tri
       </div>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <div className="min-w-0">
-          <p className="text-xs text-gray-400">Planned ({r.tripCount} trip{r.tripCount === 1 ? '' : 's'})</p>
+          <p className="text-xs text-gray-400">{rollupCountLabel(r.tripCount)}</p>
           <p data-figure="planned" className="font-mono text-lg font-semibold text-gray-900 break-words">{formatMoney(r.planned)}</p>
         </div>
         <div className="min-w-0">
@@ -42,7 +47,7 @@ export default function TripRollup({ r, tab }: { r: TripRollupResponse; tab: Tri
           {gapText}
         </p>
       </div>
-      <p className="mt-2 text-xs text-gray-400">A trip counts in the year it starts, with its budget when it has one, otherwise its planned items.</p>
+      <p className="mt-2 text-xs text-gray-400">{ROLLUP_FOOTNOTE}</p>
     </section>
   );
 }

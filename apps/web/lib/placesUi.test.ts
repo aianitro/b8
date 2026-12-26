@@ -73,28 +73,31 @@ const VISITS: PlaceVisit[] = [
 ];
 
 describe('places UI', () => {
-  it('PL1-UI1: Places is the last sidebar entry; /travel stays between /properties and /gifts, and /trips is still there', () => {
+  // TV1b (owner decisions D13, A0a): Trips and Places became one Travel entry, last, where Places was.
+  it('PL1-UI1: Travel is the last sidebar entry, after /gifts; there is no Places, Trips or Nights & Miles entry', () => {
     const src = read('components/Sidebar.tsx');
     const nav = src.slice(src.indexOf('const NAV = ['), src.indexOf('];', src.indexOf('const NAV = [')));
     const hrefs = [...nav.matchAll(/\{ href: '([^']+)',\s+label: '([^']+)'/g)].map((m) => [m[1], m[2]]);
-    expect(hrefs[hrefs.length - 1]).toEqual(['/places', 'Places']);
+    expect(hrefs[hrefs.length - 1]).toEqual(['/travel', 'Travel']);
     const at = (h: string) => hrefs.findIndex((x) => x[0] === h);
-    expect(at('/travel')).toBe(at('/properties') + 1);
-    expect(at('/gifts')).toBe(at('/travel') + 1);
-    expect(at('/trips')).toBe(hrefs.length - 2);
-    expect(nav).toContain("icon: MapPin }");
+    expect(at('/travel')).toBe(at('/gifts') + 1);
+    expect(at('/places')).toBe(-1);
+    expect(at('/trips')).toBe(-1);
+    expect(hrefs.some((x) => x[1] === 'Nights & Miles')).toBe(false);
+    expect(nav).toContain("icon: Plane }");
   });
 
+  // TV1b: the map's page is /travel. The bucket tabs and lists are gone (D3); the travel item tabs and list follow the chips.
   it('PL1-UI2: the page reads map and bucket from searchParams through the resolver, which defaults and never throws; no JS clock', () => {
-    const page = read('app/places/page.tsx');
-    expect(page).toContain('resolvePlacesParams(await searchParams)');
+    const page = read('app/travel/page.tsx');
+    expect(page).toContain('resolveTravelParams(params, today)');
     expect(strip(page)).not.toMatch(/new Date\(|Date\.now/);
     // REVIEW-1 N2: a failed load reaches the server log, as the error's class and code, no names.
-    const logged = strip(page).slice(strip(page).indexOf('catch (err)'), strip(page).indexOf('data = null;', strip(page).indexOf('catch (err)')));
+    const logged = strip(page).slice(strip(page).indexOf('function logFailure'), strip(page).indexOf('export default'));
     expect(logged).toContain('console.error(');
     expect(logged).not.toMatch(/displayName|members|\.message/);
     // A6: the map comes before the member chips, which come before the tabs and the list.
-    const order = ['<PlacesMapSwitch', '<PlacesMap ', '<PlacesMembers', '<PlacesBucketTabs', '<PlacesList'].map((t) => page.indexOf(t));
+    const order = ['<PlacesMapSwitch', '<PlacesMap ', '<PlacesMembers', '<TripsTabs', '<TripItemsList'].map((t) => page.indexOf(t));
     expect(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1]))).toBe(true);
     expect(resolvePlacesParams(undefined)).toEqual({ map: 'world', bucket: 'countries', kind: 'country' });
     expect(resolvePlacesParams({ map: 'us', bucket: 'parks' })).toEqual({ map: 'us', bucket: 'parks', kind: 'park' });
@@ -106,7 +109,7 @@ describe('places UI', () => {
 
   it('PL1-UI3: every input, select and textarea in the places components carries text-base sm:text-sm, and the scan catches one that does not', () => {
     expect(COMPONENTS.length).toBeGreaterThanOrEqual(5);
-    expect([...COMPONENTS, 'app/places/page.tsx'].flatMap((f) => fieldClassProblems(f, read(f)))).toEqual([]);
+    expect([...COMPONENTS, 'app/travel/page.tsx'].flatMap((f) => fieldClassProblems(f, read(f)))).toEqual([]);
     const fields = COMPONENTS.flatMap((f) => read(f).match(/<(input|select|textarea)\b/g) ?? []);
     expect(fields).toHaveLength(4); // the colour select, the search, the tick, the year
     expect(fieldClassProblems('x.tsx', 'const a = <input className="text-sm border" />;')).toEqual(['x.tsx:1 <input>']);
@@ -167,9 +170,10 @@ describe('places UI', () => {
     expect(list).toMatch(/placeholder="Year" data-year-member="9" data-code="FR"[^>]*value=""/);
     expect(list).toMatch(/data-year-member="4" data-code="FR"[^>]*value="2001"/);
     const tabs = renderToStaticMarkup(createElement('div', null, createElement(PlacesMapSwitch, { map: 'us', bucket: 'parks' }), createElement(PlacesBucketTabs, { map: 'us', bucket: 'parks' })));
-    expect(tabs).toMatch(/data-map-link="us" aria-current="page"[^>]*href="\/places\?map=us&amp;bucket=parks"/);
-    expect(tabs).toMatch(/data-map-link="world" class="[^"]*" href="\/places\?map=world&amp;bucket=parks"/);
-    expect(tabs).toMatch(/data-bucket-link="parks" aria-current="page"[^>]*href="\/places\?map=us&amp;bucket=parks"/);
+    // TV1b: the links go to /travel and carry no bucket.
+    expect(tabs).toMatch(/data-map-link="us" aria-current="page"[^>]*href="\/travel\?map=us"/);
+    expect(tabs).toMatch(/data-map-link="world" class="[^"]*" href="\/travel\?map=world"/);
+    expect(tabs).toMatch(/data-bucket-link="parks" aria-current="page"[^>]*href="\/travel\?map=us"/);
   });
 
   it('PL1-UI7: only the map component imports the geometry, and nothing outside the places files does', () => {

@@ -130,7 +130,7 @@ type BulkUndo = { prevById: Map<number, string | null>; category: string | null;
 function TripBadge({ trip }: { trip: TripBadgeRef }) {
   return (
     <a
-      href={`/trips/${trip.id}`}
+      href={`/travel/${trip.id}`}
       aria-label={trip.name}
       title={trip.name}
       className="absolute left-4 top-[calc(50%+2px)] inline-flex size-4 items-center justify-center rounded bg-slate-200 text-[10px] font-semibold leading-none text-slate-600 ring-2 ring-white transition-colors before:absolute before:-inset-1 before:content-[''] hover:bg-slate-300 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-blue-500"

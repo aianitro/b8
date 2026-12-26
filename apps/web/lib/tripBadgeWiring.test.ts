@@ -68,7 +68,8 @@ const PROPS = {
 const render = (rows: Row[]) => renderToStaticMarkup(createElement(TransactionTable, { ...PROPS, transactions: rows }));
 
 /** Every `<a …>…</a>` linking to a trip. */
-const tripAnchors = (html: string) => html.match(/<a [^>]*href="\/trips\/[^"]*"[^>]*>[\s\S]*?<\/a>/g) ?? [];
+// TV1b (SPEC-TV1b.md Q15): an item's page is /travel/<id>; the badge links there.
+const tripAnchors = (html: string) => html.match(/<a [^>]*href="\/travel\/[^"]*"[^>]*>[\s\S]*?<\/a>/g) ?? [];
 
 /**
  * Every `<button …>…</button>` span, outermost first. A depth count rather than a lazy regex, so a
@@ -99,11 +100,11 @@ describe('the badge is drawn from the row\'s trip, outside the sheet button (TR1
     const anchors = tripAnchors(html);
     expect(anchors).toHaveLength(1);
     const a = anchors[0] ?? '';
-    expect(a).toContain('href="/trips/7"');
+    expect(a).toContain('href="/travel/7"');
     expect(a).toContain('aria-label="ZQTB Lisbon"');
     expect(a).toContain('title="ZQTB Lisbon"');
     expect(a.replace(/<[^>]*>/g, '')).toBe('Z');
-    expect(occurrences(html, '/trips/')).toBe(1);
+    expect(occurrences(html, '/travel/')).toBe(1);
   });
 
   it('TB-W2: with every button span removed the anchor remains, and no removed span holds an anchor or a button', () => {
@@ -120,14 +121,14 @@ describe('the badge is drawn from the row\'s trip, outside the sheet button (TR1
       rest = rest.replace(s, '');
     }
     expect(tripAnchors(rest)).toHaveLength(1);
-    expect(tripAnchors(rest)[0]).toContain('href="/trips/7"');
+    expect(tripAnchors(rest)[0]).toContain('href="/travel/7"');
   });
 
   it('TB-W3: a null trip and an absent key render byte-identical markup, with no trip link', () => {
     const absent = render([row(1, 'ZQTBPLAIN Goods'), row(2, 'ZQTBGIFT Goods')]);
     const nulled = render([{ ...row(1, 'ZQTBPLAIN Goods'), trip: null }, { ...row(2, 'ZQTBGIFT Goods'), trip: null }]);
     expect(nulled).toBe(absent);
-    expect(absent).not.toContain('/trips/');
+    expect(absent).not.toContain('/travel/');
   });
 
   it('TB-W4: receipt, gift hold and trip all render on one row, the trip anchor outside the button; two rows on one trip give two anchors', () => {
@@ -144,14 +145,14 @@ describe('the badge is drawn from the row\'s trip, outside the sheet button (TR1
     const sheetButton = buttonSpans(html).find((s) => s.includes('ZQTBPLAIN Goods'))!;
     expect(sheetButton).toContain('Receipt attached');
     expect(sheetButton).toContain('lucide-gift');
-    expect(sheetButton).not.toContain('/trips/');
+    expect(sheetButton).not.toContain('/travel/');
 
     const two = render([
       { ...row(1, 'ZQTBPLAIN Goods'), trip: { id: 9, name: 'ZQTB Porto' } },
       { ...row(2, 'ZQTBPLAIN Goods'), trip: { id: 9, name: 'ZQTB Porto' } },
     ]);
     expect(tripAnchors(two)).toHaveLength(2);
-    expect(occurrences(two, 'href="/trips/9"')).toBe(2);
+    expect(occurrences(two, 'href="/travel/9"')).toBe(2);
   });
 
   it('TB-W5: a trip name with markup characters is escaped in the label, the title and the text', () => {

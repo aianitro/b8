@@ -37,7 +37,7 @@ import { createPersonalToken } from '@/lib/authSession';
 import * as chargeStore from '@/lib/loyaltyChargeStore';
 import * as chargePass from '@/lib/loyaltyChargeMatch';
 import * as loyalty from '@b8/contracts/loyalty';
-import TravelPage from '@/app/travel/page';
+import TravelPage from '@/app/travel/miles/page';
 import { bearer, bootstrapOwner, cookie, enrolSecondUser, ORIGIN, resetAuth, type EnrolledUser } from '../auth/secondUserTestKit';
 import * as chargeRoute from './stays/[id]/charge/route';
 

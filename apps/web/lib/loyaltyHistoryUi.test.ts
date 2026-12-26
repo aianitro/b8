@@ -130,7 +130,7 @@ describe('the balance history control (P8-42i15)', () => {
   });
 
   it('T42i15-UI4: the /travel page load carries no history', () => {
-    const page = code('app/travel/page.tsx');
+    const page = code('app/travel/miles/page.tsx');
     expect(page.length).toBeGreaterThan(0);
     expect(page).not.toMatch(/observationHistoryOf|\/observations|LoyaltyObservationHistory/);
     for (const f of ['components/TravelBoard.tsx', 'components/TravelBalancesTable.tsx', 'components/LoyaltyMembershipLine.tsx']) {

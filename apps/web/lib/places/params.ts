@@ -40,11 +40,17 @@ export function resolveWho(params: PlacesSearchParams | undefined, memberIds: re
 }
 
 /**
- * The page URL for a view, so the map switch keeps the bucket and the tabs keep the map. A focused
- * member is carried as the last parameter; without one the URL is exactly PL1's, so existing links
- * and bookmarks are unchanged.
+ * The page URL for a view, so the map switch keeps the tab and the chips keep the map. A focused member is carried as the
+ * last parameter.
+ *
+ * TV1b (SPEC-TV1b.md Q15): the map now lives on the Travel page, so this builds `/travel?…` (old `/places?…` links
+ * redirect there). The bucket lists are gone with the visited checklist (D3), so `bucket` is accepted for the old callers
+ * and not written into the URL: the Travel page ignores it. The Travel tab and the roll-up year ride along when given,
+ * in the order map, tab, year, who.
  */
-export function placesHref(view: { map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null }): string {
-  const base = `/places?map=${view.map}&bucket=${view.bucket}`;
-  return typeof view.who === 'number' && Number.isInteger(view.who) && view.who > 0 ? `${base}&who=${view.who}` : base;
+export function placesHref(view: { map: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'past'; year?: number }): string {
+  let href = `/travel?map=${view.map}`;
+  if (view.tab !== undefined) href += `&tab=${view.tab}`;
+  if (typeof view.year === 'number') href += `&year=${view.year}`;
+  return typeof view.who === 'number' && Number.isInteger(view.who) && view.who > 0 ? `${href}&who=${view.who}` : href;
 }

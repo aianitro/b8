@@ -35,7 +35,7 @@ export default function LoyaltyFindingsCard({ findings, overview }: { findings: 
           </p>
         </div>
         <Link
-          href="/travel"
+          href="/travel/miles"
           className="shrink-0 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors"
         >
           Open

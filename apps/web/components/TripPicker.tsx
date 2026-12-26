@@ -108,7 +108,7 @@ export default function TripPicker({ transactionId, category, onSaved }: {
             </select>
           </label>
         )}
-        {link && <a href={`/trips/${link.tripId}`} className="block text-right text-xs text-blue-600 hover:text-blue-700">Open trip</a>}
+        {link && <a href={`/travel/${link.tripId}`} className="block text-right text-xs text-blue-600 hover:text-blue-700">Open trip</a>}
         {error && <p className="text-xs text-red-500 text-right">{error}</p>}
       </div>
     </section>

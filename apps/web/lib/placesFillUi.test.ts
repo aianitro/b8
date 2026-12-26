@@ -146,19 +146,19 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
 
   it('PL1a-W5: each chip is a link that focuses its member, and the focused chip\'s link returns to Everyone', () => {
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS, map: 'us', bucket: 'states', who: 9 }));
-    expect(html).toMatch(/<a data-chip-link="9" aria-current="true" class="[^"]*" href="\/places\?map=us&amp;bucket=states">/);
-    expect(html).toMatch(/<a data-chip-link="4" class="[^"]*" href="\/places\?map=us&amp;bucket=states&amp;who=4">/);
-    expect(html).toMatch(/<a data-chip-link="12" class="[^"]*" href="\/places\?map=us&amp;bucket=states&amp;who=12">/);
+    expect(html).toMatch(/<a data-chip-link="9" aria-current="true" class="[^"]*" href="\/travel\?map=us">/);
+    expect(html).toMatch(/<a data-chip-link="4" class="[^"]*" href="\/travel\?map=us&amp;who=4">/);
+    expect(html).toMatch(/<a data-chip-link="12" class="[^"]*" href="\/travel\?map=us&amp;who=12">/);
     expect([...html.matchAll(/aria-current="true"/g)]).toHaveLength(1);
     expect([...html.matchAll(/<li data-member-chip="(\d+)" data-focused="true"/g)].map((m) => m[1])).toEqual(['9']);
     expect([...html.matchAll(/data-focused=/g)]).toHaveLength(1);
     const none = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS, map: 'us', bucket: 'states' }));
-    for (const id of [4, 9, 12]) expect(none).toMatch(new RegExp(`<a data-chip-link="${id}" class="[^"]*" href="/places\\?map=us&amp;bucket=states&amp;who=${id}">`));
+    for (const id of [4, 9, 12]) expect(none).toMatch(new RegExp(`<a data-chip-link="${id}" class="[^"]*" href="/travel\\?map=us&amp;who=${id}">`));
     expect(none).not.toMatch(/aria-current|data-focused/);
     expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">3 · 0 · 1<\/span><span data-counts="9" class="sr-only">3 of 195 countries · 0 of 51 states · 1 of 63 parks<\/span>/);
     // Rendered with members only (PL1's call), it defaults to World, Countries, Everyone.
     const bare = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS }));
-    expect(bare).toContain('href="/places?map=world&amp;bucket=countries&amp;who=4"');
+    expect(bare).toContain('href="/travel?map=world&amp;who=4"');
   });
 
   it('PL1a-W6: the colour select sits over the swatch only, beside the link and never inside it', () => {
@@ -190,24 +190,26 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
 
   it('PL1a-W7: the World/US switch and the bucket tabs carry who, and are PL1\'s without it', () => {
     const sw = renderToStaticMarkup(createElement(PlacesMapSwitch, { map: 'world', bucket: 'states', who: 9 }));
-    expect(sw).toMatch(/data-map-link="world" aria-current="page"[^>]*href="\/places\?map=world&amp;bucket=states&amp;who=9"/);
-    expect(sw).toMatch(/data-map-link="us" class="[^"]*" href="\/places\?map=us&amp;bucket=states&amp;who=9"/);
+    expect(sw).toMatch(/data-map-link="world" aria-current="page"[^>]*href="\/travel\?map=world&amp;who=9"/);
+    expect(sw).toMatch(/data-map-link="us" class="[^"]*" href="\/travel\?map=us&amp;who=9"/);
     const tabs = renderToStaticMarkup(createElement(PlacesBucketTabs, { map: 'us', bucket: 'parks', who: 9 }));
     const hrefs = [...tabs.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
     expect(hrefs).toHaveLength(3);
     expect(hrefs.every((h) => h.endsWith('&amp;who=9'))).toBe(true);
     const plain = renderToStaticMarkup(createElement('div', null, createElement(PlacesMapSwitch, { map: 'us', bucket: 'parks' }), createElement(PlacesBucketTabs, { map: 'us', bucket: 'parks' })));
-    expect(plain).toMatch(/data-map-link="us" aria-current="page"[^>]*href="\/places\?map=us&amp;bucket=parks"/);
-    expect(plain).toMatch(/data-map-link="world" class="[^"]*" href="\/places\?map=world&amp;bucket=parks"/);
-    expect(plain).toMatch(/data-bucket-link="parks" aria-current="page"[^>]*href="\/places\?map=us&amp;bucket=parks"/);
-    expect(plain).toMatch(/data-bucket-link="countries" class="[^"]*" href="\/places\?map=us&amp;bucket=countries"/);
+    expect(plain).toMatch(/data-map-link="us" aria-current="page"[^>]*href="\/travel\?map=us"/);
+    expect(plain).toMatch(/data-map-link="world" class="[^"]*" href="\/travel\?map=world"/);
+    expect(plain).toMatch(/data-bucket-link="parks" aria-current="page"[^>]*href="\/travel\?map=us"/);
+    expect(plain).toMatch(/data-bucket-link="countries" class="[^"]*" href="\/travel\?map=us"/);
     expect(plain).not.toContain('who=');
   });
 
   it('PL1a-W8: the places sources keep the server boundary, count nothing in the wrong place, and keep the ramp in one module', () => {
-    const page = read('app/places/page.tsx');
-    expect(page).toContain('resolvePlacesParams(await searchParams)');
-    expect(page).toContain('resolveWho(');
+    // TV1b: the map's page is /travel; its parameters resolve through lib/travel/travelPage.ts, whose `who` IS resolveWho.
+    const page = read('app/travel/page.tsx');
+    expect(page).toContain('resolveTravelParams(params, today)');
+    expect(page).toContain('resolveTravelWho(');
+    expect(read('lib/travel/travelPage.ts')).toContain('return resolveWho(params, memberIds);');
     const isClient = (src: string) => /^\s*['"]use client['"]/.test(strip(src));
     expect(isClient(page)).toBe(false);
     const map = read('components/PlacesMap.tsx');
@@ -217,7 +219,7 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
     for (const f of ['lib/places/fill.ts', 'components/PlacesMembers.tsx', 'components/PlacesTabs.tsx']) {
       expect(read(f)).not.toMatch(/mapWorld|mapUs/);
     }
-    const changed = ['app/places/page.tsx', 'components/PlacesMap.tsx', 'components/PlacesMembers.tsx', 'components/PlacesTabs.tsx', 'lib/places/params.ts', 'lib/places/fill.ts'];
+    const changed = ['app/travel/page.tsx', 'lib/travel/travelMap.ts', 'lib/travel/travelPage.ts', 'components/PlacesMap.tsx', 'components/PlacesMembers.tsx', 'components/PlacesTabs.tsx', 'lib/places/params.ts', 'lib/places/fill.ts'];
     expect(changed.flatMap((f) => scanProblems(f, read(f)))).toEqual([]);
     // Every ramp class in the places sources (tests excluded) is in fill.ts (SPEC.md A0).
     const files: string[] = [];
@@ -228,10 +230,11 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
         else if (/\.(ts|tsx)$/.test(e.name) && !/\.test\.ts$/.test(e.name)) files.push(relative(WEB, p));
       }
     };
-    scan(join(WEB, 'app/places'));
+    scan(join(WEB, 'app/travel'));
+    scan(join(WEB, 'lib/travel'));
     scan(join(WEB, 'lib/places'));
     for (const f of readdirSync(join(WEB, 'components'))) if (/^Places[A-Za-z]*\.tsx$/.test(f)) files.push(`components/${f}`);
-    expect(files).toEqual(expect.arrayContaining(['lib/places/fill.ts', 'components/PlacesMap.tsx', 'app/places/page.tsx']));
+    expect(files).toEqual(expect.arrayContaining(['lib/places/fill.ts', 'components/PlacesMap.tsx', 'app/travel/page.tsx']));
     expect(files.flatMap((f) => slateProblems(f, read(f)))).toEqual([]);
     expect(read('lib/places/fill.ts')).toContain("'fill-slate-700'");
     // The scans are not vacuous.

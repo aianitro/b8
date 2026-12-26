@@ -55,8 +55,20 @@ const nextConfig: NextConfig = {
   // The balances page was folded into the accounts page (its tabs, cards and per-account balances
   // all live there now). Permanent, because nothing will be served at /balances again; Next carries
   // the query string across, so `?landscape=capital` still opens the Capital tab.
+  //
+  // TV1b (SPEC-TV1b.md Q7, owner decision D10): Trips and Places became the one Travel page. Their old addresses redirect
+  // there, TEMPORARILY (307, never cached by a browser, so a later change of mind is not stuck in anyone's cache), and Next
+  // carries the query string across, so `/places?who=3&map=us` keeps its focus and `/trips?tab=past` its tab. `/trips/:id`
+  // takes any id text: a non-numeric one then answers 404 on the new page, as it did on the old. The old Nights & Miles
+  // tab links (`/travel?tab=balances`…) are NOT here: only a single, exactly spelled `tab` may redirect, and a `has`
+  // rule here would match a repeated one by its last value, so `app/travel/page.tsx` decides that one itself.
   async redirects() {
-    return [{ source: '/balances', destination: '/accounts', permanent: true }];
+    return [
+      { source: '/balances', destination: '/accounts', permanent: true },
+      { source: '/trips', destination: '/travel', permanent: false },
+      { source: '/trips/:id', destination: '/travel/:id', permanent: false },
+      { source: '/places', destination: '/travel', permanent: false },
+    ];
   },
 
   /**

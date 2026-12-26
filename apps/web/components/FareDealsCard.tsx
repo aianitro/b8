@@ -7,8 +7,8 @@ import { fareDealPhrase, formatFarePrice, type FareAlertDeal } from '@b8/contrac
  * for that search, or rated low by the source.
  *
  * Amber and one line, in the style of `LoyaltyFindingsCard`: the newest open deal as
- * `{place}: {price}, {phrase}`, how many others there are, and a link to /places, where each watched plan
- * shows its fare and its history. The detail is in-app only; the push that brought the reader here
+ * `{place}: {price}, {phrase}`, how many others there are, and a link to the Travel page (TV1b; it was the
+ * Places page), where each watched upcoming item shows its fare. The detail is in-app only; the push that brought the reader here
  * carries none of it.
  *
  * Silent when nothing is open. It reads nothing itself: the deals come from `loadFareDealAlerts`, loaded
@@ -30,7 +30,7 @@ export default function FareDealsCard({ deals }: { deals: FareAlertDeal[] }) {
           </p>
         </div>
         <Link
-          href="/places"
+          href="/travel"
           className="shrink-0 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors"
         >
           Open

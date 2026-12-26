@@ -1,0 +1,333 @@
+// Travel (TV1b) — the pure rules of the one Travel page: what its URL means, how the two lists are ordered and grouped,
+// whom the `who` focus keeps, the roll-up's words, the request bodies the item form sends and which controls an item
+// offers (plan/tasks/TV1-travel-unify/SPEC-TV1b.md Q1, Q4, Q5, Q8, Q10, Q11). No clock, no request, no SQL and no money
+// arithmetic: "today" is always the 'YYYY-MM-DD' text the page read from Postgres's CURRENT_DATE, and every figure the page
+// shows is the store's text, formatted where it is drawn.
+//
+// A PAGE HAS NOBODY TO REFUSE A BAD PARAMETER TO. Every resolver below falls back to its default for an absent, empty,
+// repeated or unknown value and never throws, so `/travel?tab=garbage` is the Upcoming list, not an error page.
+//
+// THE LEGACY `tab` VALUES. Nights & Miles used `?tab=balances|trips|certificates|inbox` on `/travel` before it moved to
+// `/travel/miles`. Those four exact lower-case words, as the ONLY `tab` in the URL, send the visitor on to Nights & Miles
+// with every other parameter kept (`legacyMilesTarget`); a repeated `tab` or any other spelling is the Travel page. The
+// two vocabularies therefore never meet: `upcoming` and `past` are never loyalty tabs, and `trips` never a Travel tab.
+
+import {
+  TRIP_YEAR_MAX,
+  TRIP_YEAR_MIN,
+  compareTripItemPlaces,
+  type TripDetail,
+  type TripItemPlaceKey,
+  type TripPrecision,
+  type TripSummary,
+  type TripTab,
+} from '@b8/contracts/trips';
+import { PLACE_MAP_VIEWS, type PlaceMapView } from '@b8/contracts/places';
+import { tripHasEnded } from '@b8/contracts/placePlans';
+import { defaultRollupYear } from '@/lib/domain/trips';
+import { placesHref, resolveWho } from '@/lib/places/params';
+
+export type TravelSearchParams = Record<string, string | string[] | undefined>;
+
+/** What `/travel`'s URL asks for, every value already resolved to a known one. */
+export interface TravelView {
+  tab: TripTab;
+  map: PlaceMapView;
+  /** The roll-up year, 2000 to 2100. */
+  year: number;
+}
+
+/** The four `tab` values Nights & Miles used on `/travel`, which now redirect to `/travel/miles`. */
+export const LEGACY_MILES_TABS = ['balances', 'trips', 'certificates', 'inbox'] as const;
+
+/** A single, exactly spelled value of `key`, or undefined (absent, empty or repeated). */
+function single(params: TravelSearchParams | undefined, key: string): string | undefined {
+  const v = params?.[key];
+  return typeof v === 'string' && v !== '' ? v : undefined;
+}
+
+/** The roll-up year of a URL: four digits, 2000 to 2100, else the default (the year after today's). */
+export function resolveTravelYear(raw: string | undefined, today: string): number {
+  if (raw !== undefined && /^[0-9]{4}$/.test(raw)) {
+    const y = Number(raw);
+    if (y >= TRIP_YEAR_MIN && y <= TRIP_YEAR_MAX) return y;
+  }
+  return defaultRollupYear(today);
+}
+
+/** The view a URL asks for (Q1). `bucket` and anything else unknown are ignored; nothing throws. */
+export function resolveTravelParams(params: TravelSearchParams | undefined, today: string): TravelView {
+  const tab: TripTab = single(params, 'tab') === 'past' ? 'past' : 'upcoming';
+  const asked = single(params, 'map');
+  const map = PLACE_MAP_VIEWS.find((v) => v === asked) ?? 'world';
+  return { tab, map, year: resolveTravelYear(single(params, 'year'), today) };
+}
+
+/** The focused member: a single path-id shaped decimal naming a current member, else `null` (Everyone). */
+export function resolveTravelWho(params: TravelSearchParams | undefined, memberIds: readonly number[]): number | null {
+  return resolveWho(params, memberIds);
+}
+
+/**
+ * Where a legacy Nights & Miles URL goes, or `null` when the URL is the Travel page's own. Only a SINGLE `tab` whose value
+ * is exactly one of `LEGACY_MILES_TABS` redirects. The query is rebuilt from the parsed parameters in the order they
+ * arrived (a repeated key keeps its values in order); the path is relative, never an absolute host.
+ */
+export function legacyMilesTarget(params: TravelSearchParams | undefined): string | null {
+  const tab = params?.tab;
+  if (typeof tab !== 'string' || !(LEGACY_MILES_TABS as readonly string[]).includes(tab)) return null;
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(params ?? {})) {
+    if (value === undefined) continue;
+    for (const v of Array.isArray(value) ? value : [value]) parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(v)}`);
+  }
+  return `/travel/miles?${parts.join('&')}`;
+}
+
+/**
+ * The Travel page's URL for a view: map, tab, the year when given, `who` last. It IS `placesHref`, which the map switch and
+ * the member chips already call, so the tabs, the switch and the chips cannot disagree about the URL.
+ */
+export function travelHref(view: { map: PlaceMapView; tab: TripTab; who?: number | null; year?: number }): string {
+  return placesHref(view);
+}
+
+// ─── The two lists ───────────────────────────────────────────────────────────────────────────
+
+/** What the Past order reads of an item. */
+export interface PastOrderKey {
+  id: number;
+  periodStart: string | null;
+  periodEnd: string | null;
+}
+
+/**
+ * The Past order of the PAGE (Q4, TV1a N1): the period's START day descending, then its END day descending, then id
+ * descending; undated items after every dated one, id descending. Ordering by start ranks a converted visit of this year
+ * (a year period ends on 31 December) as 1 January of its year, among that year's trips by when they began, instead of
+ * above every trip that ended this year. 'YYYY-MM-DD' text compares as the calendar does. The API's own order is unchanged.
+ */
+export function comparePastItems(a: PastOrderKey, b: PastOrderKey): number {
+  if (a.periodStart === null || b.periodStart === null) {
+    if (a.periodStart !== null) return -1;
+    if (b.periodStart !== null) return 1;
+    return b.id - a.id;
+  }
+  if (a.periodStart !== b.periodStart) return a.periodStart < b.periodStart ? 1 : -1;
+  const ae = a.periodEnd ?? '';
+  const be = b.periodEnd ?? '';
+  if (ae !== be) return ae < be ? 1 : -1;
+  return b.id - a.id;
+}
+
+/** One tab's rows as the page draws them: the dated rows, then (Past only) the "Date unknown" group. */
+export interface TravelListGroups<T> {
+  dated: T[];
+  /** The undated items; always empty on Upcoming. The "Date unknown" heading is drawn exactly when this is not empty. */
+  undated: T[];
+}
+
+/**
+ * The page's grouping of a tab's already fetched items. Upcoming keeps the API order (soonest first; pending "Did you
+ * go?" items, whose dates are past, lead it) and has no undated group: an undated item is never upcoming. Past is
+ * re-ordered by `comparePastItems` and split into the dated rows and the undated group. Never drops a row.
+ */
+export function groupForTab<T extends PastOrderKey>(tab: TripTab, items: readonly T[]): TravelListGroups<T> {
+  if (tab === 'upcoming') return { dated: [...items], undated: [] };
+  const sorted = [...items].sort(comparePastItems);
+  const dated: T[] = [];
+  const undated: T[] = [];
+  for (const t of sorted) (t.periodStart === null ? undated : dated).push(t);
+  return { dated, undated };
+}
+
+/**
+ * The items the `who` focus keeps (Q8): every item for Everyone (`null`), including one with no members; otherwise only the
+ * items that list `who` among their members, order kept. The roll-up is never passed through this: a budget is the household's.
+ */
+export function itemsForWho<T extends { memberIds: readonly number[] }>(items: readonly T[], who: number | null): T[] {
+  const out: T[] = [];
+  for (const t of items) if (who === null || t.memberIds.includes(who)) out.push(t);
+  return out;
+}
+
+/** Whether a row draws its money block (Q3): only with a budget, a planned line or a linked charge. */
+export function showsMoney(t: Pick<TripSummary, 'budget' | 'lineCount' | 'chargeCount'>): boolean {
+  return t.budget !== null || t.lineCount > 0 || t.chargeCount > 0;
+}
+
+// ─── The roll-up's words (Q5) ────────────────────────────────────────────────────────────────
+
+/** "Planned (1 item)", "Planned (2 items)", "Planned (0 items)". */
+export function rollupCountLabel(count: number): string {
+  return `Planned (${count} item${count === 1 ? '' : 's'})`;
+}
+
+export const ROLLUP_FOOTNOTE =
+  'An item counts in the year it starts, with its budget when it has one, otherwise its planned items. An item with no date is never counted.';
+
+/** A roll-up year link: the tab is kept and nothing else is added. */
+export function rollupYearHref(tab: TripTab, year: number): string {
+  return `/travel?tab=${tab}&year=${year}`;
+}
+
+// ─── Which controls an item offers (Q10) ─────────────────────────────────────────────────────
+
+/** What the control rules read of an item. */
+export interface ItemControlInput {
+  periodEnd: string | null;
+  went: boolean;
+  needsConfirm: boolean;
+}
+
+/**
+ * Whether the edit form offers "We already went": when `went` is already true (so it can be unticked), or when the item is
+ * dated, its period has not ended on `today` (the end day itself has not ended), and it is not pending a "Did you go?"
+ * answer. Hidden for undated, ended and pending items.
+ */
+export function offersAlreadyWent(item: ItemControlInput, today: string): boolean {
+  if (item.went) return true;
+  if (item.needsConfirm || item.periodEnd === null) return false;
+  return !tripHasEnded(item.periodEnd, today);
+}
+
+/** Whether the form offers "No date": never on a pending item, which the server refuses to undate (400). */
+export function offersNoDate(item: Pick<ItemControlInput, 'needsConfirm'> | null): boolean {
+  return item === null || !item.needsConfirm;
+}
+
+// ─── Request bodies (Q10, Q11) ───────────────────────────────────────────────────────────────
+
+/** The item form's state. Text fields as typed; the period is used only when `dated`. */
+export interface TravelItemFormValue {
+  name: string;
+  note: string;
+  /** As typed; blank is no budget. */
+  budget: string;
+  dated: boolean;
+  precision: TripPrecision;
+  start: string;
+  /** Blank is a one-unit period: the end is the start. */
+  end: string;
+  places: TripItemPlaceKey[];
+  memberIds: number[];
+  went: boolean;
+}
+
+/** The answer "Yes" to "Did you go?": exactly this body, nothing else, so nothing but the answer can change. */
+export const YES_BODY: { went: true } = { went: true };
+
+/** A blank (or only spaces) budget is `null`, anything else as typed; the server checks and stores it. */
+function budgetText(text: string): string | null {
+  const t = text.trim();
+  return t === '' ? null : t;
+}
+
+/** A place as the request carries it: `name` only on a typed place. */
+function placeForRequest(p: TripItemPlaceKey): TripItemPlaceKey {
+  return p.name === undefined ? { kind: p.kind, code: p.code } : { kind: p.kind, code: p.code, name: p.name };
+}
+
+const placeKey = (p: TripItemPlaceKey) => `${p.kind}\u0000${p.code}\u0000${p.name === undefined ? '' : p.name.trim().toLowerCase()}`;
+
+/** Whether two place lists name the same places, whatever their order. */
+export function samePlaces(a: readonly TripItemPlaceKey[], b: readonly TripItemPlaceKey[]): boolean {
+  if (a.length !== b.length) return false;
+  const x = [...a].sort(compareTripItemPlaces).map(placeKey);
+  const y = [...b].sort(compareTripItemPlaces).map(placeKey);
+  return x.every((k, i) => k === y[i]);
+}
+
+/** Whether two member lists name the same members, whatever their order. */
+export function sameMembers(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  const x = [...a].sort((m, n) => m - n);
+  const y = [...b].sort((m, n) => m - n);
+  return x.every((id, i) => id === y[i]);
+}
+
+/** `POST /api/v1/trips`. No date sends no period key at all; a date sends precision, start and end together. */
+export function createItemBody(v: TravelItemFormValue): Record<string, unknown> {
+  const body: Record<string, unknown> = { name: v.name };
+  if (v.note.trim() !== '') body.note = v.note;
+  const budget = budgetText(v.budget);
+  if (budget !== null) body.budget = budget;
+  if (v.dated) {
+    body.precision = v.precision;
+    body.start = v.start;
+    body.end = v.end === '' ? v.start : v.end;
+  }
+  if (v.places.length > 0) body.places = v.places.map(placeForRequest);
+  if (v.memberIds.length > 0) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
+  if (v.went) body.went = true;
+  return body;
+}
+
+/**
+ * `PATCH /api/v1/trips/[id]`: only what changed against the stored item. Clearing the date sends precision, start and end
+ * all `null` together; a changed date sends all three. `places` and `memberIds` go as whole lists only when they changed
+ * (the route replaces them wholesale, so an unchanged list is left out rather than overwriting a newer one); an emptied
+ * list is `[]`. A blank budget clears a stored one and is omitted otherwise. `went` only when it changed. Never
+ * `needsConfirm`. An empty object means nothing changed.
+ */
+export function editItemBody(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 'precision' | 'start' | 'end' | 'places' | 'memberIds' | 'went'>, v: TravelItemFormValue): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (v.name !== item.name) body.name = v.name;
+  if (v.note !== (item.note ?? '')) body.note = v.note;
+  const budget = budgetText(v.budget);
+  if (budget !== item.budget) body.budget = budget;
+  if (!v.dated) {
+    if (item.precision !== null) {
+      body.precision = null;
+      body.start = null;
+      body.end = null;
+    }
+  } else {
+    const end = v.end === '' ? v.start : v.end;
+    if (v.precision !== item.precision || v.start !== item.start || end !== item.end) {
+      body.precision = v.precision;
+      body.start = v.start;
+      body.end = end;
+    }
+  }
+  if (!samePlaces(v.places, item.places)) body.places = v.places.map(placeForRequest);
+  if (!sameMembers(v.memberIds, item.memberIds)) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
+  if (v.went !== item.went) body.went = v.went;
+  return body;
+}
+
+/** The form's starting state for an item (Edit), or for a new one (Add, a month with nothing typed). */
+export function formValueOf(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 'precision' | 'start' | 'end' | 'places' | 'memberIds' | 'went'> | null): TravelItemFormValue {
+  if (item === null) {
+    return { name: '', note: '', budget: '', dated: true, precision: 'month', start: '', end: '', places: [], memberIds: [], went: false };
+  }
+  return {
+    name: item.name,
+    note: item.note ?? '',
+    budget: item.budget ?? '',
+    dated: item.precision !== null,
+    precision: item.precision ?? 'month',
+    start: item.start ?? '',
+    // A one-unit month or year starts with a blank end (its field is hidden), so changing the start moves the end
+    // with it instead of turning the item into a span (TV1b G3 N1). A day item keeps its visible "To" value.
+    end: item.end === null || (item.precision !== 'day' && item.end === item.start) ? '' : item.end,
+    places: item.places.map(placeForRequest),
+    memberIds: [...item.memberIds],
+    went: item.went,
+  };
+}
+
+/** The one sentence shown when an item has places and nobody who went: it is on no map until someone is picked. */
+export const NO_MEMBER_NOTE = 'This will not show on the map until you pick someone who went.';
+
+// ─── The read-only fare line (Q9a) ───────────────────────────────────────────────────────────
+
+/**
+ * The age of a fare in the old fare line's words: "today", "1 day ago", "N days ago". Written here rather than imported
+ * from the old fare line's client module, whose exports a server component cannot call; the unit test holds the two
+ * equal for every age, so the words cannot drift.
+ */
+export function fareAgeWords(days: number): string {
+  if (days <= 0) return 'today';
+  return days === 1 ? '1 day ago' : `${days} days ago`;
+}

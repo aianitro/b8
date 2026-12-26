@@ -43,6 +43,11 @@
 //
 // TOOLTIPS (owner 2026-12-24). `pinTips` says what each row's tooltip reads; the zoom wrapper gets that
 // as data and shows it on hover or tap, so the pins' own markup is unchanged.
+//
+// TRAVEL ITEMS (TV1b, SPEC-TV1b.md Q17). The Travel page passes `facts`, the derived travel map, and `visits` built from
+// its visited facts (`lib/travel/travelMap.ts`). With `facts` the hollow pins and the tooltips come from those facts
+// instead of from place plans: a planned fact draws a hollow pin unless the same member visited the same place, and a
+// tooltip line reads the item's period label. Without `facts` every line below behaves exactly as before.
 
 import { Fragment } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
@@ -55,6 +60,8 @@ import { pinTips } from '@/lib/places/pinTips';
 import type { PlacePlan } from '@b8/contracts/placePlans';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
+import type { TravelMapFact } from '@b8/contracts/travel';
+import { travelHollowPins, travelPinTips } from '@/lib/travel/travelMap';
 
 // Browser pins (owner 2026-12-16): outside the installed app each pin is a teardrop, `PIN_PX` wide and
 // `PIN_GLYPH_H` tall, lifted by half its height so the tip, not the middle, sits on the place. A
@@ -68,12 +75,14 @@ const PIN_GLYPH_H = 22;
 const PIN_GLYPH_PATH = 'M12 1C5.9 1 1 5.9 1 12c0 8.3 9.6 17.6 10.3 18.3a1 1 0 0 0 1.4 0C13.4 29.6 23 20.3 23 12 23 5.9 18.1 1 12 1z';
 const PIN_TREE_PATH = 'M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z';
 
-export default function PlacesMap({ view, members, visits, who = null, plans = [] }: {
+export default function PlacesMap({ view, members, visits, who = null, plans = [], facts }: {
   view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null; plans?: readonly PlacePlan[];
+  /** TV1b: the travel map's facts; when given, they decide the hollow pins and the tooltips instead of `plans`. */
+  facts?: readonly TravelMapFact[];
 }) {
   const geo = view === 'us' ? mapUs : mapWorld;
   const fill = mapFill(view, members, visits, who);
-  const rows = layoutPlanPins(geo, fill.shown, hollowPins(plans, visits, who));
+  const rows = layoutPlanPins(geo, fill.shown, facts === undefined ? hollowPins(plans, visits, who) : travelHollowPins(facts, who));
   const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));
   const far = view === 'us' ? farParksVisited(fill.shown) : [];
@@ -81,7 +90,7 @@ export default function PlacesMap({ view, members, visits, who = null, plans = [
   const focusHex = (PIN_PALETTE.find((c) => c.key === focused?.pinColor) ?? PIN_PALETTE[0]).hex;
   return (
     <figure className="mb-4">
-      <PlacesMapZoom key={view} tips={pinTips(rows, members, visits, plans)}>
+      <PlacesMapZoom key={view} tips={facts === undefined ? pinTips(rows, members, visits, plans) : travelPinTips(rows, members, facts)}>
       <div data-map={view} role="img" aria-label={fill.label} data-who={who === null ? 'all' : String(who)}
         className="relative overflow-hidden rounded-xl border border-gray-200">
         <div data-zoom-layer="" className="relative origin-top-left">

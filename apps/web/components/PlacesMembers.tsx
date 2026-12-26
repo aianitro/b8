@@ -34,6 +34,9 @@ import { placesRequest } from '@/lib/places/client';
 interface ChipView {
   map: PlaceMapView;
   bucket: PlaceBucketKey;
+  /** TV1b: the Travel page's open tab and roll-up year, kept by the chip's link. */
+  tab?: 'upcoming' | 'past';
+  year?: number;
   /** The focused member's id, already resolved by the page, or `null` for Everyone. */
   who: number | null;
 }
@@ -82,7 +85,7 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
       </span>
       <Link data-chip-link={member.id} aria-current={focused ? 'true' : undefined}
         className="flex min-h-11 min-w-0 items-center gap-1.5 self-stretch sm:min-h-0 sm:pl-1.5"
-        href={placesHref({ map: view.map, bucket: view.bucket, who: focused ? null : member.id })}>
+        href={placesHref({ map: view.map, bucket: view.bucket, tab: view.tab, year: view.year, who: focused ? null : member.id })}>
         <span className="min-w-0 max-w-[8rem] truncate text-sm font-medium text-gray-900">{member.displayName}</span>
         <span aria-hidden="true" className="whitespace-nowrap text-xs tabular-nums text-gray-500">
           {member.counts.countries} · {member.counts.states} · {member.counts.parks}
@@ -94,7 +97,9 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
   );
 }
 
-export default function PlacesMembers({ members, map = 'world', bucket = 'countries', who = null }: { members: PlaceMember[]; map?: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null }) {
+export default function PlacesMembers({ members, map = 'world', bucket = 'countries', who = null, tab, year }: {
+  members: PlaceMember[]; map?: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'past'; year?: number;
+}) {
   const [error, setError] = useState<string | null>(null);
   if (members.length === 0) {
     return <p className="mb-4 text-sm text-gray-400">No household members yet. Add a member on Nights &amp; Miles, then come back to mark places.</p>;
@@ -102,7 +107,7 @@ export default function PlacesMembers({ members, map = 'world', bucket = 'countr
   return (
     <div className="mb-4">
       <ul aria-label="Household members, with countries, states and parks visited" className="flex flex-wrap gap-2">
-        {members.map((m) => <MemberChip key={m.id} member={m} members={members} view={{ map, bucket, who }} onError={setError} />)}
+        {members.map((m) => <MemberChip key={m.id} member={m} members={members} view={{ map, bucket, who, tab, year }} onError={setError} />)}
       </ul>
       <p className="mt-1 text-xs text-gray-400">Counts are countries · states · parks. Tap a name to show only their places, and the dot to change its colour.</p>
       {error ? <p className="mt-1 text-red-500 text-sm">{error}</p> : null}

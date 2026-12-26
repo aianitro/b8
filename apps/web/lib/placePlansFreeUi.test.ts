@@ -154,7 +154,8 @@ describe('free-form place plans UI (PL2a-UI1 to UI6)', () => {
       expect(read(f), f).not.toMatch(/mapWorld|mapUs/);
       for (const m of code.matchAll(/\.length\b(?!\s*(?:===\s*0|>\s*0|\?))/g)) expect(`${f}: .length at ${m.index}`).toBe('no .length shown as a figure');
     }
-    expect(strip(read('app/places/page.tsx'))).not.toMatch(/Date\.now/);
+    // TV1b: the map's page is /travel.
+    expect(strip(read('app/travel/page.tsx'))).not.toMatch(/Date\.now/);
   });
 
   it('PL2a-UI6: with no free-form plan the Planned section renders byte-identically to PL2', () => {

@@ -285,7 +285,8 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
     const html = renderToStaticMarkup(createElement(FareDealsCard, { deals }));
     expect(text(html)).toContain('Kyoto, Japan: $450, below your target price');
     expect(text(html)).toContain('And 1 more.');
-    expect(html).toMatch(/<a [^>]*href="\/places"[^>]*>Open<\/a>/);
+    // TV1b: the Places page became the Travel page; the card links there.
+    expect(html).toMatch(/<a [^>]*href="\/travel"[^>]*>Open<\/a>/);
     expect(text(renderToStaticMarkup(createElement(FareDealsCard, { deals: deals.slice(0, 1) })))).not.toContain('more');
     const src = read('components/FareDealsCard.tsx');
     for (const banned of ['api_key', 'process.env', 'innerHTML', 'fetch']) expect(src).not.toContain(banned);
@@ -299,12 +300,14 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
       expect(code).not.toMatch(/\{[^{}]*\.length\s*\}/);
       expect(code).not.toMatch(/from '@\/lib\/fares\/serpApi'|from '@\/lib\/fareWatch'|serpApi'|fareWatch'/);
     }
-    for (const page of ['app/places/page.tsx', 'app/dashboard/page.tsx']) {
+    // TV1b: /places became /travel; the item page carries the read-only fare line.
+    for (const page of ['app/travel/page.tsx', 'app/travel/[id]/page.tsx', 'app/dashboard/page.tsx']) {
       const src = read(page);
       expect(src.trimStart().startsWith("'use client'")).toBe(false);
       expect(src).not.toMatch(/^['"]use client['"]/m);
     }
-    expect(strip(read('app/places/page.tsx'))).not.toMatch(/Date\.now|new Date\(/);
+    expect(strip(read('app/travel/page.tsx'))).not.toMatch(/Date\.now|new Date\(/);
+    expect(strip(read('app/travel/[id]/page.tsx'))).not.toMatch(/Date\.now|new Date\(/);
     const dash = read('app/dashboard/page.tsx');
     expect(dash).toContain("import FareDealsCard from '@/components/FareDealsCard';");
     expect(dash).toContain("import { loadFareDealAlerts } from '@/lib/fareWatchStore';");
@@ -317,9 +320,11 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
     expect(dash).not.toContain('loadFareDealAlerts().catch(() => [])');
     expect(dash).toContain("import { createLogger } from '@/lib/logger';");
     expect(dash).toMatch(/loadFareDealAlerts\(\)\.catch\(\(failure: unknown\) => \{\s*createLogger\('dashboard'\)\.error\('fare deals load failed', \{ error: failure instanceof Error \? failure\.name : typeof failure \}\);\s*return \[\];\s*\}\)/);
-    // The page loads the fare data through the store and hands it to the Planned section.
-    const places = read('app/places/page.tsx');
-    expect(places).toContain("import { loadFareSettings, loadFareSummaries } from '@/lib/fareWatchStore';");
-    expect(places).toContain('fares={fares}');
+    // The page loads the fare settings through the store and hands them to the home-airports control. (TV1b: the
+    // per-plan summaries no longer go to a Planned section, which is gone; an upcoming item's page reads its own.)
+    const travel = read('app/travel/page.tsx');
+    expect(travel).toContain("import { loadFareSettings } from '@/lib/fareWatchStore';");
+    expect(travel).toContain('<FareHomeAirports settings={fares} />');
+    expect(read('app/travel/[id]/page.tsx')).toContain("import { loadTripFareSummary } from '@/lib/fareWatchStore';");
   });
 });

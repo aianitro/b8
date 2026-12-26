@@ -82,6 +82,14 @@
 // "screenshot"`) against the due list instead of a section heading, H19 no longer looks for elite
 // progress on the page (its route is still checked), and H22 finds the finding's phrase on the row of
 // the Balances table and no section heading.
+// TV1b moved Nights & Miles to /travel/miles, unchanged, and made /travel the one Travel page (trips,
+// planned visits and visited places as travel items, with the map). Every loyalty step (H11 to H25) now
+// requests /travel/miles with the same assertions; H26 and H27 request /travel, /travel?tab=past and
+// /travel/<id> where they requested /trips; H1 and H2 classify and fetch the three Travel pages. TV1b
+// added H28 (the redirect table: /trips, /trips/<id>, /places and the four old Nights & Miles tab values
+// on /travel answer 307 with a relative Location keeping the query exactly; nine URLs, a repeated and a
+// differently spelled tab among them, answer 200 with none; Bookings on /travel/miles?tab=trips; the
+// Nights & Miles button and a seeded item's filled pin on /travel), so the final line is now `OK H1-H28`.
 //
 // THE MAILBOX VARIABLES. The dev server never inherits a `LOYALTY_IMAP_` variable from the shell that
 // runs this script: every one is removed from its environment, and five are then set to fabricated
@@ -175,11 +183,11 @@ const PAGES = {
   'app/rules/page.tsx': { cls: 'text-bearing', url: () => '/rules' },
   'app/sandbox/page.tsx': { cls: 'numeric-only', url: () => '/sandbox' },
   'app/transactions/page.tsx': { cls: 'text-bearing', url: () => '/transactions' },
+  // TV1b: Nights & Miles moved to /travel/miles unchanged; /travel is the one Travel page (it replaced
+  // /trips and /places, whose pages are gone and whose URLs redirect there, H28), /travel/<id> an item.
+  'app/travel/miles/page.tsx': { cls: 'numeric-only', url: () => '/travel/miles' },
   'app/travel/page.tsx': { cls: 'numeric-only', url: () => '/travel' },
-  'app/trips/page.tsx': { cls: 'numeric-only', url: () => '/trips' },
-  'app/trips/[id]/page.tsx': { cls: 'text-bearing', url: (w) => `/trips/${w.trip}` },
-  // PL1: visits and pin colours only; reads no ledger row.
-  'app/places/page.tsx': { cls: 'no-transaction-data', url: () => '/places' },
+  'app/travel/[id]/page.tsx': { cls: 'text-bearing', url: (w) => `/travel/${w.trip}` },
 };
 
 /** The pages H3 and H4 expect the held row's label on. */
@@ -490,7 +498,7 @@ try {
     INSERT INTO loyalty_observations (membership_id, as_of, balance, unit, source)
       VALUES ((SELECT max(id) FROM loyalty_memberships), CURRENT_DATE, 1200, 'points', 'typed');`);
   for (const [who, token] of [['owner', w.owner], ['second user', w.two]]) {
-    const page = await get('/travel', token);
+    const page = await get('/travel/miles', token);
     check('H11', page.status === 200, `/travel as the ${who} answered ${page.status}`);
     check('H11', page.text.includes('Nights & Miles') || page.text.includes('Nights &amp; Miles'), `/travel as the ${who} lacks its label`);
     check('H11', page.text.includes('9876'), `/travel as the ${who} lacks the masked suffix`);
@@ -546,7 +554,7 @@ try {
   }
   /** The three surfaces as `token` sees them, the HTML with its comments removed. */
   async function surfaces(token, who) {
-    const travel = await get('/travel', token);
+    const travel = await get('/travel/miles', token);
     const account = await get(`/accounts/${w.card}`, token);
     const api = await get('/api/v1/loyalty', token);
     check('H12', travel.status === 200 && account.status === 200 && api.status === 200, `a surface failed for the ${who}`);
@@ -573,7 +581,7 @@ try {
   await patchMembership({ cardAccountId: w.card });
   for (const s of await both(2)) {
     check('H12', s.m.feeWatch?.state === 'no_fee_seen' && s.m.feeWatch?.feeDate === null, `step 2: a held fee counted for the ${s.who}: ${JSON.stringify(s.m.feeWatch)}`);
-    for (const [where, text] of [['/travel', s.travel], ['/api/v1/loyalty', s.apiText]]) {
+    for (const [where, text] of [['/travel/miles', s.travel], ['/api/v1/loyalty', s.apiText]]) {
       check('H12', !holds(text, 'ZQ42B ANNUAL') && !text.includes(FEE_AMOUNT), `step 2: ${where} holds the held fee's name or amount (${s.who})`);
     }
     if (s.who === 'owner') check('H12', !holds(s.account, 'ZQ42B ANNUAL'), 'step 2: the recipient sees the held fee row by name');
@@ -587,7 +595,7 @@ try {
   const expectedBy = day(40);
   for (const s of await both(3)) {
     check('H12', JSON.stringify(s.m.feeWatch) === JSON.stringify({ feeDate, expectedBy, state: 'awaiting' }), `step 3: ${JSON.stringify(s.m.feeWatch)} (${s.who})`);
-    for (const [where, html] of [['/travel', s.travel], [`/accounts/${w.card}`, s.account]]) {
+    for (const [where, html] of [['/travel/miles', s.travel], [`/accounts/${w.card}`, s.account]]) {
       check('H12', html.includes(`Annual fee posted ${feeDate}`) && html.includes(`expected by ${expectedBy}`), `step 3: ${where} lacks the fee date or expected-by (${s.who})`);
     }
     check('H12', !s.travel.includes('overdue') && !s.travel.includes('received'), `step 3: /travel says overdue or received while awaiting (${s.who})`);
@@ -705,7 +713,7 @@ try {
     await action(step);
     const views = [];
     for (const [who, token] of VIEWERS) {
-      const pages = { '/travel': uncommented((await get('/travel', token)).text), [`/accounts/${w.card}`]: uncommented((await get(`/accounts/${w.card}`, token)).text) };
+      const pages = { '/travel/miles': uncommented((await get('/travel/miles', token)).text), [`/accounts/${w.card}`]: uncommented((await get(`/accounts/${w.card}`, token)).text) };
       const apiText = (await get('/api/v1/loyalty', token)).text;
       const m = JSON.parse(apiText).data.cards.flatMap((c) => c.memberships).find((x) => x.id === earnMember);
       check('H13', m !== undefined, `${step.id}: the membership is missing from the API for the ${who}`);
@@ -716,7 +724,8 @@ try {
         for (const t of step.expect.htmlHas ?? []) check('H13', hasText(html, t), `${step.id}: ${where} lacks "${t}" (${who})`);
         for (const t of step.expect.htmlAbsent ?? []) check('H13', !hasText(html, t), `${step.id}: ${where} shows "${t}" (${who})`);
       }
-      const forbiddenIn = { '/travel': pages['/travel'], '/api/v1/loyalty': apiText };
+      // The fixture names the loyalty page by its old path, '/travel'; since TV1b that page is /travel/miles.
+      const forbiddenIn = { '/travel': pages['/travel/miles'], '/api/v1/loyalty': apiText };
       for (const where of H.forbiddenOn) {
         for (const t of H.forbiddenText) check('H13', !holds(forbiddenIn[where], t), `${step.id}: ${where} holds "${t}" (${who})`);
       }
@@ -763,7 +772,7 @@ try {
     'ZQ42C Surface Quiet: forwarding quiet for 46 days', 'Last mail seen: ', 'Raw mail is kept 30 days, then deleted.',
   ];
   for (const [who, token] of [['owner', w.owner], ['second user', w.two]]) {
-    const page = await get('/travel?tab=inbox', token);
+    const page = await get('/travel/miles?tab=inbox', token);
     check('H14', page.status === 200, `/travel answered ${page.status} for the ${who}`);
     for (const t of before) check('H14', hasText(uncommented(page.text), t), `/travel lacks "${t}" for the ${who}`);
     said.push(page.text);
@@ -771,7 +780,7 @@ try {
     check('H14', api.status === 200, `/api/v1/loyalty answered ${api.status} for the ${who}`);
     said.push(api.text);
   }
-  const sample = panelText((await get('/travel?tab=inbox', w.owner)).text);
+  const sample = panelText((await get('/travel/miles?tab=inbox', w.owner)).text);
   const from = sample.indexOf('Loyalty inbox');
   const poll = async (headers) => {
     const res = await fetch(`${ORIGIN}/api/v1/loyalty/inbox/poll`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' });
@@ -786,7 +795,7 @@ try {
   const result = JSON.parse(polled.text).data;
   check('H14', result?.outcome === 'error' && result?.errorCode === 'connect_failed', `the poll answered ${result?.outcome} ${result?.errorCode}`);
   for (const [who, token] of [['owner', w.owner], ['second user', w.two]]) {
-    const page = await get('/travel?tab=inbox', token);
+    const page = await get('/travel/miles?tab=inbox', token);
     for (const t of ['Last check: ', 'failed (connect_failed)']) check('H14', hasText(uncommented(page.text), t), `/travel after the poll lacks "${t}" for the ${who}`);
     said.push(page.text);
     said.push((await get('/api/v1/loyalty', token)).text);
@@ -869,7 +878,7 @@ try {
     };
     const owner = { cookie: `b8_session=${w.owner}` };
     // The reading queue is on the inbox tab (P8-42i); the applied balance is on the Balances table.
-    const travelOf = async (token, path = '/travel?tab=inbox') => {
+    const travelOf = async (token, path = '/travel/miles?tab=inbox') => {
       const page = await get(path, token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
@@ -885,7 +894,7 @@ try {
       check('H15', page.status === 200, `/travel answered ${page.status} for the ${who}`);
       // What mail said about a membership is in its row's expansion on the Balances table (P8-42i), so
       // the phrases are looked for over the inbox tab and the Balances tab together.
-      const both = page.html + (await travelOf(token, '/travel')).html;
+      const both = page.html + (await travelOf(token, '/travel/miles')).html;
       for (const t of S.expectText) check('H15', hasText(both, t), `/travel lacks "${t}" for the ${who}`);
       for (const t of S.expectAbsent) check('H15', !hasText(both, t), `/travel shows "${t}" for the ${who}`);
       const api = await apiOf(token);
@@ -917,7 +926,7 @@ try {
       && !after.data.inboxRead.needsAttention.some((i) => i.id === readOf.get(S.applyItem)), 'the applied item is still queued');
     const grouped = S.expectAfterApply.balance.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     const travelAfter = await travelOf(w.owner);
-    check('H15', hasText((await travelOf(w.owner, '/travel')).html, grouped), 'the applied balance is not shown on /travel');
+    check('H15', hasText((await travelOf(w.owner, '/travel/miles')).html, grouped), 'the applied balance is not shown on /travel');
     check('H15', hasText(travelAfter.html, `Needs attention: ${S.expectAfterApply.queueTotal}`), '/travel does not show the new queue total');
     const again = await post(itemPath(S.applyItem), owner, { action: 'apply' });
     check('H15', again.status === 409 && again.json?.error?.code === 'ITEM_RESOLVED', `a second apply answered ${again.status}`);
@@ -972,7 +981,7 @@ try {
       VALUES ('${sha256(readToken)}', 'gifts-check-owner-cred', 'personal', 'read', 'zq42d read token', NOW() + interval '2 hours')`);
     const heard = [];
     const people = [['owner', w.owner], ['second user', w.two]];
-    const travelOf = async (token, path = '/travel') => {
+    const travelOf = async (token, path = '/travel/miles') => {
       const page = await get(path, token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
@@ -1010,7 +1019,7 @@ try {
       check('H16', controls === memberships, `/travel shows the control ${controls} times for the ${who}, not ${memberships}`);
       const dots = occurrences(page.html, 'data-attention="screenshot"');
       check('H16', dots === due.length, `/travel shows ${dots} screenshot dots for the ${who}, not ${due.length}`);
-      const inbox = await travelOf(token, '/travel?tab=inbox');
+      const inbox = await travelOf(token, '/travel/miles?tab=inbox');
       for (const t of S.expectAbsent) check('H16', !hasText(page.html, t) && !hasText(inbox.html, t), `/travel shows "${t}" for the ${who}`);
       const stillTrue = S.expectText.filter((t) => !/^(Needs attention: |ZQ42C2 Surface Air · |Why: |Apply|Not mine|Ignore|Choose a membership)/.test(t));
       for (const t of stillTrue) check('H16', hasText(page.html + inbox.html, t), `/travel lacks H15's "${t}" for the ${who}`);
@@ -1112,7 +1121,7 @@ try {
       return { status: res.status, json };
     };
     // The per-trip sections are on the trips tab (P8-42i); the screenshot controls on the Balances table.
-    const travelOf = async (token, path = '/travel?tab=trips') => {
+    const travelOf = async (token, path = '/travel/miles?tab=trips') => {
       const page = await get(path, token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
@@ -1200,7 +1209,7 @@ try {
       for (const t of READ.surface.expectAbsent) check('H17', !hasText(page.html, t), `/travel shows "${t}" for the ${who}`);
       const api = await apiOf(token);
       const memberships = api.data.cards.flatMap((c) => c.memberships).length;
-      const controls = occurrences((await travelOf(token, '/travel')).html, 'Update from screenshot');
+      const controls = occurrences((await travelOf(token, '/travel/miles')).html, 'Update from screenshot');
       check('H17', controls === memberships, `/travel shows the screenshot control ${controls} times for the ${who}`);
     }
     check('H17', psql(`SELECT state FROM loyalty_stays WHERE confirmation_code = '${DONE}'`) === 'cancelled', 'the cancelled stay is not stored as cancelled');
@@ -1247,7 +1256,7 @@ try {
       return { status: res.status, json };
     };
     // The per-trip sections are on the trips tab (P8-42i); the screenshot controls on the Balances table.
-    const travelOf = async (token, path = '/travel?tab=trips') => {
+    const travelOf = async (token, path = '/travel/miles?tab=trips') => {
       const page = await get(path, token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
@@ -1336,7 +1345,7 @@ try {
       for (const t of READ.surface.expectAbsent) check('H18', !hasText(page.html, t), `/travel shows "${t}" for the ${who}`);
       const api = await apiOf(token);
       const memberships = api.data.cards.flatMap((c) => c.memberships).length;
-      const controls = occurrences((await travelOf(token, '/travel')).html, 'Update from screenshot');
+      const controls = occurrences((await travelOf(token, '/travel/miles')).html, 'Update from screenshot');
       check('H18', controls === memberships, `/travel shows the screenshot control ${controls} times for the ${who}`);
       check('H18', /ZQ42E Surface Hotel · ZQ42E Surface Guest<\/span><span[^>]*>— · No stay counted yet</.test(page.html), `/travel lost the stays dash for the ${who}`);
     }
@@ -1396,7 +1405,7 @@ try {
     };
     // The redemptions are on the trips tab; elite progress left the page in P8-42i (its route stays).
     const travelOf = async (token) => {
-      const page = await get('/travel?tab=trips', token);
+      const page = await get('/travel/miles?tab=trips', token);
       heard.push(page.text);
       return { status: page.status, html: uncommented(page.text) };
     };
@@ -1469,7 +1478,7 @@ try {
       const page = await travelOf(token);
       check('H19', page.status === 200, `/travel answered ${page.status} for the ${who}`);
       check('H19', occurrences(page.html, '>Redemptions</h2>') === 1, `/travel does not show the heading once for the ${who}`);
-      check('H19', !hasText(page.html, 'of 20 nights') && !hasText((await get('/travel', token)).text, 'of 20 nights'), `/travel shows an elite line for the ${who}`);
+      check('H19', !hasText(page.html, 'of 20 nights') && !hasText((await get('/travel/miles', token)).text, 'of 20 nights'), `/travel shows an elite line for the ${who}`);
       const red = sectionText(page.html, 'Redemptions');
       check('H19', red.includes(`$${SHOT}`) && red.includes('from a screenshot') && red.includes('••••TAW1'), `/travel lacks the price, its source or the masked code for the ${who}`);
       check('H19', red.includes('Paid with ZQ42E Surface free night') && !red.includes('Showing the newest redemptions only.'), `/travel lacks the linked instrument for the ${who}`);
@@ -1573,7 +1582,7 @@ try {
     // (c) /travel for both people: the heading once, the one offer as stored, the same text for both.
     const texts = [];
     for (const [who, token] of people) {
-      const page = await get('/travel?tab=trips', token);
+      const page = await get('/travel/miles?tab=trips', token);
       heard.push(page.text);
       const html = uncommented(page.text);
       check('H20', page.status === 200, `/travel answered ${page.status} for the ${who}`);
@@ -1589,7 +1598,7 @@ try {
     const confirmed = await sendAs(path, asOwner, { action: 'confirm', transactionId: good });
     check('H20', confirmed.status === 200 && confirmed.json?.data?.charge?.match === 'matched' && confirmed.json?.data?.charge?.source === 'confirmed'
       && confirmed.json?.data?.charge?.charge?.amount === AMOUNT, `the confirm answered ${confirmed.status}`);
-    const matchedPage = sectionText(uncommented((await get('/travel?tab=trips', w.two)).text), 'Stay charges');
+    const matchedPage = sectionText(uncommented((await get('/travel/miles?tab=trips', w.two)).text), 'Stay charges');
     check('H20', matchedPage.includes('Matched by you') && matchedPage.includes(shown), '/travel does not show the confirmed link');
     const unlinked = await sendAs(path, asTwo, { action: 'unlink' });
     check('H20', unlinked.status === 200 && unlinked.json?.data?.charge === null, `the unlink answered ${unlinked.status}`);
@@ -1668,7 +1677,7 @@ try {
     const again = await sendAs('/api/v1/loyalty/transfers', asTwo, create);
     check('H21', again.status === 400, `a duplicate typed create answered ${again.status}`);
     for (const token of [w.owner, w.two]) {
-      const page = await get('/travel?tab=trips', token);
+      const page = await get('/travel/miles?tab=trips', token);
       heard.push(page.text);
       const html = uncommented(page.text);
       check('H21', html.split('>Point transfers</h2>').length - 1 === 1, '/travel does not show the heading once');
@@ -1743,7 +1752,7 @@ try {
     const set = await sendAs(path, asOwner, { months: 24 });
     check('H22', set.status === 200 && set.json?.data?.rule?.months === 24, `the rule set answered ${set.status}`);
     for (const token of [w.owner, w.two]) {
-      const page = await get('/travel', token);
+      const page = await get('/travel/miles', token);
       heard.push(page.text);
       const html = uncommented(page.text);
       check('H22', !html.includes('Expiry watch'), '/travel still shows the old section heading');
@@ -1809,7 +1818,7 @@ try {
 
     // (a) Both people see each row's trash icon and its closed dialog.
     for (const token of [w.owner, w.two]) {
-      const page = await get('/travel', token);
+      const page = await get('/travel/miles', token);
       heard.push(page.text);
       for (const id of [gone, kept]) {
         check('H23', page.text.includes(`data-delete-membership="${id}"`) && page.text.includes(`data-delete-dialog="${id}"`), `/travel lacks the delete control of membership ${id}`);
@@ -1840,7 +1849,7 @@ try {
 
     // (d) Both people: the deleted row and its dialog are gone, the refused one is still there.
     for (const token of [w.owner, w.two]) {
-      const page = await get('/travel', token);
+      const page = await get('/travel/miles', token);
       heard.push(page.text);
       check('H23', !page.text.includes(`data-membership-id="${gone}"`) && !page.text.includes(`data-delete-dialog="${gone}"`), '/travel still shows the deleted membership');
       check('H23', page.text.includes(`data-membership-id="${kept}"`), '/travel lost the membership whose delete was refused');
@@ -2117,7 +2126,7 @@ try {
 
     // (5) /travel for both people: 200, each seeded row's history icon by its label, no history in the page.
     for (const token of [w.owner, w.two]) {
-      const page = await get('/travel', token);
+      const page = await get('/travel/miles', token);
       heard.push(page.text);
       check('H25', page.status === 200, `/travel answered ${page.status}`);
       for (const [id, program] of [[inns, 'ZQ42I15 Surface Inns'], [air, 'ZQ42I15 Surface Air']]) {
@@ -2170,18 +2179,18 @@ try {
     const asOwner = { cookie: `b8_session=${w.owner}` };
     const asTwo = { cookie: `b8_session=${w.two}` };
     const asRead = { authorization: `Bearer ${readToken}` };
-    const tripPage = `/trips/${w.trip}`;
+    const tripPage = `/travel/${w.trip}`;
     const detailPath = `/api/v1/trips/${w.trip}`;
     const candidatesPath = `/api/v1/trips/${w.trip}/candidates`;
 
     // (1) The recipient's pages: 200, no canary; the ordinary row is on the trip page.
-    for (const path of ['/trips', '/trips?tab=past', tripPage]) {
+    for (const path of ['/travel', '/travel?tab=past', tripPage]) {
       const r = await get(path, w.owner);
       check('H26', r.status === 200, `${path} as the recipient answered ${r.status}`);
       check('H26', !holds(r.text, CANARY), `${path} as the recipient holds the canary`);
     }
     check('H26', holds((await get(tripPage, w.owner)).text, PLAIN), `${tripPage} as the recipient lacks the ordinary charge`);
-    pass('H26', `recipient: /trips, /trips?tab=past and ${tripPage} answer 200 and hold no ${CANARY}; the ordinary charge ${PLAIN} is on the trip page`);
+    pass('H26', `recipient: /travel, /travel?tab=past and ${tripPage} answer 200 and hold no ${CANARY}; the ordinary charge ${PLAIN} is on the trip page`);
 
     // (2) The giver's trip page shows the held charge, and the giver's candidates list the held row.
     const giverPage = await get(tripPage, w.two);
@@ -2237,8 +2246,8 @@ try {
       const at = html.indexOf(`data-trip-id="${pastTrip}"`);
       return at < 0 ? null : html.slice(at, html.indexOf('</li>', at));
     };
-    const pastOwner = card((await get('/trips?tab=past', w.owner)).text);
-    const pastTwo = card((await get('/trips?tab=past', w.two)).text);
+    const pastOwner = card((await get('/travel?tab=past', w.owner)).text);
+    const pastTwo = card((await get('/travel?tab=past', w.two)).text);
     check('H26', pastOwner !== null && pastOwner === pastTwo && pastOwner.includes('56.78'), `the past trip's card differs or is missing: ${String(pastOwner).slice(0, 120)}`);
     const listOwner = (await api('/api/v1/trips?tab=past', asOwner)).json?.data?.trips?.find((t) => t.id === pastTrip);
     const listTwo = (await api('/api/v1/trips?tab=past', asTwo)).json?.data?.trips?.find((t) => t.id === pastTrip);
@@ -2251,7 +2260,7 @@ try {
     }
     const anonPut = await api(`/api/v1/transactions/${candidateId}/trip`, {}, { method: 'PUT', body: JSON.stringify({ tripId: w.trip, lineId: null }) });
     check('H26', anonPut.status === 401, `PUT with no credential answered ${anonPut.status}`);
-    pass('H26', `the Past trip with no gift charge: the /trips card and the API figures (actual ${listOwner.actual}, estimate ${listOwner.estimate}) are byte-identical for both people; ${anonymous.length + 1} probed routes answer 401 with no credential`);
+    pass('H26', `the Past trip with no gift charge: the /travel card and the API figures (actual ${listOwner.actual}, estimate ${listOwner.estimate}) are byte-identical for both people; ${anonymous.length + 1} probed routes answer 401 with no credential`);
   }
 
   current = 'H27';
@@ -2281,7 +2290,7 @@ try {
     const asOwner = { cookie: `b8_session=${w.owner}` };
     const asTwo = { cookie: `b8_session=${w.two}` };
     const asRead = { authorization: `Bearer ${readToken}` };
-    const tripPage = `/trips/${wide}`;
+    const tripPage = `/travel/${wide}`;
     const suggestPath = `/api/v1/trips/${wide}/suggestions`;
     const dismissPath = (id) => `/api/v1/trips/${wide}/dismissals/${id}`;
     const dismissals = (id) => psql(`SELECT COUNT(*) FROM trip_dismissals WHERE transaction_id = ${id}`);
@@ -2377,7 +2386,60 @@ try {
     pass('H27', `the giver's dismissal of ZQ1BPLAIN shows under Dismissed only for the recipient, whose DELETE restores it for both; GET, PUT and DELETE answer 401 with no credential; a read token's PUT answers 403 and stores nothing`);
   }
 
-  console.log('OK H1-H27');
+  current = 'H28';
+  {
+    // Travel (TV1b, SPEC-TV1b.md Q7): the redirect table over real HTTP, never followed (`redirect: 'manual'`), and the
+    // URLs that must NOT redirect. Every redirect is a 307 whose Location is a relative path with the query kept exactly.
+    // Then the Travel page draws a filled pin for a seeded past item with a member and a place, and Nights & Miles labels
+    // its second tab Bookings.
+    psql(`
+      INSERT INTO household_members (display_name) VALUES ('ZQTV Ann');
+      INSERT INTO trips (name, precision, start_text, end_text) VALUES ('ZQTV Surface Visit', 'year', '2019', '2019');
+      INSERT INTO trip_places (trip_id, place_kind, place_code) VALUES ((SELECT id FROM trips WHERE name = 'ZQTV Surface Visit'), 'country', 'JP');
+      INSERT INTO trip_members (trip_id, member_id) VALUES ((SELECT id FROM trips WHERE name = 'ZQTV Surface Visit'),
+        (SELECT id FROM household_members WHERE display_name = 'ZQTV Ann'));`);
+    const member = Number(psql(`SELECT id FROM household_members WHERE display_name = 'ZQTV Ann'`));
+    const raw = async (path) => {
+      requested.add(path);
+      const res = await fetch(`${ORIGIN}${path}`, { headers: { cookie: `b8_session=${w.owner}` }, redirect: 'manual' });
+      const text = await res.text();
+      return { status: res.status, location: res.headers.get('location'), text };
+    };
+    const moved = [
+      ['/trips', '/travel'],
+      ['/trips?tab=past&year=2031', '/travel?tab=past&year=2031'],
+      [`/trips/${w.trip}`, `/travel/${w.trip}`],
+      [`/trips/${w.trip}?x=1&x=2`, `/travel/${w.trip}?x=1&x=2`],
+      [`/places?who=${member}&map=us&bucket=states`, `/travel?who=${member}&map=us&bucket=states`],
+      ['/travel?tab=balances', '/travel/miles?tab=balances'],
+      ['/travel?tab=trips', '/travel/miles?tab=trips'],
+      ['/travel?tab=certificates', '/travel/miles?tab=certificates'],
+      ['/travel?tab=inbox', '/travel/miles?tab=inbox'],
+      ['/travel?tab=inbox&z=1', '/travel/miles?tab=inbox&z=1'],
+    ];
+    for (const [from, to] of moved) {
+      const r = await raw(from);
+      check('H28', r.status === 307, `${from} answered ${r.status}, not 307`);
+      check('H28', typeof r.location === 'string' && r.location.startsWith('/'), `${from} redirected to a non-relative Location ${r.location}`);
+      check('H28', r.location === to, `${from} redirected to ${r.location}, not ${to}`);
+    }
+    pass('H28', `${moved.length} old URLs answer 307 with the relative Location of the table, query kept (bucket, repeated x, z)`);
+    const stays = ['/travel', '/travel?tab=past', '/travel?tab=upcoming', '/travel?tab=Balances', '/travel?tab=trips&tab=past', '/travel?tab=garbage',
+      '/travel/miles', '/travel/miles?tab=trips', '/travel/miles?tab=past'];
+    const bodies = {};
+    for (const path of stays) {
+      const r = await raw(path);
+      check('H28', r.status === 200 && r.location === null, `${path} answered ${r.status} with Location ${r.location}`);
+      bodies[path] = r.text;
+    }
+    check('H28', bodies['/travel/miles?tab=trips'].includes('>Bookings<'), '/travel/miles?tab=trips lacks the Bookings tab label');
+    const travel = bodies['/travel'];
+    check('H28', /<a[^>]*href="\/travel\/miles"[^>]*>Nights &amp; Miles/.test(travel), '/travel lacks the Nights & Miles button to /travel/miles');
+    check('H28', new RegExp(`data-pin="" data-member="${member}" data-kind="country" data-code="JP"`).test(travel), '/travel lacks the filled pin of the seeded item');
+    pass('H28', `${stays.length} URLs answer 200 with no Location; /travel/miles?tab=trips shows Bookings; /travel links Nights & Miles and draws the seeded item's filled pin`);
+  }
+
+  console.log('OK H1-H28');
 } catch (error) {
   exitCode = 1;
   if (error instanceof StepFailure) console.log(`${error.step} FAIL ${error.message}`);

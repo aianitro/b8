@@ -218,14 +218,14 @@ export const PAGES: Surface[] = [
   // Nights & Miles (P8-42a): loyalty balances and masked member numbers (H11). Since P8-42b each
   // linked card's line carries the posted date of its annual fee, found in the ledger through the
   // read path, and a state derived from it: a date, never a row's text or amount, and the same for
-  // every viewer because a gift-held row is never a fee for anyone (H12).
-  { file: 'app/travel/page.tsx', classes: ['numeric-only'] },
-  // Trips (TR1a): the list shows trip names and figures, no ledger text; a trip's page shows its
+  // every viewer because a gift-held row is never a fee for anyone (H12). TV1b moved it, unchanged, to
+  // /travel/miles, a child page of Travel.
+  { file: 'app/travel/miles/page.tsx', classes: ['numeric-only'] },
+  // Travel (TV1b; it replaced Trips and Places, whose pages are gone and whose URLs redirect here): the
+  // map and the travel items' names, places and figures, no ledger text; an item's page shows its
   // charges' labels through the read path, proven over HTTP by H26.
-  { file: 'app/trips/page.tsx', classes: ['numeric-only'] },
-  // Places (PL1): visits and pin colours only; no ledger data.
-  { file: 'app/places/page.tsx', classes: ['no-transaction-data'] },
-  { file: 'app/trips/[id]/page.tsx', classes: ['text-bearing'], scenario: 'H26' },
+  { file: 'app/travel/page.tsx', classes: ['numeric-only'] },
+  { file: 'app/travel/[id]/page.tsx', classes: ['text-bearing'], scenario: 'H26' },
 ];
 
 /**

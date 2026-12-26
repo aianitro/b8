@@ -24,7 +24,7 @@ import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import db from '@/lib/db';
-import TravelPage from '@/app/travel/page';
+import TravelPage from '@/app/travel/miles/page';
 import TravelBoard from '@/components/TravelBoard';
 import { loadOverview } from '@/lib/loyaltyStore';
 import { loadLoyaltyExpiry } from '@/lib/loyaltyAlertStore';

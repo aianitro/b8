@@ -536,3 +536,24 @@ export async function recordFareNotices(userId: number, dealIds: readonly number
      ON CONFLICT ON CONSTRAINT fare_deal_notices_pkey DO NOTHING`, [dealIds, userId]);
   return r.rowCount ?? 0;
 }
+
+// ─── TV1b: the read-only fare line of a travel item (added; nothing above changes) ───────────────────────────────
+
+/**
+ * The summary of the fare watch mapped to travel item `tripId` (`plan_fare_watches.trip_id`, TV1a Q12), or `null` when no
+ * watch is mapped to it. Read-only page data for `/travel/[id]` (TV1b SPEC-TV1b.md Q9a): the same `summarize` the old
+ * /places line used, in one snapshot, so the fare, its age and the Deal mark are exactly what that line showed. The
+ * mapping is unique per item; the lowest plan id is taken all the same, so a second mapped row (which the unique index
+ * forbids) could never make the answer depend on the order rows come back in. Whether to DRAW the line (an upcoming item
+ * only) is the page's decision; nothing is written here and no deal is closed.
+ */
+export async function loadTripFareSummary(tripId: number): Promise<FareSummary | null> {
+  return inTransaction(READ_ONLY, async (q) => {
+    const today = await todayOf(q);
+    const home = await homeAirportsOf(q);
+    const watches = (await q.query<SummaryWatchRow>(`${SUMMARY_WATCHES} WHERE w.trip_id = $1 ORDER BY w.plan_id LIMIT 1`, [tripId])).rows;
+    if (watches.length === 0) return null;
+    const map = await summarize(q, watches, today, home);
+    return map.get(Number(watches[0].plan_id)) ?? null;
+  });
+}

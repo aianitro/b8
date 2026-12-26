@@ -93,7 +93,7 @@ describe('trip link UI (PL2b-UI1 to UI6)', () => {
     const anchors = [...row.matchAll(/<a [^>]*>[^<]*<\/a>/g)].map((m) => m[0]);
     expect(anchors).toHaveLength(1);
     expect(anchors[0]).toContain('data-plan-trip=""');
-    expect(anchors[0]).toMatch(/href="\/trips\/31"/);
+    expect(anchors[0]).toMatch(/href="\/travel\/31"/); // TV1b: an item's page is /travel/<id>
     expect(anchors[0].match(/>([^<]*)<\/a>$/)?.[1]).toBe('ZQPL2B Spring');
     expect(anchors[0]).toMatch(/class="[^"]*\bbreak-words\b/);
     for (const m of row.matchAll(/(?:aria-label|title)="([^"]*)"/g)) expect(m[1]).not.toContain('ZQPL2B Spring');
@@ -194,7 +194,7 @@ describe('trip link UI (PL2b-UI1 to UI6)', () => {
       expect(unlink).toHaveLength(1);
       expect(unlink[0][0].match(/aria-label="([^"]*)"/)?.[1]).toContain(label);
     }
-    expect(html).toMatch(/<a [^>]*href="\/places"/);
+    expect(html).toMatch(/<a [^>]*href="\/travel"/);
     // The Add select keeps the order handed in.
     const pick = html.match(/<select data-trip-place-pick=""[\s\S]*?<\/select>/)![0];
     expect([...pick.matchAll(/<option value="(\d+)"/g)].map((m) => m[1])).toEqual(['7', '5']);
@@ -207,7 +207,7 @@ describe('trip link UI (PL2b-UI1 to UI6)', () => {
     const nothing = renderToStaticMarkup(createElement(TripPlaces, { tripId: 31, ended: false, data: { today: TODAY, linked: [typed], available: [] }, members: MEMBERS }));
     expect(nothing).not.toContain('data-trip-place-add');
     expect(nothing).not.toContain('<select');
-    expect(nothing).toMatch(/<a [^>]*href="\/places"/);
+    expect(nothing).toMatch(/<a [^>]*href="\/travel"/);
     // Ended: the sentence, no Add control, Unlink kept.
     const ended = renderToStaticMarkup(createElement(TripPlaces, { tripId: 31, ended: true, data, members: MEMBERS }));
     expect(ended).toContain('>This trip has ended, so places can no longer be added.<');
@@ -218,7 +218,7 @@ describe('trip link UI (PL2b-UI1 to UI6)', () => {
     const failed = renderToStaticMarkup(createElement(TripPlaces, { tripId: 31, ended: false, data: null, members: MEMBERS }));
     expect(failed).toContain('>Places could not be loaded.<');
     expect(failed).not.toContain('No places linked yet.');
-    expect(failed).toMatch(/<a [^>]*href="\/places"/);
+    expect(failed).toMatch(/<a [^>]*href="\/travel"/);
     // No figure anywhere in the empty state.
     expect(none.replace(/<[^>]+>/g, ' ')).not.toMatch(/\b0\b/);
   });
@@ -234,14 +234,14 @@ describe('trip link UI (PL2b-UI1 to UI6)', () => {
       expect(code, f).not.toMatch(/new Date\(|Date\.now|Date\.UTC/);
       for (const m of code.matchAll(/\.length\b(?!\s*(?:===\s*0|>\s*0|\?))/g)) expect(`${f}: .length at ${m.index}`).toBe('no .length shown as a figure');
     }
-    for (const page of ['app/places/page.tsx', 'app/trips/[id]/page.tsx']) {
+    // TV1b: /places and /trips/[id] became /travel and /travel/[id]; neither renders the old plan-keyed Places section
+    // or the plan form's trip options any more (D3, D8), so the three source pins on them are gone with it.
+    for (const page of ['app/travel/page.tsx', 'app/travel/[id]/page.tsx']) {
       expect(strip(read(page)), page).not.toMatch(/Date\.now|new Date\(/);
       expect(read(page).trimStart().startsWith("'use client'"), page).toBe(false);
       expect(read(page), page).not.toMatch(/^['"]use client['"]/m);
     }
-    // The trip page renders the section from the store read.
-    expect(read('app/trips/[id]/page.tsx')).toContain('loadTripPlaces(id)');
-    expect(read('app/trips/[id]/page.tsx')).toMatch(/<TripPlaces [^>]*data=\{places\}/);
-    expect(read('app/places/page.tsx')).toContain('trips = await loadTripOptions();');
+    expect(read('app/travel/[id]/page.tsx')).not.toMatch(/loadTripPlaces|<TripPlaces/);
+    expect(read('app/travel/page.tsx')).not.toMatch(/loadTripOptions/);
   });
 });

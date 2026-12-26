@@ -137,7 +137,7 @@ export default function PlacePlanRow({ plan, past, today, members, trips = null,
       {plan.trip ? (
         <p data-plan-trip-line="" className="min-w-0 pl-[6.75rem] text-xs text-gray-400">
           Trip{' '}
-          <Link data-plan-trip="" href={`/trips/${plan.trip.id}`} className="break-words text-blue-600 hover:text-blue-800">{plan.trip.name}</Link>
+          <Link data-plan-trip="" href={`/travel/${plan.trip.id}`} className="break-words text-blue-600 hover:text-blue-800">{plan.trip.name}</Link>
         </p>
       ) : null}
       {fare !== undefined && !past ? <FareWatchSummary planId={plan.id} place={place} summary={fare.summary} settings={fare.settings} /> : null}

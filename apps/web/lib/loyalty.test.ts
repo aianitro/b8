@@ -51,11 +51,13 @@ const LOYALTY_SOURCES = [
   'lib/loyaltyStore.ts',
   'scripts/import-loyalty.ts',
   ...filesUnder('app/api/v1/loyalty'),
-  ...filesUnder('app/travel'),
+  // TV1b (SPEC-TV1b.md Q14): the loyalty page is app/travel/miles/ now; app/travel/ also holds the Travel pages, which
+  // are not loyalty sources and are scanned by their own tests.
+  ...filesUnder('app/travel/miles'),
   ...filesUnder('components').filter((f) => /^components\/(Loyalty|Travel)/.test(f)),
 ].filter((f) => !/\.test\.tsx?$/.test(f));
 
-const COMPONENT_FILES = LOYALTY_SOURCES.filter((f) => f.startsWith('components/') || f.startsWith('app/travel/'));
+const COMPONENT_FILES = LOYALTY_SOURCES.filter((f) => f.startsWith('components/') || f.startsWith('app/travel/miles/'));
 
 // ─── U1 ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -342,9 +344,10 @@ function sidebarProblems(text: string): string[] {
   const i = list.findIndex((h) => h.href === '/travel');
   const out: string[] = [];
   if (i < 0) return ['no /travel entry'];
-  if (list[i].label !== 'Nights & Miles') out.push('wrong label');
-  if (list[i - 1]?.href !== '/properties') out.push('not after /properties');
-  if (list[i + 1]?.href !== '/gifts') out.push('not before /gifts');
+  // TV1b (owner decisions D13, A0a): one Travel entry, last, after /gifts; Nights & Miles has no entry of its own.
+  if (list[i].label !== 'Travel') out.push('wrong label');
+  if (list[i - 1]?.href !== '/gifts') out.push('not after /gifts');
+  if (i !== list.length - 1) out.push('not last');
   return out;
 }
 
@@ -393,9 +396,9 @@ describe('wiring', () => {
     expect(sidebarProblems(read('components/Sidebar.tsx'))).toEqual([]);
     const nav = (entries: string) => `const NAV = [${entries}];`;
     const e = (href: string, label: string) => `{ href: '${href}', label: '${label}' },`;
-    expect(sidebarProblems(nav(e('/properties', 'Properties') + e('/travel', 'Nights & Miles') + e('/gifts', 'Gifts')))).toEqual([]);
-    expect(sidebarProblems(nav(e('/properties', 'Properties') + e('/gifts', 'Gifts') + e('/travel', 'Nights & Miles')))).not.toEqual([]);
-    expect(sidebarProblems(nav(e('/properties', 'Properties') + e('/travel', 'Travel') + e('/gifts', 'Gifts')))).toEqual(['wrong label']);
+    expect(sidebarProblems(nav(e('/properties', 'Properties') + e('/gifts', 'Gifts') + e('/travel', 'Travel')))).toEqual([]);
+    expect(sidebarProblems(nav(e('/properties', 'Properties') + e('/travel', 'Travel') + e('/gifts', 'Gifts')))).not.toEqual([]);
+    expect(sidebarProblems(nav(e('/properties', 'Properties') + e('/gifts', 'Gifts') + e('/travel', 'Nights & Miles')))).toEqual(['wrong label']);
     expect(sidebarProblems(nav(e('/properties', 'Properties') + e('/gifts', 'Gifts')))).toEqual(['no /travel entry']);
 
     // Registry: exactly the eleven route files and no other loyalty file. The four that return a membership view are
@@ -407,11 +410,11 @@ describe('wiring', () => {
     for (const r of listed) expect(r.classes).toEqual(membershipView.includes(r.file) ? ['numeric-only'] : ['no-transaction-data']);
     const onDisk = filesUnder('app/api/v1/loyalty').filter((f) => f.endsWith('/route.ts')).sort();
     expect(onDisk).toEqual([...LOYALTY_ROUTE_FILES].sort());
-    expect(PAGES.find((p) => p.file === 'app/travel/page.tsx')?.classes).toEqual(['numeric-only']);
+    expect(PAGES.find((p) => p.file === 'app/travel/miles/page.tsx')?.classes).toEqual(['numeric-only']);
     const surface = read('scripts/gifts-surface-check.mjs');
-    expect(surface).toContain(`'app/travel/page.tsx': { cls: 'numeric-only', url: () => '/travel' }`);
+    expect(surface).toContain(`'app/travel/miles/page.tsx': { cls: 'numeric-only', url: () => '/travel/miles' }`);
     expect(surface).toMatch(/current = 'H11';/);
-    expect(surface).toContain(`console.log('OK H1-H27');`);
+    expect(surface).toContain(`console.log('OK H1-H28');`);
 
     // Every route resolves its caller first, through the helper that calls the boundary's authorize.
     const helper = read('app/api/v1/loyalty/loyaltyResponses.ts');
@@ -490,7 +493,7 @@ describe('page client wiring', () => {
     expect(fetchPlacementProblems('e.tsx', 'export default async function E({ id }) { await fetch(`/x/${id}/member-number`); return null; }', '/member-number')).toHaveLength(1);
 
     // The page passes the overview from the store, whose memberships carry only the masked field.
-    const page = read('app/travel/page.tsx');
+    const page = read('app/travel/miles/page.tsx');
     expect(page).not.toMatch(/memberNumber(?!Masked)|member_number/);
     expect(read('lib/loyaltyStore.ts')).toMatch(/memberNumberMasked: maskMemberNumber\(row\.member_number\)/);
 

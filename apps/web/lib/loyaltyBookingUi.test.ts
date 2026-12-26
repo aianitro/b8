@@ -114,7 +114,7 @@ describe('the Hotel stays section (P8-42e1)', () => {
     expect(dash).toContain('— · No stay counted yet');
     expect(dash).not.toMatch(/\b0 nights/);
 
-    const page = read('app/travel/page.tsx');
+    const page = read('app/travel/miles/page.tsx');
     expect(page).toMatch(/import \{ loadBookings \} from '@\/lib\/loyaltyBookingStore';/);
     expect(page).toMatch(/<TravelBoard overview=\{overview\} bookings=\{bookings\} flights=\{flights\} redemptions=\{redemptions\} charges=\{charges\} transfers=\{transfers\} expiry=\{expiry\} tab=\{params\.tab\} \/>/);
     expect(page).not.toMatch(/@\/lib\/db|raw_mail/);

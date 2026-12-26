@@ -71,7 +71,7 @@ function requestsIn(src: string): string[] {
 
 describe('trip suggestions UI (TR1b)', () => {
   it('T1B-UI1: the trip page renders TripSuggestions after TripCharges and before TripCandidates, for pageViewer, with no Date', () => {
-    const page = read('app/trips/[id]/page.tsx');
+    const page = read('app/travel/[id]/page.tsx'); // TV1b: the trip page moved to /travel/[id]
     const at = (s: string) => page.indexOf(s);
     expect(at('<TripCharges')).toBeGreaterThan(0);
     expect(at('<TripSuggestions')).toBeGreaterThan(at('<TripCharges'));
@@ -150,7 +150,8 @@ describe('trip suggestions UI (TR1b)', () => {
   });
 
   it('T1B-UI5: the /trips list, its roll-up and its page carry no word "suggest"', () => {
-    for (const f of ['components/TripsList.tsx', 'components/TripRollup.tsx', 'app/trips/page.tsx']) {
+    // TV1b: the list is /travel's, drawn by TripItemsList.
+    for (const f of ['components/TripsList.tsx', 'components/TripRollup.tsx', 'app/travel/page.tsx', 'components/TripItemsList.tsx']) {
       expect({ f, hit: /suggest/i.test(read(f)) }).toEqual({ f, hit: false });
     }
   });

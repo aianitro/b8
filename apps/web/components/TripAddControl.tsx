@@ -30,7 +30,7 @@ export function TripAddForm({ onClose }: { onClose: () => void }) {
         const trip = await tripRequest<TripDetail>('POST', '/api/v1/trips', {
           name: v.name, note: v.note, precision: v.precision, start: v.start, end: v.end, budget: budgetForRequest(v.budget),
         });
-        router.push(`/trips/${trip.id}`);
+        router.push(`/travel/${trip.id}`);
       }}
     />
   );

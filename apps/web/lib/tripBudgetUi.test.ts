@@ -30,9 +30,10 @@ const code = (src: string) => src.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]
 /** The components this task added or changed, and the trip page that draws the strip. */
 const CHANGED = [
   'components/TripForm.tsx', 'components/TripAddControl.tsx', 'components/TripHeader.tsx', 'components/TripsList.tsx',
-  'components/TripRollup.tsx', 'components/TripFigures.tsx', 'app/trips/[id]/page.tsx',
+  // TV1b: the trip pages moved to /travel and /travel/[id].
+  'components/TripRollup.tsx', 'components/TripFigures.tsx', 'app/travel/[id]/page.tsx',
 ];
-const NO_SUGGEST = ['components/TripsList.tsx', 'components/TripRollup.tsx', 'app/trips/page.tsx'];
+const NO_SUGGEST = ['components/TripsList.tsx', 'components/TripRollup.tsx', 'app/travel/page.tsx'];
 
 const SUMMARY = (over: Partial<TripSummary> = {}): TripSummary => ({
   id: 11, name: 'ZQ1C Trip Coast', note: null, precision: 'month', start: '2094-04', end: '2094-04',
@@ -142,8 +143,10 @@ describe('trip budget UI', () => {
   it('T1C-UI4 (trip page strip, and the roll-up text): Budget, Planned, Actual, headline in order; nothing without a budget; the new footnote', () => {
     const src = read('lib/tripsUi.test.ts');
     expect(src).toContain("'components/TripFigures.tsx',");
-    const page = read('app/trips/[id]/page.tsx');
-    expect(page.indexOf('<TripHeader trip={trip} />')).toBeLessThan(page.indexOf('<TripFigures trip={trip} />'));
+    // TV1b: the item page's head is TripItemHeader (TripHeader with places, members and the item form).
+    const page = read('app/travel/[id]/page.tsx');
+    expect(page.indexOf('<TripItemHeader trip={trip}')).toBeLessThan(page.indexOf('<TripFigures trip={trip} />'));
+    expect(page.indexOf('<TripItemHeader trip={trip}')).toBeGreaterThan(0);
     expect(page.indexOf('<TripFigures trip={trip} />')).toBeLessThan(page.indexOf('<TripLines trip={trip} />'));
 
     const strip = renderToStaticMarkup(createElement(TripFigures, { trip: DETAIL() }));
@@ -165,10 +168,11 @@ describe('trip budget UI', () => {
 
     const r: TripRollupResponse = { year: 2094, planned: '402.60', tripCount: 6, budget: null, gap: null };
     const roll = textOf(renderToStaticMarkup(createElement(TripRollup, { r, tab: 'upcoming' })));
-    expect(roll).toContain('A trip counts in the year it starts, with its budget when it has one, otherwise its planned items.');
+    // TV1b (Q5): the roll-up counts travel items, and says an undated one never counts.
+    expect(roll).toContain('An item counts in the year it starts, with its budget when it has one, otherwise its planned items. An item with no date is never counted.');
     expect(roll).not.toContain('whole estimate');
     expect(roll).toContain('Planned for 2094');
-    expect(roll).toContain('Planned (6 trips)');
+    expect(roll).toContain('Planned (6 items)');
   });
 
   it('T1C-UI5 (hygiene): every field 16 px on a phone, no money math, no "suggest" in the guarded files', () => {
