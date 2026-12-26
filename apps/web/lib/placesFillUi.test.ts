@@ -96,7 +96,7 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
     expect(pins.every((p) => p[4] === p[5] && /\bring-2 ring-white\b/.test(p[6]))).toBe(true);
   });
 
-  it('PL1a-W3: focus on one member fills only their regions in their colour, draws only their pins, and names them', () => {
+  it('PL1a-W3: focus on one member fills only their regions in their colour, draws only their park pins, and names them', () => {
     const world = render({ view: 'world', who: 9 });
     expect(world).toMatch(/<div data-map="world" role="img" aria-label="World map of countries visited\. Focused on ZQPL1A Bob\. ZQPL1A Bob: 3 of 195 countries\." data-who="9"/);
     for (const c of ['FR', 'DE', 'ES']) {
@@ -107,8 +107,8 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
     }
     for (const c of ['JP', 'AU']) expect(pathOf(world, c)).toMatch(/fill="#e5e7eb"[^>]*data-visited="0" data-fill-step="0"/);
     expect(world).not.toContain('fill-slate');
-    const pins = [...world.matchAll(PIN_RE)];
-    expect(pins.map((p) => `${p[1]} ${p[3]}`)).toEqual(['9 DE', '9 ES', '9 FR']);
+    // Owner 2026-12-26: focused countries and states are filled, so they draw no filled pin.
+    expect([...world.matchAll(PIN_RE)]).toEqual([]);
     expect(world).not.toContain('data-legend');
     // US: the far-parks note is the focused member's alone.
     const withFar = [...VISITS, v(12, 'park', 'npsa')];

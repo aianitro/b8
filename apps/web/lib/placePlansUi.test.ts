@@ -89,7 +89,8 @@ const VISITS: PlaceVisit[] = [
  */
 const BEFORE: Record<string, string> = {
   'world null': '2fd5b2223f172fb783e7703b0d8a5769f55a4daae9ea82b279682be06f78dd95',
-  'world 9': '4a6a90c43cc3e3c581a31c7e9bac79e849f34ef91e0a846ea7262d0ef3f5f21e',
+  // Re-pinned 2026-12-26: a focused map draws no filled country/state pin (its fill marks them).
+  'world 9': '5226c246199ebb312e8a2ee1d14b703de8efd46e3bcd56282a01b2ca0b41f351',
   'us null': 'd8c8b2243ff959db7576246a55f27cb3b11cd452d6ee9d0c6c661cfa1f3a2fb3',
   'us 9': 'c4cfe3553f6db12f9341dc381604e087827f9328620e27ef348b68f63a5eb782',
 };

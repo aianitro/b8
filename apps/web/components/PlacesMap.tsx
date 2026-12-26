@@ -23,7 +23,8 @@
 // counting. In Everyone view a visited region takes its ramp step's slate class and has no `fill`
 // attribute, so the class alone decides its colour (a `fill` left beside it would be overruled by the
 // CSS anyway and only hide a missing class). In focus view the focused member's regions take their
-// palette hex and everything else stays land grey; only that member's pins are drawn, and the far
+// palette hex and everything else stays land grey; only that member's park and planned pins are drawn
+// (their filled countries and states need no pin, owner 2026-12-26), and the far
 // parks note lists only their parks. Every outline keeps the white stroke, so a filled region is
 // still separated from its neighbours. The legend sits under the map, inside the figure, and only in
 // Everyone view when something on this map is filled.
@@ -85,7 +86,7 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
 }) {
   const geo = view === 'us' ? mapUs : mapWorld;
   const fill = mapFill(view, members, visits, who);
-  const rows = layoutPlanPins(geo, fill.shown, travelHollowPins(facts, who));
+  const rows = layoutPlanPins(geo, fill.pinned, travelHollowPins(facts, who));
   const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));
   const far = view === 'us' ? farParksVisited(fill.shown) : [];

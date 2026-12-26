@@ -174,18 +174,25 @@ export interface MapFill {
   regions: Map<string, RegionFill>;
   /** The legend's steps; empty in focus view and when nothing on this map is filled. */
   legend: LegendStep[];
-  /** The visits whose pins (and far-parks note) this view draws. */
+  /** The visits this view shows (the far-parks note reads them). */
   shown: readonly PlaceVisit[];
+  /**
+   * The visits that get a filled pin. Everyone view: `shown` itself. Focus view (owner 2026-12-26):
+   * parks only, since the member's countries and states are already filled in their colour.
+   */
+  pinned: readonly PlaceVisit[];
   label: string;
 }
 
 /** The fills, legend, pin visits and accessible name of a view, from the server's payload. */
 export function mapFill(view: PlaceMapView, members: readonly PlaceMember[], visits: readonly PlaceVisit[], who: number | null): MapFill {
   const regions = regionFills(visits, members.map((m) => m.id), view, who);
+  const shown = visitsShown(visits, who);
   return {
     regions,
     legend: who === null && regions.size > 0 ? legendFor(members.length) : [],
-    shown: visitsShown(visits, who),
+    shown,
+    pinned: who === null ? shown : visitsOfKind(shown, 'park'),
     label: focusMapLabel(view, members, who),
   };
 }
