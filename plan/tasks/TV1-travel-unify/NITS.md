@@ -36,10 +36,10 @@
 
 # TV1d nits (G3 ACCEPT_WITH_NITS, 2026-12-26)
 
-- N1 RESTORE lines assume the referenced trips / fare watches still exist; lines are not atomic. If a
-  restore fails midway: run `migrate:down`/`up 1`... no — run the TV1d Down again (drop+recreate empty is
-  the Up then Down pair) to empty the tables, delete or re-create the missing referenced rows, then retry.
-  The two setval lines must run last after a successful load.
+- N1 RESTORE lines assume the referenced trips / fare watches still exist, and the lines are not
+  atomic. If a restore fails midway: `migrate up 1` then `down 1` again (the Down recreates the tables
+  empty), restore the missing referenced rows or drop the orphan CSV lines, then retry. The two setval
+  lines run last, after every load succeeded.
 - N2 Backup lines must not be pasted raw into ssh quotes; the orchestrator's command streams them through
   `bash -s` from a file (done).
 - N3 PL2b-C8 layering check went from exact imports to subset (recorded in CONTRACT.md adjustment 1).
