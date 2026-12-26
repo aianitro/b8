@@ -14,6 +14,8 @@ export interface PinTipLine {
   planned: boolean;
   /** "Visited 2001", "Visited", or "Planned Mar 2027". */
   detail: string;
+  /** The travel item behind the line; the tip links it to `/travel/<itemId>`. Absent → plain text. */
+  itemId?: number;
 }
 export interface PinTip {
   place: string;

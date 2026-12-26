@@ -79,7 +79,8 @@ export function factDetail(status: TravelMapFact['status'], label: string | null
 
 /**
  * What each pin row's tooltip says, keyed as the row's `data-pin-row`: one line per pin drawn, in the row's order (member
- * id), a filled pin from that member's `visited` fact and a hollow one from their `planned` fact.
+ * id), a filled pin from that member's `visited` fact and a hollow one from their `planned` fact. Each line carries the
+ * fact's travel item, so the tip can drill down to it (owner 2026-12-26).
  */
 export function travelPinTips(rows: readonly PlanPinRow[], members: readonly PlaceMember[], facts: readonly TravelMapFact[]): Record<string, PinTip> {
   const byFact = new Map<string, TravelMapFact>();
@@ -99,6 +100,7 @@ export function travelPinTips(rows: readonly PlanPinRow[], members: readonly Pla
         hex: (PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0]).hex,
         planned,
         detail: factDetail(planned ? 'planned' : 'visited', fact?.label ?? null),
+        ...(fact ? { itemId: fact.itemId } : {}),
       });
     }
     out[`${row.kind}-${row.code}`] = { place: placeLookup(row.kind, row.code)?.name ?? row.code, lines };

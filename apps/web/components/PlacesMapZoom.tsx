@@ -15,11 +15,15 @@
 // TOOLTIPS (owner 2026-12-24). `tips` holds one tip per pin row, keyed by `data-pin-row`. A mouse shows
 // it by hovering a pin; a finger by tapping, which takes the nearest pin within `TAP_REACH` because a
 // pin is smaller than a fingertip. Panning, zooming, Escape, leaving the map or tapping elsewhere hides
-// it. It sits outside the clipped map box so an edge pin's tip is not cut off, and it never takes the
-// pointer. It is a visual extra: the map is one image to assistive technology and the lists below it
-// carry the same facts as text.
+// it. It sits outside the clipped map box so an edge pin's tip is not cut off. The map is one image to
+// assistive technology and the lists below it carry the same facts as text.
+//
+// DRILL-DOWN (owner 2026-12-26). Each line whose fact names a travel item links to `/travel/<id>`, so
+// the tip takes the pointer: a mouse hide waits `HIDE_DELAY` and is cancelled once the pointer is on the
+// tip, so it can cross the gap from pin to tip; a press on the tip never counts as "tapping elsewhere".
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import type { PinTip } from '@/lib/places/pinTips';
 
@@ -27,6 +31,7 @@ const MAX_ZOOM = 8;
 const BUTTON_STEP = 2;
 const TAP_REACH = 24;
 const TIP_GAP = 6;
+const HIDE_DELAY = 300;
 /** A drawn pin: the browser's teardrop or the installed app's dot (CSS shows one of the two). */
 const PIN = '[data-pin-glyph],[data-plan-pin-glyph],[data-pin],[data-plan-pin]';
 
@@ -39,6 +44,22 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
   const tipBox = useRef<HTMLDivElement>(null);
   const [tipKey, setTipKey] = useState<string | null>(null);
   const tip = tipKey === null ? undefined : tips[tipKey];
+  const shownKey = useRef<string | null>(null);
+  useLayoutEffect(() => { shownKey.current = tipKey; }, [tipKey]);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const keepTip = useCallback(() => {
+    if (hideTimer.current !== null) clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+  }, []);
+  const hideTipSoon = useCallback(() => {
+    keepTip();
+    hideTimer.current = setTimeout(() => {
+      hideTimer.current = null;
+      // React's onPointerEnter on the tip can run before the map's native pointerleave schedules this.
+      if (!tipBox.current?.matches(':hover')) setTipKey(null);
+    }, HIDE_DELAY);
+  }, [keepTip]);
+  useEffect(() => keepTip, [keepTip]);
 
   const parts = useCallback(() => {
     const vp = box.current?.querySelector<HTMLElement>('[data-map]');
@@ -60,6 +81,8 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
     p.vp.style.touchAction = nz > 1 ? 'none' : 'pan-y';
     p.vp.style.cursor = nz > 1 ? 'grab' : '';
     setZoom(nz);
+    if (hideTimer.current !== null) clearTimeout(hideTimer.current);
+    hideTimer.current = null;
     setTipKey(null);
   }, [parts]);
 
@@ -106,8 +129,13 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
       if (e.pointerType !== 'mouse' || e.buttons !== 0) return;
       const target = e.target as Element;
       const key = rowKey(target);
-      // The gap between two pins of one row keeps that row's tip, and never opens one.
-      setTipKey((shown) => (target.closest(PIN) || key === shown ? key : null));
+      // The gap between two pins of one row keeps that row's tip, and never opens one; off any pin the
+      // tip lingers briefly so the pointer can reach it.
+      if (target.closest(PIN) && key !== null) { keepTip(); setTipKey(key); return; }
+      const shown = shownKey.current;
+      if (shown === null) return;
+      if (key === shown) keepTip();
+      else if (hideTimer.current === null) hideTipSoon();
     };
     let mouse = true;
     const onTap = (e: MouseEvent) => {
@@ -122,12 +150,15 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
       }
       setTipKey(rowKey(nearest));
     };
-    const onLeave = (e: PointerEvent) => { if (e.pointerType === 'mouse') setTipKey(null); };
+    const onLeave = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && !tipBox.current?.contains(e.relatedTarget as Node | null)) hideTipSoon();
+    };
     const onAnyDown = (e: PointerEvent) => {
       mouse = e.pointerType === 'mouse';
-      if (!vp.contains(e.target as Node)) setTipKey(null);
+      const target = e.target as Node;
+      if (!vp.contains(target) && !tipBox.current?.contains(target)) { keepTip(); setTipKey(null); }
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setTipKey(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { keepTip(); setTipKey(null); } };
 
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return; // a plain wheel scrolls the page
@@ -204,7 +235,7 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
       document.removeEventListener('keydown', onKey);
       resize.disconnect();
     };
-  }, [parts, apply, zoomAt]);
+  }, [parts, apply, zoomAt, keepTip, hideTipSoon]);
 
   const btn = 'flex h-9 w-9 items-center justify-center bg-white text-gray-600 hover:bg-gray-50 hover:text-gray-900 disabled:cursor-default disabled:text-gray-300 disabled:hover:bg-white';
   return (
@@ -229,16 +260,28 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
         ) : null}
       </div>
       {tip ? (
-        <div ref={tipBox} data-pin-tip={tipKey} aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-0 z-20 w-max max-w-[min(16rem,100%)] rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600 shadow-md">
+        <div ref={tipBox} data-pin-tip={tipKey}
+          onPointerEnter={(e) => { if (e.pointerType === 'mouse') keepTip(); }}
+          onPointerLeave={(e) => { if (e.pointerType === 'mouse') hideTipSoon(); }}
+          className="absolute left-0 top-0 z-20 w-max max-w-[min(16rem,100%)] rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600 shadow-md">
           <p className="font-medium text-gray-900">{tip.place}</p>
-          {tip.lines.map((l) => (
-            <p key={l.memberId} className="mt-0.5 flex items-start gap-1.5">
-              <span className="mt-1 h-2 w-2 shrink-0 rounded-full border-2"
-                style={{ borderColor: l.hex, backgroundColor: l.planned ? undefined : l.hex }} />
-              <span className="min-w-0 break-words"><span className="text-gray-900">{l.name}</span> · {l.detail}</span>
-            </p>
-          ))}
+          {tip.lines.map((l) => {
+            const body = (
+              <>
+                <span className="mt-1 h-2 w-2 shrink-0 rounded-full border-2"
+                  style={{ borderColor: l.hex, backgroundColor: l.planned ? undefined : l.hex }} />
+                <span className="min-w-0 break-words group-hover:underline"><span className="text-gray-900">{l.name}</span> · {l.detail}</span>
+              </>
+            );
+            return l.itemId === undefined ? (
+              <p key={l.memberId} className="mt-0.5 flex items-start gap-1.5">{body}</p>
+            ) : (
+              <Link key={l.memberId} href={`/travel/${l.itemId}`} data-pin-tip-item={l.itemId}
+                className="group -mx-1 mt-0.5 flex items-start gap-1.5 rounded px-1 py-0.5 hover:bg-gray-50">
+                {body}
+              </Link>
+            );
+          })}
         </div>
       ) : null}
     </div>
