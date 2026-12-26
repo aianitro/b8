@@ -59,17 +59,19 @@ function MonthField({ label, value, onChange, disabled, required }: {
   return (
     <div className="min-w-0">
       <span className={LABEL}>{label}</span>
-      <div className="flex gap-2">
+      {/* A grid, not flex: FIELD's w-full outranks a w-24 in the generated CSS, so a flex-none year box took the whole
+          row and pushed past the edge on a phone. Here each field fills its own column. */}
+      <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
         <select value={month} disabled={disabled} required={required} aria-label={`${label} — month`}
           onChange={(e) => { setMonth(e.target.value); emit(e.target.value, year); }}
-          className={`${FIELD} flex-1`}>
+          className={FIELD}>
           <option value="">Month</option>
           {MONTHS.map((name, i) => <option key={name} value={String(i + 1).padStart(2, '0')}>{name}</option>)}
         </select>
         <input value={year} disabled={disabled} required={required} aria-label={`${label} — year`}
           inputMode="numeric" maxLength={4} placeholder="YYYY"
           onChange={(e) => { const y = e.target.value.replace(/[^0-9]/g, ''); setYear(y); emit(month, y); }}
-          className={`${FIELD} w-24 flex-none`} />
+          className={FIELD} />
       </div>
     </div>
   );
