@@ -163,15 +163,10 @@ const ATLAS_NAME = {
   US: 'United States of America', VA: 'Vatican', CV: 'Cabo Verde', CZ: 'Czechia',
 };
 
-/**
- * The catalog countries the map drew pin-only before PL3, because no ring of theirs survived the
- * coarser rounding: microstates and small island states. At 1:50m and a hundredth of a unit nine of
- * them (AG GD LC LI MT PW SC TO VC) would now get an outline, but an outline is more than path text:
- * it is a new element, it takes a fill when visited, and it would change the page outside the path
- * data, which PL3 must leave byte-identical (PL3-W1). So all fifteen stay pin-only, as before,
- * until a task decides otherwise. A code here that is not in the catalog fails the run.
- */
-const PIN_ONLY = ['AG', 'GD', 'LC', 'LI', 'MC', 'MT', 'MV', 'NR', 'PW', 'SC', 'SM', 'TO', 'TV', 'VA', 'VC'];
+// Before PL3 fifteen microstates and small island states were drawn pin-only. Since PL3a (owner
+// 2026-12-26) every catalog country whose 1:50m rings survive MIN_STEP gets an outline: nine of the
+// fifteen now do (AG GD LC LI MT PW SC TO VC). MC MV NR SM TV VA still vanish at this scale and keep
+// their pin from the catalog.
 
 // ─── Geometry ─────────────────────────────────────────────────────────────────────────────────
 
@@ -340,12 +335,11 @@ function worldMap() {
   const land = all.filter((f) => f.properties.name !== 'Antarctica');
   const bottom = geoPath(projection).bounds({ type: 'FeatureCollection', features: land })[1][1];
   if (bottom > height) fail(`the 1:50m land reaches ${bottom}, below the frame's height ${height}`);
-  if (PIN_ONLY.some((code) => !wanted.has(ISO_NUMERIC[code]))) fail('PIN_ONLY names a code outside the Countries catalog');
   const outlines = {};
   for (const c of PLACE_COUNTRIES) {
     // Islets below MIN_STEP at this scale still vanish, and such a country keeps its pin from the catalog.
     const f = byId.get(ISO_NUMERIC[c.code]);
-    if (!f || PIN_ONLY.includes(c.code)) continue;
+    if (!f) continue;
     const d = pathText(f, projection, MIN_STEP.world);
     if (d) outlines[c.code] = d;
   }

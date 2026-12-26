@@ -63,8 +63,17 @@ const render = (props: { view: 'world' | 'us'; members?: PlaceMember[]; visits?:
 
 const LAYER = /<svg data-city-layer=""[^>]*>[\s\S]*?<\/svg>/g;
 
-/** W1's normalisation: no city layer, no outline path data (the keyed outlines and otherLand). */
-const normalise = (html: string) => html.replace(LAYER, '')
+/** The nine countries PL3a (owner 2026-12-26) gave an outline; before it they were pin-only. */
+const PL3A_OUTLINES = /<path data-outline="(?:AG|GD|LC|LI|MT|PW|SC|TO|VC)"[^>]*?(?:\/>|><\/path>)/g;
+
+/**
+ * W1's normalisation: no city layer, none of PL3a's nine new outline elements, no outline path data
+ * (the keyed outlines and otherLand). Removing the nine elements returns the render to the HEAD hashes
+ * below, so PL3a can add exactly those elements and nothing else. World only: on the US map SC and MT
+ * are South Carolina and Montana.
+ */
+const normalise = (html: string, view: 'world' | 'us' = 'world') => html.replace(LAYER, '')
+  .replace(view === 'world' ? PL3A_OUTLINES : /(?!)/g, '')
   .replace(/(<path data-outline="[A-Z]{2}" d=")[^"]*"/g, '$1"')
   .replace(/(<svg viewBox="[^"]*" aria-hidden="true" class="[^"]*"><path d=")[^"]*"/, '$1"');
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -149,7 +158,8 @@ describe('the city layer (PL3-W1 to W6)', () => {
         expect(html.slice(0, at).endsWith('</svg>')).toBe(true);
         const firstRow = html.indexOf('data-pin-row');
         expect(firstRow === -1 || firstRow > at + layer.length).toBe(true);
-        expect(sha(normalise(html)), `${view} ${who}`).toBe(HEAD_NORMALISED[`${view} ${who}`]);
+        expect((html.match(PL3A_OUTLINES) ?? []).length, `${view} ${who} PL3a outlines`).toBe(view === 'world' ? 9 : 2); // US: the SC and MT states
+        expect(sha(normalise(html, view)), `${view} ${who}`).toBe(HEAD_NORMALISED[`${view} ${who}`]);
       }
     }
     // Control: a different fill, or a different class on the zoom layer, fails the same comparison.

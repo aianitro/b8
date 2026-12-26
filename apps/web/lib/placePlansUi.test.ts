@@ -91,9 +91,11 @@ const BEFORE: Record<string, string> = {
   // Re-pinned for PL3 (2026-12-26): all four renders now carry the city layer and the finer outline
   // path data. PL3-W1 (lib/places/mapCitiesUi.test.ts) proves that nothing else in them changed: it
   // hashes the render without the layer and the path data against the tree before PL3.
-  'world null': 'd31e6d073224d7c4dd466eb09df3550db482efd0c741bf0e737181897689535c',
+  // World re-pinned again for PL3a (2026-12-26): nine new country outlines; PL3-W1 strips exactly those
+  // nine elements and still matches the tree before PL3.
+  'world null': '5fe010c921279eb603b5d6f0b02abeb127cf8fd047b97ea0ce1991d11d5af506',
   // Re-pinned 2026-12-26: a focused map draws no filled country/state pin (its fill marks them).
-  'world 9': 'd7e35773ce6186e05754b1f4265be6a6be14824cae696ecf1df2d2b65fb51248',
+  'world 9': 'cbf6f9629dc6d980e5c90b087e453dc3abcb52ca7fc7621ad8d448915cae4a0d',
   'us null': 'e68a9875231cc05b3e5f93a4ac283c6e8fc16006c0fc1c5781f8d3b2c63c1b70',
   'us 9': 'd85bca28c15a08bb6819a0437e25e1c6629185714eb7bbfc67fffdcca03e2383',
 };
