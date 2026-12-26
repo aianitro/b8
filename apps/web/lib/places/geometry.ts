@@ -3,6 +3,7 @@
 // the other's code.
 
 import type { PlaceMapView } from '@b8/contracts/places';
+import type { CityTuple } from './cityLayer';
 
 /** A projection's scale and translate, exactly as the generator fitted them to the map box. */
 export interface ProjectionParams {
@@ -20,4 +21,14 @@ export interface PlaceMapGeometry {
   outlines: Record<string, string>;
   /** World only: land the Countries catalog does not list, as one unkeyed path. */
   otherLand?: string;
+}
+
+/**
+ * The shape of a generated city module (`mapWorldCities.ts`, `mapUsCities.ts`, PL3): the cities of one
+ * view, already projected with that view's geometry module's own projection, by level and then by
+ * descending importance. Read on the server only, by `PlacesMap`.
+ */
+export interface PlaceMapCities {
+  view: PlaceMapView;
+  cities: readonly CityTuple[];
 }

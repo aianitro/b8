@@ -8,8 +8,8 @@ the end.
 
 | Package | Version | Licence | Data inside | Used for |
 |---|---|---|---|---|
-| `world-atlas` | 2.0.2 | ISC (Copyright 2013-2019 Michael Bostock) | Natural Earth admin-0 countries, Natural Earth version 4.1.0, as TopoJSON at 1:110m, 1:50m and 1:10m; Natural Earth data is public domain | `countries-110m.json` projected into `mapWorld.ts`; `countries-50m.json` for the 29 countries 1:110m does not draw (A3) and for Vanuatu (see below); `countries-10m.json` only by `--verify` |
-| `us-atlas` | 3.0.1 | ISC (Copyright 2013-2019 Michael Bostock) | US Census Bureau cartographic boundary files, 2017 edition, 1:10,000,000, as TopoJSON; Census data is public domain | `states-10m.json` projected into `mapUs.ts` and used by `--verify` |
+| `world-atlas` | 2.0.2 | ISC (Copyright 2013-2019 Michael Bostock) | Natural Earth admin-0 countries, Natural Earth version 4.1.0, as TopoJSON at 1:110m, 1:50m and 1:10m; Natural Earth data is public domain | since PL3, `countries-50m.json` projected into `mapWorld.ts` (every outline and `otherLand`); `countries-110m.json` only to fit the map's frame, so pins and the viewBox did not move; `countries-10m.json` only by `--verify` |
+| `us-atlas` | 3.0.1 | ISC (Copyright 2013-2019 Michael Bostock) | US Census Bureau cartographic boundary files, 2017 edition, at 1:10m (one to ten million), as TopoJSON; Census data is public domain | `states-10m.json` projected into `mapUs.ts` and used by `--verify` |
 | `topojson-client` | 3.1.0 | ISC (Copyright 2012-2019 Michael Bostock) | TopoJSON to GeoJSON | generator only |
 | `d3-geo` | 3.1.2 | ISC (Copyright 2010-2026 Mike Bostock) | Equal Earth and Albers USA projections, path generation | generator, and the projection comparison in `placesMap.test.ts` |
 
@@ -19,12 +19,45 @@ as installed. All four are `devDependencies` of `@b8/web`, installed 2026-12-16 
 browser loads imports them; the pin projection is re-implemented in `projection.ts` and checked
 against d3-geo by the generator and by PL1-U2.
 
-`node apps/web/scripts/buildPlacesMap.mjs --check` regenerates `mapWorld.ts` and `mapUs.ts` from the
-installed packages, offline, and fails on any byte of difference.
+`node apps/web/scripts/buildPlacesMap.mjs --check` regenerates `mapWorld.ts`, `mapUs.ts`,
+`mapWorldCities.ts` and `mapUsCities.ts` from the installed packages and the committed city extract,
+offline, and fails on any byte of difference.
 
-**Vanuatu (`VU`) uses the 1:50m outline as well**, beyond A3's 29: the 1:110m outline draws only
-Espiritu Santo and Malekula, and the catalog point (Port Vila) is on Efate, so the pin sat outside
-the drawn outline's box. The generator names it in `FIFTY_M_INSTEAD` with that reason.
+**Before PL3** the world outlines were 1:110m, with 1:50m for the 29 countries 1:110m does not draw
+(A3) and for Vanuatu (the 1:110m outline left out Efate, where the catalog point is). Since PL3 every
+outline is 1:50m, so neither special case exists any more. The fifteen catalog countries that had no
+outline before PL3 stay pin-only (`PIN_ONLY` in the generator, with the reason).
+
+## City labels (PL3)
+
+The dots and labels that appear as the travel map is zoomed come from Natural Earth's populated
+places, public domain.
+
+- **Raw file:** `ne_10m_populated_places_simple.geojson` from the `nvkelso/natural-earth-vector`
+  repository, `geojson/` directory, at tag `v5.1.2` (the tag resolves to commit
+  `f1890d9f152c896d250a77557a5751a93d494776`), downloaded from
+  `https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_populated_places_simple.geojson`
+  on 2026-12-26 (7342 features). It is NOT committed.
+- raw file sha256: fd3fa867a320cbd5c5b6bb5bc550afeec2939fb2cef688e508007282a55ac42f
+- **Extract** (committed): `apps/web/scripts/data/naturalEarthCities.json`, 3116 records,
+  extract sha256: f6709d981322b3e93ada412912fdada3505abdc7eee8ebaaf759cd40d1961a6a
+- **Keep rule:** a feature is kept when `pop_max >= 100000` or `adm0cap == 1`.
+- **Fields per record:** `name` (the file's UTF-8 `name`), `iso` (`iso_a2`), `lon` and `lat` (the
+  point's own GeoJSON coordinates, rounded to 4 decimals; they are the coordinates the catalog's
+  capitals were taken from, while the file's `latitude`/`longitude` columns can differ by a few km),
+  `pop` (`pop_max`), `cap` (1 when `adm0cap == 1`, else 0). Sorted by `iso`, `name`, `lon`, written with
+  `JSON.stringify` and a trailing newline.
+- **`-99` codes:** Natural Earth gives seven kept places no ISO code (`iso_a2` `-99`). The extract
+  step maps them by a fixed table: Kosovo (Pristina, Prizren, Pec) to `XK`, and Somaliland (Hargeisa,
+  Burco, Berbera, Ceerigaabo) to `SO`, its sovereign state in Natural Earth. Any other `-99` record
+  fails the extract step.
+- **Command** (from the repo root, with the raw file in a scratch directory):
+  `node apps/web/scripts/buildPlacesMap.mjs --extract-cities <path to ne_10m_populated_places_simple.geojson>`
+  then `node apps/web/scripts/buildPlacesMap.mjs` to regenerate the two city modules.
+
+The columns `name`, `iso_a2`, `pop_max`, `adm0cap` and `adm0name` were checked to exist on every
+feature of the raw file before the extract was written; the generator checks them again on every run
+of `--extract-cities`.
 
 ## Catalog sources (packages/contracts/placesCatalog.ts)
 

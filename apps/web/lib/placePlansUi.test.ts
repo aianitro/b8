@@ -88,11 +88,14 @@ const VISITS: PlaceVisit[] = [
  * for World and US, Everyone and focused on member 9. A different render with no plans fails here.
  */
 const BEFORE: Record<string, string> = {
-  'world null': '2fd5b2223f172fb783e7703b0d8a5769f55a4daae9ea82b279682be06f78dd95',
+  // Re-pinned for PL3 (2026-12-26): all four renders now carry the city layer and the finer outline
+  // path data. PL3-W1 (lib/places/mapCitiesUi.test.ts) proves that nothing else in them changed: it
+  // hashes the render without the layer and the path data against the tree before PL3.
+  'world null': 'd31e6d073224d7c4dd466eb09df3550db482efd0c741bf0e737181897689535c',
   // Re-pinned 2026-12-26: a focused map draws no filled country/state pin (its fill marks them).
-  'world 9': '5226c246199ebb312e8a2ee1d14b703de8efd46e3bcd56282a01b2ca0b41f351',
-  'us null': 'd8c8b2243ff959db7576246a55f27cb3b11cd452d6ee9d0c6c661cfa1f3a2fb3',
-  'us 9': 'c4cfe3553f6db12f9341dc381604e087827f9328620e27ef348b68f63a5eb782',
+  'world 9': 'd7e35773ce6186e05754b1f4265be6a6be14824cae696ecf1df2d2b65fb51248',
+  'us null': 'e68a9875231cc05b3e5f93a4ac283c6e8fc16006c0fc1c5781f8d3b2c63c1b70',
+  'us 9': 'd85bca28c15a08bb6819a0437e25e1c6629185714eb7bbfc67fffdcca03e2383',
 };
 
 const PL2_MEMBERS: PlaceMember[] = [

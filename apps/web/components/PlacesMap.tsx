@@ -54,13 +54,36 @@
 // place model, so `facts` is now the only source of hollow pins and tooltips. For the same facts the
 // markup is exactly what the facts path drew before. Left out, it is no facts: the filled pins of
 // `visits` alone, no hollow pin (the PL1 map and fill tests render it so).
+//
+// CITIES (PL3). Between the outlines and the pins sits one more SVG, the city layer: every city of the
+// view's generated city module (`mapWorldCities`, `mapUsCities`), a dot and a label, grouped by the
+// level it shows from. The layer has no viewBox and is COUNTER-ZOOMED as a whole: it is `--map-z`
+// times the zoom layer's size and scaled back by 1/`--map-z`, so inside it one user unit is one screen
+// pixel at every zoom. A city is placed by percentage, which lands on the same point of the map
+// either way, and its dot and label are drawn at their plain pixel sizes (an 11 px font is laid out
+// as 11 px, never as a sub-pixel font scaled up, which made browsers measure and hint it oddly at
+// 32x). All four levels are in the HTML and none is visible until the zoom wrapper sets
+// `data-city-level` on the zoom layer: each level's group is `hidden` and its class turns it back on
+// under every `data-city-level` at or above it (`CITY_TIER_CLASS`), so the wrapper needs no city data
+// and the list never reaches a client bundle. A label that would sit under a pin row this render draws
+// moves to a later level, or is left out (`citiesClearOfPins`); a pin not drawn (a country in focus
+// view) hides nothing. The layer is decoration: hidden from assistive technology, never a pointer
+// target, no link, no title, nothing in the tooltips. Its colours and sizes are `lib/places/cityStyle.ts`.
 
-import { Fragment } from 'react';
+import { Fragment, type CSSProperties } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
 import type { PlaceMapView } from '@b8/contracts/places';
 import { mapWorld } from '@/lib/places/mapWorld';
 import { mapUs } from '@/lib/places/mapUs';
-import { PIN_PX, farParksVisited, rowPosition } from '@/lib/places/pins';
+import { mapWorldCities } from '@/lib/places/mapWorldCities';
+import { mapUsCities } from '@/lib/places/mapUsCities';
+import { citiesByLevel, citiesClearOfPins, drawnRows } from '@/lib/places/cityLayer';
+import {
+  CITY_BASELINE_PX, CITY_DOT, CITY_DOT_PX, CITY_FONT_PX, CITY_HALO, CITY_HALO_PX, CITY_LABEL_GAP_PX, CITY_RING, CITY_RING_PX, CITY_TEXT,
+  counterZoomScale, counterZoomSize,
+} from '@/lib/places/cityStyle';
+import { CITY_ZOOMS } from '@/lib/places/zoomRules';
+import { PIN_PX, PIN_STEP_PX, farParksVisited, rowPosition } from '@/lib/places/pins';
 import { drawsHollowPin, layoutPlanPins } from '@/lib/places/planPins';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
@@ -79,6 +102,31 @@ const PIN_GLYPH_H = 22;
 const PIN_GLYPH_PATH = 'M12 1C5.9 1 1 5.9 1 12c0 8.3 9.6 17.6 10.3 18.3a1 1 0 0 0 1.4 0C13.4 29.6 23 20.3 23 12 23 5.9 18.1 1 12 1z';
 const PIN_TREE_PATH = 'M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z';
 
+// The city layer's styles. The layer's own style is the counter-zoom (see the header). The group
+// styles are inherited by every dot or label of a level, so each city is only its position and its
+// name. `--city-r` carries the dot's radius to each circle's `r` (the dots group's class), because `r`
+// itself is not inherited.
+const CITY_LEVELS = [1, 2, 3, 4] as const;
+// Written out in full, one literal per level, so Tailwind finds every class in this file.
+const CITY_TIER_CLASS: Record<(typeof CITY_LEVELS)[number], string> = {
+  1: "hidden [[data-city-level='1']_&]:inline [[data-city-level='2']_&]:inline [[data-city-level='3']_&]:inline [[data-city-level='4']_&]:inline",
+  2: "hidden [[data-city-level='2']_&]:inline [[data-city-level='3']_&]:inline [[data-city-level='4']_&]:inline",
+  3: "hidden [[data-city-level='3']_&]:inline [[data-city-level='4']_&]:inline",
+  4: "hidden [[data-city-level='4']_&]:inline",
+};
+const CITY_LAYER_STYLE: CSSProperties = {
+  width: counterZoomSize, height: counterZoomSize, transform: counterZoomScale, transformOrigin: '0 0', fontSize: `${CITY_FONT_PX}px`,
+};
+const CITY_DOTS_STYLE = {
+  fill: CITY_DOT, stroke: CITY_RING, strokeWidth: `${CITY_RING_PX}px`, '--city-r': `${CITY_DOT_PX / 2}px`,
+} as CSSProperties;
+const CITY_LABELS_STYLE: CSSProperties = {
+  fill: CITY_TEXT, stroke: CITY_HALO, strokeWidth: `${CITY_HALO_PX}px`, strokeLinejoin: 'round', paintOrder: 'stroke',
+  transform: `translate(${CITY_LABEL_GAP_PX}px,${CITY_BASELINE_PX}px)`,
+};
+/** A city's map position as a share of the box, the one rounding of it at render (to a thousandth of a percent). */
+const pct = (v: number, of: number) => `${Number(((v / of) * 100).toFixed(3))}%`;
+
 export default function PlacesMap({ view, members, visits, who = null, facts = [] }: {
   view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null;
   /** TV1b: the travel map's facts; they decide the hollow pins and the tooltips (the only path since TV1d). */
@@ -92,6 +140,8 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
   const far = view === 'us' ? farParksVisited(fill.shown) : [];
   const focused = who === null ? undefined : byId.get(who);
   const focusHex = (PIN_PALETTE.find((c) => c.key === focused?.pinColor) ?? PIN_PALETTE[0]).hex;
+  const tiers = citiesByLevel(citiesClearOfPins((view === 'us' ? mapUsCities : mapWorldCities).cities,
+    drawnRows(rows, new Set(byId.keys())), CITY_ZOOMS, PIN_PX, PIN_STEP_PX));
   return (
     <figure className="mb-4">
       <PlacesMapZoom key={view} tips={travelPinTips(rows, members, facts)}>
@@ -109,6 +159,21 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
                 stroke={PLACE_MAP_PAGE_BACKGROUND} strokeWidth={0.5}
                 data-visited={region ? region.visited : 0} data-fill-step={region ? region.step : 0}
                 className={ramp?.fillClass} />
+            );
+          })}
+        </svg>
+        <svg data-city-layer="" aria-hidden="true" className="pointer-events-none absolute left-0 top-0 overflow-visible" style={CITY_LAYER_STYLE}>
+          {CITY_LEVELS.map((level) => {
+            const tier = tiers[level - 1];
+            return (
+              <g key={level} data-tier={level} className={CITY_TIER_CLASS[level]}>
+                <g style={CITY_DOTS_STYLE} className="[&>circle]:[r:var(--city-r)]">
+                  {tier.map(([, x, y], i) => <circle key={i} cx={pct(x, geo.width)} cy={pct(y, geo.height)} />)}
+                </g>
+                <g style={CITY_LABELS_STYLE}>
+                  {tier.map(([name, x, y], i) => <text key={i} x={pct(x, geo.width)} y={pct(y, geo.height)}>{name}</text>)}
+                </g>
+              </g>
             );
           })}
         </svg>

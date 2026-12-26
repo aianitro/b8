@@ -1,17 +1,22 @@
 #!/usr/bin/env node
-// Places (PL1) — THE MAP GENERATOR. Writes `lib/places/mapWorld.ts` and `lib/places/mapUs.ts`, the
-// already-projected outline paths the /places map draws, from geometry that ships in four
-// devDependencies of @b8/web (SPEC.md S10):
+// Places (PL1, PL3) — THE MAP GENERATOR. Writes `lib/places/mapWorld.ts` and `lib/places/mapUs.ts`,
+// the already-projected outline paths the travel map draws, and `lib/places/mapWorldCities.ts` and
+// `lib/places/mapUsCities.ts`, the projected and thinned city labels (PL3), from geometry that ships
+// in four devDependencies of @b8/web (SPEC.md S10) and one committed extract:
 //
-//   world-atlas      countries-110m.json   (ISC; Natural Earth 1:110m admin-0, public domain), and
-//                    countries-50m.json for the catalog countries 1:110m does not draw (SPEC.md A3)
+//   world-atlas      countries-50m.json    (ISC; Natural Earth 1:50m admin-0, public domain): the
+//                    world outlines (PL3 D3); countries-110m.json only frames the map (see below)
 //   us-atlas         states-10m.json       (ISC; US Census 2017 cartographic boundaries 1:10m, public domain)
 //   topojson-client  TopoJSON to GeoJSON   (ISC)
 //   d3-geo           projections and path  (ISC)
+//   scripts/data/naturalEarthCities.json   a reduced extract of Natural Earth's populated places
+//                    (public domain); its provenance and the command that rebuilds it are in SOURCES.md
 //
-//   node apps/web/scripts/buildPlacesMap.mjs            write both files
+//   node apps/web/scripts/buildPlacesMap.mjs            write all four files
 //   node apps/web/scripts/buildPlacesMap.mjs --check    regenerate in memory and compare byte for byte
 //   node apps/web/scripts/buildPlacesMap.mjs --verify   check every catalog point against the outlines
+//   node apps/web/scripts/buildPlacesMap.mjs --extract-cities <raw .geojson>
+//                                                       rewrite the extract from a downloaded raw file
 //
 // ─── WHY GENERATED ONCE AND COMMITTED, not drawn at runtime ──────────────────────────────────────
 //
@@ -32,25 +37,48 @@
 //
 // ─── ROUNDING ─────────────────────────────────────────────────────────────────────────────────
 //
-// Path coordinates are rounded ONCE, here, to a tenth of a unit, as integer tenths: each point's
-// absolute position is rounded first and the emitted value is the difference of two rounded
-// positions, so relative commands never accumulate error. A point that rounds onto the previous one,
+// Path coordinates are rounded ONCE, here, to a hundredth of a unit, as integer hundredths (PL3 D4;
+// a tenth until PL3, which looked faceted at 32x): each point's absolute position is rounded first
+// and the emitted value is the difference of two rounded positions, so relative commands never
+// accumulate error. At 32x a unit is about 32 px of a phone's layout, so the worst error, 0.0071 of a
+// unit, is about a fifth of a pixel there. A point that rounds onto the previous one,
 // or lies within MIN_STEP of it, is dropped; a ring left with fewer than three distinct points (an
 // islet smaller than a pixel at this scale) is dropped; a place whose every ring is dropped simply has
 // no outline and still gets its pin from the catalog's coordinates (SPEC.md "Null semantics").
 //
 // ─── WHAT EACH MAP HOLDS ───────────────────────────────────────────────────────────────────────
 //
-// World: one outline per Countries-catalog code, keyed by ISO alpha-2, from the 1:110m atlas; the 29
-// small countries 1:110m leaves out (microstates and island states) are taken from the 1:50m atlas
-// of the same package instead (SPEC.md A3), so they get an outline rather than a bare pin. The atlas
-// keys by ISO numeric; the table below maps them, and the generator refuses to run if a mapped id
-// names a different country. One country 1:110m does draw takes the 1:50m outline too, because the
-// 1:110m one leaves out the island its catalog point is on (`FIFTY_M_INSTEAD`, with the reason). Land the catalog does not list (Greenland,
-// Western Sahara, Taiwan, Kosovo and the like) is drawn as one unkeyed `otherLand` path so the map has
-// no holes; Antarctica is left out so the map does not spend a fifth of its height on it.
+// World: one outline per Countries-catalog code, keyed by ISO alpha-2, from the 1:50m atlas (PL3 D3;
+// until PL3 it was 1:110m with 1:50m for 30 small countries, whose coasts looked like polygons once
+// zoomed). The atlas keys by ISO numeric; the table below maps them, and the generator refuses to
+// run if a mapped id names a different country. Land the catalog does not list (Greenland, Western
+// Sahara, Taiwan, Kosovo and the like) is drawn as one unkeyed `otherLand` path so the map has no
+// holes; Antarctica is left out so the map does not spend a fifth of its height on it.
+//
+// THE FRAME IS STILL FITTED TO THE 1:110m LAND. The projection's scale and translate and the map's
+// height come from fitting Equal Earth to the 1:110m land, exactly as before PL3, and only the
+// outlines are drawn from 1:50m. Fitting to the finer land would move the frame by a fraction of a
+// unit, which would move every pin's percentage position and the viewBox, and PL3 must leave every
+// byte of the page outside the outlines' path text and the city layer as it was (PL3-W1). The 1:50m
+// land fits inside the same frame to well under a unit.
 // US: exactly the 50 states and DC, keyed by USPS code, Alaska and Hawaii in d3's insets; the
 // territories in the atlas (PR, VI, GU, AS, MP) are not drawn.
+//
+// ─── CITIES (PL3) ─────────────────────────────────────────────────────────────────────────────
+//
+// The extract holds every Natural Earth populated place with `pop_max` of at least 100000 or that is
+// a national capital. Each view takes its cities (the World map all of them, the US map only `US`
+// ones that Albers USA puts on the map; a point outside its three parts is dropped, never drawn at
+// 0,0), projects them with the same projection and parameters as its outlines, rounds once to a
+// hundredth, and checks the hand-written runtime projection against d3's for every city.
+//
+// Importance is the population, a national capital counting as at least 2000000. Ranked by
+// importance within the view (ties by name, then longitude), a city's rank gives the earliest level
+// it may appear at (SPEC-PL3 A1): on the World map ranks 1 to 60 level 1, to 300 level 2, to 900
+// level 3, the rest level 4; on the US map 15, 60 and 180. Then, in rank order, each city takes the
+// earliest allowed level at which its label clears every label already placed, at the phone's scale
+// (`lib/places/cityLayer.ts`); one that fits no level is dropped. The thresholds come from
+// `lib/places/zoomRules.ts`, the same ones the client uses to show the levels.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -68,16 +96,25 @@ const require = createRequire(import.meta.url);
 // erasable-syntax-only modules (interfaces, consts and functions), which is what makes that possible.
 const { PLACE_COUNTRIES, PLACE_STATES, PLACE_PARKS } = await import(join(ROOT, 'packages/contracts/placesCatalog.ts'));
 const { projectWorld, projectUs } = await import(join(WEB, 'lib/places/projection.ts'));
+const { CITY_ZOOMS } = await import(join(WEB, 'lib/places/zoomRules.ts'));
+const { placeCities } = await import(join(WEB, 'lib/places/cityLayer.ts'));
 
 const WORLD_OUT = join(WEB, 'lib/places/mapWorld.ts');
 const US_OUT = join(WEB, 'lib/places/mapUs.ts');
+const WORLD_CITIES_OUT = join(WEB, 'lib/places/mapWorldCities.ts');
+const US_CITIES_OUT = join(WEB, 'lib/places/mapUsCities.ts');
+const CITIES_EXTRACT = join(WEB, 'scripts/data/naturalEarthCities.json');
 
 /** The map is drawn in a 960-unit-wide box; the page scales the SVG to its container. */
 const WIDTH = 960;
 /** Room left of and right of the land, so a row of pins at a far-east or far-west place stays on the map. */
 const PAD = 24;
-/** Points closer than this to the previous emitted point are dropped (in map units). */
-const MIN_STEP = { world: 0.6, us: 0.9 };
+/**
+ * Points closer than this to the previous emitted point are dropped (in map units). Lowered by PL3
+ * (from 0.6 and 0.9) so the detail of the finer sources survives 32x; the page-weight budgets of
+ * PL3-D3 bound how low they can go.
+ */
+const MIN_STEP = { world: 0.3, us: 0.3 };
 
 // ─── Codes ────────────────────────────────────────────────────────────────────────────────────
 
@@ -127,12 +164,14 @@ const ATLAS_NAME = {
 };
 
 /**
- * Countries that 1:110m DOES draw but draws without the island their catalog point is on, so the pin
- * would sit off the drawn outline. They take the 1:50m outline instead, as the 29 of A3 do.
+ * The catalog countries the map drew pin-only before PL3, because no ring of theirs survived the
+ * coarser rounding: microstates and small island states. At 1:50m and a hundredth of a unit nine of
+ * them (AG GD LC LI MT PW SC TO VC) would now get an outline, but an outline is more than path text:
+ * it is a new element, it takes a fill when visited, and it would change the page outside the path
+ * data, which PL3 must leave byte-identical (PL3-W1). So all fifteen stay pin-only, as before,
+ * until a task decides otherwise. A code here that is not in the catalog fails the run.
  */
-const FIFTY_M_INSTEAD = {
-  VU: '1:110m draws only Espiritu Santo and Malekula; the catalog point, Port Vila, is on Efate',
-};
+const PIN_ONLY = ['AG', 'GD', 'LC', 'LI', 'MC', 'MT', 'MV', 'NR', 'PW', 'SC', 'SM', 'TO', 'TV', 'VA', 'VC'];
 
 // ─── Geometry ─────────────────────────────────────────────────────────────────────────────────
 
@@ -141,10 +180,10 @@ function fail(message) {
   process.exit(1);
 }
 
-/** A tenth of a unit as text: `-12.3`, `.4`, `-.4`, `0`. The leading zero is dropped to save bytes. */
-function tenths(t) {
+/** Hundredths of a unit as text: `-12.34`, `.4`, `-.05`, `0`. The leading zero is dropped to save bytes. */
+function hundredths(t) {
   if (t === 0) return '0';
-  const s = (Math.abs(t) / 10).toString().replace(/^0\./, '.');
+  const s = (Math.abs(t) / 100).toString().replace(/^0\./, '.');
   return t < 0 ? `-${s}` : s;
 }
 
@@ -156,11 +195,11 @@ function pathText(geo, projection, minStep) {
   const rings = [];
   let ring = null;
   const context = {
-    moveTo(x, y) { ring = [[Math.round(x * 10), Math.round(y * 10)]]; },
+    moveTo(x, y) { ring = [[Math.round(x * 100), Math.round(y * 100)]]; },
     lineTo(x, y) {
-      const p = [Math.round(x * 10), Math.round(y * 10)];
+      const p = [Math.round(x * 100), Math.round(y * 100)];
       const last = ring[ring.length - 1];
-      if (Math.hypot(p[0] - last[0], p[1] - last[1]) < minStep * 10) return;
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) < minStep * 100) return;
       ring.push(p);
     },
     closePath() { if (ring) rings.push(ring); ring = null; },
@@ -172,12 +211,42 @@ function pathText(geo, projection, minStep) {
   let out = '';
   for (const r of rings) {
     if (r.length < 3) continue;
-    out += `M${tenths(r[0][0])},${tenths(r[0][1])}l`;
+    out += `M${hundredths(r[0][0])},${hundredths(r[0][1])}l`;
     const steps = [];
-    for (let i = 1; i < r.length; i++) steps.push(`${tenths(r[i][0] - r[i - 1][0])},${tenths(r[i][1] - r[i - 1][1])}`);
+    for (let i = 1; i < r.length; i++) steps.push(`${hundredths(r[i][0] - r[i - 1][0])},${hundredths(r[i][1] - r[i - 1][1])}`);
     out += `${steps.join(' ')}z`;
   }
   return out;
+}
+
+/** The [lon, lat] box of a geometry's rings, `null` for one that spans the antimeridian (more than 180° wide). */
+function lonLatBox(geometry) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const poly of polygonsOf(geometry)) {
+    for (const [x, y] of poly[0]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  }
+  return x1 - x0 > 180 ? null : [x0, y0, x1, y1];
+}
+
+/** Degrees of slack round a 1:110m extent before a 1:50m piece counts as lying outside it. */
+const EXTENT_SLACK = 1;
+
+/**
+ * A 1:50m country split into the polygons that touch its 1:110m extent (padded by `EXTENT_SLACK`) and
+ * those that lie wholly outside it. A `null` extent (antimeridian) keeps everything.
+ */
+function splitByExtent(f, box) {
+  if (!box) return { kept: f, away: null };
+  const touches = (poly) => {
+    const b = lonLatBox({ type: 'Polygon', coordinates: poly });
+    return !b || (b[0] <= box[2] + EXTENT_SLACK && b[2] >= box[0] - EXTENT_SLACK && b[1] <= box[3] + EXTENT_SLACK && b[3] >= box[1] - EXTENT_SLACK);
+  };
+  const polys = polygonsOf(f.geometry);
+  const near = polys.filter(touches);
+  const far = polys.filter((p) => !touches(p));
+  if (!far.length || !near.length) return { kept: f, away: null };
+  const piece = (coordinates) => ({ type: 'Feature', id: f.id, properties: f.properties, geometry: { type: 'MultiPolygon', coordinates } });
+  return { kept: piece(near), away: piece(far) };
 }
 
 /** A planar point-in-ring test on [lon, lat] rings; orientation-independent (even-odd). */
@@ -226,42 +295,68 @@ function kmToEdge(geometry, lon, lat) {
 // ─── The two maps ─────────────────────────────────────────────────────────────────────────────
 
 function worldMap() {
-  const topo = require('world-atlas/countries-110m.json');
-  const all = feature(topo, topo.objects.countries).features;
-  const byId = new Map();
-  for (const f of all) if (f.id !== undefined) byId.set(f.id, f);
-  const wanted = new Map(PLACE_COUNTRIES.map((c) => [ISO_NUMERIC[c.code], c]));
-  if (wanted.size !== PLACE_COUNTRIES.length || PLACE_COUNTRIES.some((c) => !ISO_NUMERIC[c.code])) fail('ISO_NUMERIC does not cover the Countries catalog one to one');
-  for (const [id, c] of wanted) {
-    const f = byId.get(id);
-    if (f && f.properties.name !== (ATLAS_NAME[c.code] ?? c.name)) fail(`atlas id ${id} is "${f.properties.name}", expected ${c.code} ${c.name}`);
-  }
-  const topo50 = require('world-atlas/countries-50m.json');
-  const fill = new Map();
-  for (const f of feature(topo50, topo50.objects.countries).features) if (f.id !== undefined && !fill.has(f.id)) fill.set(f.id, f);
-  const land = all.filter((f) => f.properties.name !== 'Antarctica');
-  const projection = geoEqualEarth().fitWidth(WIDTH - 2 * PAD, { type: 'FeatureCollection', features: land });
+  // The frame (see the header): fitted to the 1:110m land, as before PL3, so pins and the viewBox
+  // do not move. Nothing of 1:110m is drawn.
+  const topo110 = require('world-atlas/countries-110m.json');
+  const frameLand = feature(topo110, topo110.objects.countries).features.filter((f) => f.properties.name !== 'Antarctica');
+  const projection = geoEqualEarth().fitWidth(WIDTH - 2 * PAD, { type: 'FeatureCollection', features: frameLand });
   const [tx, ty] = projection.translate();
   projection.translate([tx + PAD, ty + PAD]);
-  const [[, y0], [, y1]] = geoPath(projection).bounds({ type: 'FeatureCollection', features: land });
+  const [[, y0], [, y1]] = geoPath(projection).bounds({ type: 'FeatureCollection', features: frameLand });
   const height = Math.ceil(y1 + PAD);
   if (Math.abs(y0 - PAD) > 1) fail(`world map top is ${y0}, expected ${PAD}`);
+
+  const topo = require('world-atlas/countries-50m.json');
+  const all = feature(topo, topo.objects.countries).features;
+  const wanted = new Map(PLACE_COUNTRIES.map((c) => [ISO_NUMERIC[c.code], c]));
+  if (wanted.size !== PLACE_COUNTRIES.length || PLACE_COUNTRIES.some((c) => !ISO_NUMERIC[c.code])) fail('ISO_NUMERIC does not cover the Countries catalog one to one');
+  // A numeric id can repeat in the finer atlases (036 is Australia and also the Ashmore and Cartier
+  // Islands), so a catalog country takes the feature of its id whose name is the expected one; an id
+  // that names no expected country is a wrong table entry and fails the run.
+  const byId = new Map();
+  for (const [id, c] of wanted) {
+    const same = all.filter((f) => f.id === id);
+    if (!same.length) continue;
+    const f = same.find((g) => g.properties.name === (ATLAS_NAME[c.code] ?? c.name));
+    if (!f) fail(`atlas id ${id} is "${same.map((g) => g.properties.name).join('", "')}", expected ${c.code} ${c.name}`);
+    byId.set(id, f);
+  }
+  // Pieces of a country that 1:110m did not draw at all and that lie far outside its 1:110m extent
+  // (France's Réunion and the Antilles, the Caribbean Netherlands and the like) are drawn, but as part
+  // of the unkeyed otherLand rather than the country's outline. Kept in the outline they would stretch
+  // the country's box across an ocean, and the PL1-U2 box tests, which PL3 does not change, rely on a
+  // country's box being about where it was: a swapped latitude and longitude must still land outside
+  // France's. A country 1:110m does not draw keeps every piece. See `splitByExtent`.
+  const extent110 = new Map();
+  for (const f of feature(topo110, topo110.objects.countries).features) if (f.id !== undefined && !extent110.has(f.id)) extent110.set(f.id, lonLatBox(f.geometry));
+  const detached = [];
+  for (const [id, f] of byId) {
+    const box = extent110.get(id);
+    if (!box) continue;
+    const { kept, away } = splitByExtent(f, box);
+    byId.set(id, kept);
+    if (away) detached.push(away);
+  }
+  const land = all.filter((f) => f.properties.name !== 'Antarctica');
+  const bottom = geoPath(projection).bounds({ type: 'FeatureCollection', features: land })[1][1];
+  if (bottom > height) fail(`the 1:50m land reaches ${bottom}, below the frame's height ${height}`);
+  if (PIN_ONLY.some((code) => !wanted.has(ISO_NUMERIC[code]))) fail('PIN_ONLY names a code outside the Countries catalog');
   const outlines = {};
   for (const c of PLACE_COUNTRIES) {
-    // 1:110m first; the 1:50m outline only where 1:110m has none (A3). Islets below MIN_STEP at
-    // this scale still vanish, and such a country keeps its pin from the catalog.
-    const f = (FIFTY_M_INSTEAD[c.code] ? undefined : byId.get(ISO_NUMERIC[c.code])) ?? fill.get(ISO_NUMERIC[c.code]);
-    if (!f) continue;
+    // Islets below MIN_STEP at this scale still vanish, and such a country keeps its pin from the catalog.
+    const f = byId.get(ISO_NUMERIC[c.code]);
+    if (!f || PIN_ONLY.includes(c.code)) continue;
     const d = pathText(f, projection, MIN_STEP.world);
     if (d) outlines[c.code] = d;
   }
-  const other = land.filter((f) => !wanted.has(f.id));
+  const other = [...land.filter((f) => !wanted.has(f.id)), ...detached];
   const otherLand = pathText({ type: 'FeatureCollection', features: other }, projection, MIN_STEP.world);
   return {
     projection,
     params: { scale: projection.scale(), translate: projection.translate() },
     width: WIDTH, height, outlines, otherLand,
-    otherNames: other.map((f) => f.properties.name).sort(),
+    otherNames: land.filter((f) => !wanted.has(f.id)).map((f) => f.properties.name).sort(),
+    detachedNames: detached.map((f) => f.properties.name).sort(),
   };
 }
 
@@ -318,7 +413,7 @@ function moduleText({ name, constName, source, view, map, extraDoc, extra }) {
   const lines = [
     `// GENERATED by apps/web/scripts/buildPlacesMap.mjs from ${source}. DO NOT EDIT BY HAND:`,
     '// acceptance #6 (`node apps/web/scripts/buildPlacesMap.mjs --check`) regenerates this file and fails',
-    '// on any difference. Projected SVG path text, a tenth of a unit, relative steps; see the generator.',
+    '// on any difference. Projected SVG path text, a hundredth of a unit, relative steps; see the generator.',
     ...extraDoc.map((l) => `// ${l}`),
     '',
     "import type { PlaceMapGeometry } from './geometry';",
@@ -351,9 +446,13 @@ function build() {
   const worst = crossCheck(world, us);
   const worldText = moduleText({
     name: 'world', constName: 'mapWorld', view: 'world',
-    source: 'world-atlas countries-110m.json, small countries from countries-50m.json (Natural Earth, public domain), Equal Earth projection',
+    source: 'world-atlas countries-50m.json (Natural Earth 1:50m, public domain), Equal Earth projection',
     map: world,
-    extraDoc: [`Land not in the Countries catalog, drawn unkeyed as otherLand: ${world.otherNames.join(', ')}.`],
+    extraDoc: [
+      'The frame (scale, translate, height) is fitted to the land of the 1:110m atlas, as before PL3, so pins do not move.',
+      `Land not in the Countries catalog, drawn unkeyed as otherLand: ${world.otherNames.join(', ')}.`,
+      `Also in otherLand, the pieces lying outside their country's 1:110m extent, of: ${world.detachedNames.join(', ')}.`,
+    ],
     extra: [`  otherLand: '${world.otherLand}',`],
   });
   const usText = moduleText({
@@ -363,7 +462,115 @@ function build() {
     extraDoc: ['The 50 states and DC only; Alaska and Hawaii in the Albers USA insets; no territory is drawn.'],
     extra: [],
   });
-  return { world, us, worldText, usText, worst };
+  const extract = readExtract();
+  const worldCities = cityLevels('world', extract, world);
+  const usCities = cityLevels('us', extract, us);
+  const worldCitiesText = cityModuleText('mapWorldCities', 'world', 'every city of the extract, Equal Earth projection with the mapWorld.ts parameters', worldCities);
+  const usCitiesText = cityModuleText('mapUsCities', 'us', "the extract's US cities that d3 Albers USA puts on the map, with the mapUs.ts parameters", usCities);
+  return { world, us, worldText, usText, worst, worldCities, usCities, worldCitiesText, usCitiesText };
+}
+
+// ─── Cities (PL3) ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Natural Earth writes `-99` for the ISO code of a place in a country without one. The extract maps
+ * the two that occur among the kept records to a code, so every record has two capital letters:
+ * Kosovo to `XK` (the code in common use, which Natural Earth itself gives Kosovo elsewhere) and
+ * Somaliland to `SO`, its sovereign state in Natural Earth (SPEC-PL3 A1). Any other `-99` fails the
+ * extract, so a new one is looked at rather than guessed.
+ */
+const MINUS_99_ISO = { Kosovo: 'XK', Somaliland: 'SO' };
+
+const byCode = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** --extract-cities: the committed extract from a raw `ne_10m_populated_places_simple.geojson`. */
+function extractCities(rawPath) {
+  const raw = JSON.parse(readFileSync(rawPath, 'utf8'));
+  const features = raw?.features;
+  if (!Array.isArray(features)) fail(`${rawPath} is not a GeoJSON FeatureCollection`);
+  for (const k of ['name', 'iso_a2', 'pop_max', 'adm0cap', 'adm0name']) {
+    if (!features.every((f) => f?.properties && k in f.properties)) fail(`a feature of ${rawPath} has no "${k}"`);
+  }
+  const r4 = (n) => Number(n.toFixed(4));
+  const out = [];
+  for (const f of features) {
+    const p = f.properties;
+    if (!(p.pop_max >= 100000 || p.adm0cap === 1)) continue;
+    let iso = p.iso_a2;
+    if (iso === '-99') {
+      iso = MINUS_99_ISO[p.adm0name];
+      if (!iso) fail(`${p.name} has iso_a2 -99 in "${p.adm0name}", which has no entry in MINUS_99_ISO`);
+    }
+    if (!/^[A-Z]{2}$/.test(iso)) fail(`${p.name} has iso_a2 "${iso}"`);
+    // The point's own geometry, which is where the catalog's capitals were taken from.
+    const [lon, lat] = f.geometry?.type === 'Point' ? f.geometry.coordinates : [NaN, NaN];
+    if (!(Math.abs(lon) <= 180 && Math.abs(lat) <= 90)) fail(`${p.name} has no usable point`);
+    if (!Number.isInteger(p.pop_max) || p.pop_max < 0) fail(`${p.name} has pop_max ${p.pop_max}`);
+    if (typeof p.name !== 'string' || !p.name) fail('a kept feature has no name');
+    out.push({ name: p.name, iso, lon: r4(lon), lat: r4(lat), pop: p.pop_max, cap: p.adm0cap === 1 ? 1 : 0 });
+  }
+  out.sort((a, b) => byCode(a.iso, b.iso) || byCode(a.name, b.name) || a.lon - b.lon);
+  const keys = new Set(out.map((r) => `${r.name} ${r.lon} ${r.lat}`));
+  if (keys.size !== out.length) fail('two kept records share a name and a point');
+  return `${JSON.stringify(out)}\n`;
+}
+
+function readExtract() {
+  return JSON.parse(readFileSync(CITIES_EXTRACT, 'utf8'));
+}
+
+/** A capital counts as a city of at least this many people, so every capital shows early (D7). */
+const CAPITAL_FLOOR = 2000000;
+/** The last rank of each of the first three levels, per view (SPEC-PL3 A1); later ranks are level 4. */
+const RANK_LEVELS = { world: [60, 300, 900], us: [15, 60, 180] };
+
+const hundredth = (n) => Math.round(n * 100) / 100;
+
+/** The cities of one view, projected, ranked and thinned (see the header). */
+function cityLevels(view, extract, map) {
+  const runtime = view === 'us' ? projectUs : projectWorld;
+  const candidates = [];
+  let worst = 0;
+  for (const r of extract) {
+    if (view === 'us' && r.iso !== 'US') continue;
+    const a = map.projection([r.lon, r.lat]);
+    const b = runtime(map.params, r.lat, r.lon);
+    if ((a === null) !== (b === null)) fail(`the runtime projection and d3 disagree on whether ${r.name} is on the ${view} map`);
+    if (a === null) continue; // outside Albers USA's three parts: not on the map, never at 0,0
+    worst = Math.max(worst, Math.hypot(a[0] - b[0], a[1] - b[1]));
+    candidates.push({ name: r.name, lon: r.lon, x: hundredth(a[0]), y: hundredth(a[1]), importance: r.cap === 1 ? Math.max(r.pop, CAPITAL_FLOOR) : r.pop });
+  }
+  if (worst > 1e-3) fail(`the runtime projection differs from d3-geo by ${worst} units for a ${view} city`);
+  candidates.sort((a, b) => b.importance - a.importance || byCode(a.name, b.name) || a.lon - b.lon);
+  const [l1, l2, l3] = RANK_LEVELS[view];
+  candidates.forEach((c, i) => { c.minLevel = i < l1 ? 1 : i < l2 ? 2 : i < l3 ? 3 : 4; });
+  const placed = placeCities(candidates, CITY_ZOOMS);
+  // By level, then in rank order: the order placeCities kept within each level.
+  return [1, 2, 3, 4].flatMap((level) => placed.filter((c) => c.level === level));
+}
+
+function cityModuleText(constName, view, what, cities) {
+  const counts = [1, 2, 3, 4].map((u) => cities.filter((c) => c.level <= u).length);
+  return [
+    `// GENERATED by apps/web/scripts/buildPlacesMap.mjs from apps/web/scripts/data/naturalEarthCities.json`,
+    '// (Natural Earth populated places, public domain; see lib/places/SOURCES.md). DO NOT EDIT BY HAND:',
+    '// `node apps/web/scripts/buildPlacesMap.mjs --check` regenerates this file and fails on any difference.',
+    `// Holds ${what}.`,
+    '// Each city is [name, x, y, level, importance]: map units rounded once to a hundredth, the level it',
+    '// first shows at (1 to 4), and its population with a capital counted as at least the capital floor.',
+    '// By level, then by descending importance.',
+    `// Cumulative cities by level 1 to 4: ${counts.join(', ')}. Read on the server only, by PlacesMap.`,
+    '',
+    "import type { PlaceMapCities } from './geometry';",
+    '',
+    `export const ${constName}: PlaceMapCities = {`,
+    `  view: '${view}',`,
+    '  cities: [',
+    ...cities.map((c) => `    [${JSON.stringify(c.name)}, ${c.x}, ${c.y}, ${c.level}, ${c.importance}],`),
+    '  ],',
+    '};',
+    '',
+  ].join('\n');
 }
 
 /** --verify: every catalog point against the finest outlines the packages carry. */
@@ -432,15 +639,28 @@ if (mode === '--verify') {
   process.exit(0);
 }
 
-const { world, us, worldText, usText, worst } = build();
+if (mode === '--extract-cities') {
+  const rawPath = process.argv[3];
+  if (!rawPath) fail('--extract-cities needs the path of the raw ne_10m_populated_places_simple.geojson');
+  const text = extractCities(resolve(rawPath));
+  writeFileSync(CITIES_EXTRACT, text);
+  console.log(`buildPlacesMap: wrote scripts/data/naturalEarthCities.json (${JSON.parse(text).length} records, ${Buffer.byteLength(text)} bytes)`);
+  process.exit(0);
+}
+
+const { world, us, worldText, usText, worst, worldCities, usCities, worldCitiesText, usCitiesText } = build();
+const outputs = [
+  ['lib/places/mapWorld.ts', WORLD_OUT, worldText],
+  ['lib/places/mapUs.ts', US_OUT, usText],
+  ['lib/places/mapWorldCities.ts', WORLD_CITIES_OUT, worldCitiesText],
+  ['lib/places/mapUsCities.ts', US_CITIES_OUT, usCitiesText],
+];
+const cityCounts = (cities) => [1, 2, 3, 4].map((u) => cities.filter((c) => c.level <= u).length).join('/');
 if (mode === '--check') {
-  const stale = [];
-  if (readFileSync(WORLD_OUT, 'utf8') !== worldText) stale.push('lib/places/mapWorld.ts');
-  if (readFileSync(US_OUT, 'utf8') !== usText) stale.push('lib/places/mapUs.ts');
+  const stale = outputs.filter(([, file, text]) => { try { return readFileSync(file, 'utf8') !== text; } catch { return true; } }).map(([name]) => name);
   if (stale.length) fail(`${stale.join(' and ')} differ from a fresh generation; rerun without --check and review the diff`);
-  console.log(`buildPlacesMap: both geometry files match a fresh generation (world ${Object.keys(world.outlines).length} outlines, US ${Object.keys(us.outlines).length}; projection agreement ${worst.toExponential(1)})`);
+  console.log(`buildPlacesMap: mapWorld.ts, mapUs.ts, mapWorldCities.ts and mapUsCities.ts match a fresh generation (world ${Object.keys(world.outlines).length} outlines, US ${Object.keys(us.outlines).length}; cities by level world ${cityCounts(worldCities)}, US ${cityCounts(usCities)}; projection agreement ${worst.toExponential(1)})`);
 } else {
-  writeFileSync(WORLD_OUT, worldText);
-  writeFileSync(US_OUT, usText);
-  console.log(`buildPlacesMap: wrote world (${Object.keys(world.outlines).length} outlines, ${worldText.length} bytes) and US (${Object.keys(us.outlines).length} outlines, ${usText.length} bytes)`);
+  for (const [, file, text] of outputs) writeFileSync(file, text);
+  console.log(`buildPlacesMap: wrote ${outputs.map(([name, , text]) => `${name} (${Buffer.byteLength(text)} bytes)`).join(', ')}; world ${Object.keys(world.outlines).length} outlines, US ${Object.keys(us.outlines).length}; cities by level world ${cityCounts(worldCities)}, US ${cityCounts(usCities)}`);
 }

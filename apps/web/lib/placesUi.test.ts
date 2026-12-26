@@ -167,7 +167,7 @@ describe('places UI', () => {
       }
     };
     for (const d of ['app', 'components', 'lib']) scan(join(WEB, d));
-    const importers = files.filter((f) => /from '[^']*\/map(World|Us)'/.test(read(f)));
+    const importers = files.filter((f) => /from '[^']*\/map(World|Us)(Cities)?'/.test(read(f)));
     expect(importers).toEqual(['components/PlacesMap.tsx']);
   });
 });

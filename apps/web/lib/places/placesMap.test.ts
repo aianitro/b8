@@ -102,8 +102,9 @@ describe('places map geometry (PL1-U1, U3)', () => {
 
   it('PL1-U3: each geometry module and the catalog stay under their byte budgets and hold no URL', () => {
     const size = (f: string) => Buffer.byteLength(readFileSync(f, 'utf8'));
-    expect(size(join(WEB, 'lib/places/mapWorld.ts'))).toBeLessThanOrEqual(160000);
-    expect(size(join(WEB, 'lib/places/mapUs.ts'))).toBeLessThanOrEqual(90000);
+    expect(size(join(WEB, 'lib/places/mapWorld.ts'))).toBeLessThanOrEqual(480000);
+    expect(size(join(WEB, 'lib/places/mapUs.ts'))).toBeLessThanOrEqual(300000);
+    for (const f of ['mapWorldCities', 'mapUsCities']) expect(size(join(WEB, `lib/places/${f}.ts`))).toBeLessThanOrEqual(220000);
     expect(size(join(ROOT, 'packages/contracts/placesCatalog.ts'))).toBeLessThanOrEqual(80000);
     for (const f of ['lib/places/mapWorld.ts', 'lib/places/mapUs.ts']) expect(readFileSync(join(WEB, f), 'utf8')).not.toContain('http');
   });

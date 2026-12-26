@@ -4,10 +4,20 @@
 // rendered map: it never sees the geometry (PL1-UI7), it only finds the map box (`[data-map]`) and
 // the layer inside it (`[data-zoom-layer]`) and moves that layer with a CSS transform.
 //
-// Ways in: the + / − buttons (zoom about the centre), a trackpad pinch or ctrl/⌘ + wheel (about the
-// pointer), a double-click (about the point), two-finger pinch on a phone, and dragging to pan once
-// zoomed in. A plain wheel still scrolls the page. While the map is at 1× a one-finger vertical
-// swipe still scrolls the page (`touch-action: pan-y`); once zoomed the map takes every touch.
+// Ways in: the + / − buttons (zoom about the centre), the mouse wheel and a trackpad pinch or
+// ctrl/⌘ + wheel (about the pointer), a double-click (about the point), two-finger pinch on a phone,
+// and dragging to pan once zoomed in. While the map is at 1× a one-finger vertical swipe still
+// scrolls the page (`touch-action: pan-y`); once zoomed the map takes every touch.
+//
+// THE PLAIN WHEEL (PL3, owner 2026-12-26). Zooming used to need ctrl/⌘, which few people find. Now a
+// plain wheel zooms too, by the rule in `lib/places/zoomRules.ts` (`wheelDecision`), which also says
+// when the wheel is left to the page: at 1× a wheel down scrolls the page, and a wheel up just after
+// the page scrolled is taken as momentum, not a zoom. This file only measures the two time gaps from
+// event timestamps (the window's last `scroll`, the map's last captured wheel) and obeys the answer.
+//
+// CITIES (PL3). The server draws every city level; this wrapper only sets `data-city-level` on the
+// zoom layer from `cityLevel(z)`, and CSS shows the levels up to it. It imports the rules module and
+// no city or geometry data, so the city list never enters a client bundle (PL3-W6).
 //
 // The layer publishes its scale as `--map-z`, so the pins (counter-scaled) keep their fixed size
 // and the outlines keep their hairline stroke at any zoom.
@@ -26,8 +36,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import Link from 'next/link';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import type { PinTip } from '@/lib/places/pinTips';
+import { MAX_ZOOM, cityLevel, wheelDecision } from '@/lib/places/zoomRules';
 
-const MAX_ZOOM = 8;
 const BUTTON_STEP = 2;
 const TAP_REACH = 24;
 const TIP_GAP = 6;
@@ -78,6 +88,7 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
     t.current = { z: nz, x: nx, y: ny };
     p.layer.style.transform = nz === 1 ? '' : `translate(${nx}px, ${ny}px) scale(${nz})`;
     p.layer.style.setProperty('--map-z', String(nz));
+    p.layer.setAttribute('data-city-level', String(cityLevel(nz)));
     p.vp.style.touchAction = nz > 1 ? 'none' : 'pan-y';
     p.vp.style.cursor = nz > 1 ? 'grab' : '';
     setZoom(nz);
@@ -116,8 +127,9 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
   useEffect(() => {
     const p = parts();
     if (!p) return;
-    const { vp } = p;
+    const { vp, layer } = p;
     vp.style.touchAction = 'pan-y';
+    layer.setAttribute('data-city-level', String(cityLevel(t.current.z)));
     const local = (e: { clientX: number; clientY: number }) => {
       const r = vp.getBoundingClientRect();
       return { x: e.clientX - r.left - vp.clientLeft, y: e.clientY - r.top - vp.clientTop };
@@ -160,11 +172,24 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { keepTip(); setTipKey(null); } };
 
+    // Event timestamps share one time origin, so their differences need no clock of our own. The page
+    // does not scroll the window: <body> is overflow-hidden and the main pane scrolls (app/layout.tsx).
+    // A scroll event does not bubble, so the window hears the pane's only in the capture phase.
+    let lastScroll = -Infinity;
+    let lastCapture = -Infinity;
+    const onScroll = (e: Event) => { lastScroll = e.timeStamp; };
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return; // a plain wheel scrolls the page
+      const decision = wheelDecision({
+        deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode,
+        ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, z: t.current.z,
+        msSinceWindowScroll: e.timeStamp - lastScroll, msSinceCapture: e.timeStamp - lastCapture,
+      });
+      if (!decision.capture) return; // the page scrolls
       e.preventDefault();
+      lastCapture = e.timeStamp;
+      if (decision.factor === 1) return;
       const at = local(e);
-      zoomAt(Math.exp(-e.deltaY * 0.01), at.x, at.y);
+      zoomAt(decision.factor, at.x, at.y);
     };
     const onDblClick = (e: MouseEvent) => {
       const at = local(e);
@@ -210,6 +235,7 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
     const resize = new ResizeObserver(() => apply(t.current.z, t.current.x, t.current.y));
 
     vp.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
     vp.addEventListener('dblclick', onDblClick);
     vp.addEventListener('pointerdown', onDown);
     vp.addEventListener('pointermove', onMove);
@@ -223,6 +249,7 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
     resize.observe(vp);
     return () => {
       vp.removeEventListener('wheel', onWheel);
+      window.removeEventListener('scroll', onScroll, { capture: true });
       vp.removeEventListener('dblclick', onDblClick);
       vp.removeEventListener('pointerdown', onDown);
       vp.removeEventListener('pointermove', onMove);
