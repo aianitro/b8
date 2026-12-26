@@ -213,10 +213,10 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   // And those whose next week of recurring charges would take them there.
   const forecastsPromise = loadForecasts();
   const loyaltyExpiryPromise = loadLoyaltyExpiry();
-  // Fare deals (FW1): the open airfare deals of planned visits not yet past, read from the fare tables and
-  // place_plans only. A failed read hides the card rather than costing the whole dashboard: the deal is
-  // still on /places, and the push that announced it has already gone. The failure is logged as one fixed
-  // line with the error's class only, as /places does, never the driver's message, which can quote a value.
+  // Fare deals (FW1, by travel item since TV1c): the open airfare deals of items that are still watchable, read
+  // from the fare tables and the items' own rows only. A failed read hides the card rather than costing the whole
+  // dashboard: the deal is still on its item's page, and the push that announced it has already gone. The failure
+  // is logged as one fixed line with the error's class only, as /travel does, never the driver's message, which can quote a value.
   const fareDealsPromise = loadFareDealAlerts().catch((failure: unknown) => {
     createLogger('dashboard').error('fare deals load failed', { error: failure instanceof Error ? failure.name : typeof failure });
     return [];
@@ -329,8 +329,8 @@ export default async function DashboardPage({ searchParams }: PageProps) {
           {/* After it, the loyalty findings: a certificate or points about to be lost, with the link to
               /travel where they are listed. Silent when nothing is due. */}
           <LoyaltyFindingsCard findings={loyaltyExpiry.findings} overview={loyaltyNames} />
-          {/* Last, the airfare deals of planned visits (FW1): good news with no deadline the others carry,
-              linking to /places where each watched plan shows its fare. Silent when nothing is open. */}
+          {/* Last, the airfare deals of travel items (FW1, TV1c): good news with no deadline the others carry,
+              linking to the newest deal's item page, where its fare shows. Silent when nothing is open. */}
           <FareDealsCard deals={fareDeals} />
         </AlertBell>
         {/* The installed app's notification switch, in the app bar after the warning sign. It

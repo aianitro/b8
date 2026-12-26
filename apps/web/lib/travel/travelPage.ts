@@ -24,6 +24,7 @@ import {
 } from '@b8/contracts/trips';
 import { PLACE_MAP_VIEWS, type PlaceMapView } from '@b8/contracts/places';
 import { tripHasEnded } from '@b8/contracts/placePlans';
+import { tripIsPast } from '@b8/contracts/travel';
 import { defaultRollupYear } from '@/lib/domain/trips';
 import { placesHref, resolveWho } from '@/lib/places/params';
 
@@ -330,4 +331,53 @@ export const NO_MEMBER_NOTE = 'This will not show on the map until you pick some
 export function fareAgeWords(days: number): string {
   if (days <= 0) return 'today';
   return days === 1 ? '1 day ago' : `${days} days ago`;
+}
+
+// ─── The fare block of an item (TV1c, SPEC-TV1c.md Q5, Q12) ───────────────────────────────────────
+
+/**
+ * The one sentence of an item whose period is a year (or that has none): the page shows it in place of the fare control
+ * (Q12 S3) and the route answers it as its 400 (Q6 step 2), so the two cannot be worded apart.
+ */
+export const FARE_NEEDS_DATE_SENTENCE = 'Fare watching needs a trip with a day or a month.';
+
+/** What the watchable rule reads of an item: its precision, its last day (null when undated) and its two flags. */
+export interface FareWatchableInput {
+  precision: TripPrecision | null;
+  periodEnd: string | null;
+  went: boolean;
+  needsConfirm: boolean;
+}
+
+/**
+ * Whether an item may carry a fare search on `today` ('YYYY-MM-DD', the database's calendar day), Q5: its period is a
+ * day or a month, it is not awaiting "Did you go?", and it is not past by the contract's `tripIsPast` (which also makes
+ * a `went` item past). THE ONE COPY of the rule: the fare store asks it before the planner for the job, the summary,
+ * the stale-deal close, the alert card and the push, and the item page asks it through `tripFareBlock`, so the page
+ * can never offer a form the route would refuse, and the job can never search an item the page shows as not watchable.
+ */
+export function tripFareWatchable(item: FareWatchableInput, today: string): boolean {
+  if (item.precision !== 'day' && item.precision !== 'month') return false;
+  if (item.needsConfirm) return false;
+  return !tripIsPast({ periodEnd: item.periodEnd, went: item.went, needsConfirm: item.needsConfirm }, today);
+}
+
+/**
+ * The five states of the fare block on `/travel/[id]` (Q12):
+ *   `start`     S1 watchable, no watch: the Watch fares button;
+ *   `watched`   S2 watchable and watched: the fare line, and Fares opening the full dialog;
+ *   `needsDate` S3 an upcoming year item with no watch: the one sentence, no button;
+ *   `history`   S4 watched but not watchable (a year item, or one awaiting "Did you go?"): the fare line, and Fares
+ *               opening history, deals and Turn off only, never a form a Save could not store;
+ *   `none`      S5 a Past item, and an item awaiting "Did you go?" with no watch: nothing at all.
+ */
+export type TripFareBlockState = 'start' | 'watched' | 'needsDate' | 'history' | 'none';
+
+/** The block's state from the item, today and whether the server holds a watch for it. Decides nothing else. */
+export function tripFareBlock(item: FareWatchableInput & { tab: TripTab }, today: string, watched: boolean): TripFareBlockState {
+  if (item.tab === 'past') return 'none';
+  if (tripFareWatchable(item, today)) return watched ? 'watched' : 'start';
+  if (watched) return 'history';
+  if (item.needsConfirm) return 'none';
+  return item.precision === 'year' ? 'needsDate' : 'none';
 }

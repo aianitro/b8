@@ -1,19 +1,21 @@
-// Fare watching (FW1) — THE DAILY STEP. Once a day, after the loyalty alerts and before the morning
-// mail (`scheduler.ts`), it asks the fare source for the cheapest round trip of every watched planned
-// visit that is due, stores each answer as a dated check with its deal decisions, and then pings every
-// active user who has a new open deal with the existing content-free push.
+// Fare watching (FW1, re-keyed to the travel item by TV1c) — THE DAILY STEP. Once a day, after the loyalty
+// alerts and before the morning mail (`scheduler.ts`), it asks the fare source for the cheapest round trip of
+// every watched travel item that is watchable and due, stores each answer as a dated check with its deal
+// decisions, and then pings every active user who has a new open deal with the existing content-free push.
 //
 // ─── THE TWO SETTINGS LIVE HERE AND NOWHERE ELSE ──────────────────────────────────────────────
 //
 // `SERPAPI_KEY` (the source's key) and `FARE_WATCH_MONTHLY_CAP` (the monthly search cap) are read in
-// this file only (acceptance #18). The settings route and /places need two facts about them, whether a
+// this file only (acceptance #18). The settings route and /travel need two facts about them, whether a
 // key is set and the honoured cap, and get them from `fareServerFacts`, which never hands out the key.
 // The cap rule itself is the contract's `parseFareCap`, so the page and the job cannot disagree.
 //
 // ─── WHAT IS SENT, AND HOW MUCH ───────────────────────────────────────────────────────────────
 //
-// The searches are the store's `loadFareRun` (the contract's planner over each watch), kept when
-// `fareCheckDue` says so, and sent in the order SPEC.md Q2 fixes: outbound day ascending, then plan id,
+// The searches are the store's `loadFareRun` (the contract's planner over each watch whose item is
+// watchable; an item that is past, `went`, undated, a year or awaiting "Did you go?" contributes none, and
+// a year or undated item never makes the planner throw, so one such item cannot stop the run), kept when
+// `fareCheckDue` says so, and sent in the order FW1 SPEC.md Q2 fixes: outbound day ascending, then trip id,
 // then search key, one at a time. Before each request one slot of the month's cap is taken atomically
 // (`reserveFareSearch`); when none is left the run stops sending and the rest wait for the next run.
 // The slot is taken before the send and kept whatever happens after it, so a failing or crashing
@@ -105,10 +107,10 @@ async function releaseLock(client: PoolClient): Promise<void> {
   }
 }
 
-/** Q2's processing order: outbound day, then plan id, then search key (byte order). */
+/** Q2's processing order: outbound day, then trip id, then search key (byte order). */
 function byRunOrder(a: FareRunSearch, b: FareRunSearch): number {
   if (a.outboundDate !== b.outboundDate) return a.outboundDate < b.outboundDate ? -1 : 1;
-  if (a.planId !== b.planId) return a.planId - b.planId;
+  if (a.tripId !== b.tripId) return a.tripId - b.tripId;
   return a.searchKey < b.searchKey ? -1 : a.searchKey > b.searchKey ? 1 : 0;
 }
 

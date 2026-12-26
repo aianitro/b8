@@ -32,11 +32,9 @@
 // name wraps instead of widening a phone page. An unlinked row renders no extra node at all, so its
 // markup is byte-identical to PL2a's (PL2a-UI6). The Edit form gets the trips so it can keep the link.
 //
-// A FARE LINE (FW1). When the page passes `fare`, an upcoming row draws `FareWatchSummary` under the
-// place: the current fare, its age and the Deal mark for a watched plan, and the button that opens the
-// fare dialog. It is its own component so this file's buttons and fields stay PL2's. A past row draws
-// none (a past plan cannot be watched), and with no `fare` the row renders no extra node at all, so its
-// markup is byte-identical to PL2b's (PL2a-UI6).
+// NO FARE LINE (TV1c). FW1 drew a plan's fare line here; since TV1c a fare watch belongs to a travel item and is
+// drawn on /travel/[id], so a plan row has no fare prop and renders no fare node at all (a plan-keyed fare control
+// cannot exist any more). The row's markup is therefore byte-identical to PL2b's without fare data (PL2a-UI6).
 //
 // THE STORED VALUE IS THE SERVER'S. After a write the page refreshes and the row comes back from the
 // server (or does not, once removed or marked); while the request and the refresh are in flight the
@@ -47,13 +45,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PIN_PALETTE, type PlaceMember } from '@b8/contracts/places';
 import { formatPlanDate, planPlaceLabel, type PlacePlan, type PlanTripOption } from '@b8/contracts/placePlans';
-import type { FareSettingsResponse, FareSummary } from '@b8/contracts/fares';
 import PlacePlanForm, { planRequest } from './PlacePlanForm';
-import FareWatchSummary from './FareWatchSummary';
 
 const BUTTON = 'min-h-11 px-2 text-xs sm:min-h-0 sm:py-1 disabled:opacity-50';
 
-export default function PlacePlanRow({ plan, past, today, members, trips = null, fare }: {
+export default function PlacePlanRow({ plan, past, today, members, trips = null }: {
   plan: PlacePlan;
   /** Whether the plan is in the "Did you go?" group. */
   past: boolean;
@@ -61,8 +57,6 @@ export default function PlacePlanRow({ plan, past, today, members, trips = null,
   members: readonly PlaceMember[];
   /** The trips the Edit form may offer, or `null` when they could not be loaded. */
   trips?: readonly PlanTripOption[] | null;
-  /** The fare settings and this plan's summary (`null` when unwatched), or absent for no fare line (FW1). */
-  fare?: { settings: FareSettingsResponse; summary: FareSummary | null };
 }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
@@ -140,7 +134,6 @@ export default function PlacePlanRow({ plan, past, today, members, trips = null,
           <Link data-plan-trip="" href={`/travel/${plan.trip.id}`} className="break-words text-blue-600 hover:text-blue-800">{plan.trip.name}</Link>
         </p>
       ) : null}
-      {fare !== undefined && !past ? <FareWatchSummary planId={plan.id} place={place} summary={fare.summary} settings={fare.settings} /> : null}
       {removing ? (
         <div data-plan-remove-ask={plan.id} className="mt-1 flex flex-wrap items-center gap-2 text-sm text-gray-700">
           <span>Remove this plan?</span>

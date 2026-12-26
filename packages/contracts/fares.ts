@@ -1,15 +1,16 @@
-// Fare watching (FW1) — a planned visit on the Places page may carry a fare watch: one to six destination airport
-// codes, a number of nights and an optional target price. The household types its home airports (one to six codes)
-// once. Each morning the daily job asks a fare source for the cheapest round trip per watch and departure date, stores
-// every attempt as a dated check, and decides three kinds of deal from it. Tables in migrations/1794500000000_fare_watch.sql.
+// Fare watching (FW1, re-keyed to the travel item by TV1c) — a travel item (a `trips` row) with a day or a month may
+// carry a fare watch: one to six destination airport codes, a number of nights and an optional target price. The
+// household types its home airports (one to six codes) once. Each morning the daily job asks a fare source for the
+// cheapest round trip per watch and departure date, stores every attempt as a dated check, and decides three kinds of
+// deal from it. Tables in migrations/1794500000000_fare_watch.sql, re-keyed by migrations/1794700000000_trip_fare_watch.sql.
 // The endpoints, stated once (all under /api/v1; the envelope is `apiResponseSchema(...)` from envelope.ts, and every
 // schema named "...ResponseSchema" below is the schema of its `data`):
 //
 //   GET    /fares/settings                   —                        → FareSettingsResponseSchema     { homeAirports, configured, month, used, cap }
 //   PUT    /fares/settings                   FareSettingsRequestSchema → FareSettingsResponseSchema     (200; the same shape as the GET)
-//   GET    /places/plans/[id]/fare-watch     —                        → FareWatchDetailResponseSchema  { watch, current, checks, deals }
-//   PUT    /places/plans/[id]/fare-watch     FareWatchRequestSchema    → FareWatchResponseSchema         { watch } (200; creates or replaces)
-//   DELETE /places/plans/[id]/fare-watch     —                        → FareWatchDeleteResponseSchema  { removed } (absent plan or watch: 200, false)
+//   GET    /trips/[id]/fare-watch            —                        → FareWatchDetailResponseSchema  { watch, current, checks, deals }
+//   PUT    /trips/[id]/fare-watch            FareWatchRequestSchema    → FareWatchResponseSchema         { watch } (200; creates or replaces)
+//   DELETE /trips/[id]/fare-watch            —                        → FareWatchDeleteResponseSchema  { removed } (absent item or watch: 200, false)
 //
 // Error codes are `INVALID_INPUT` (400) and `NOT_FOUND` (404) only, besides the platform's 401 and 403
 // `INSUFFICIENT_SCOPE`. No new code. A read-scope bearer token may call the GETs; every write refuses it. Both b8 users
@@ -30,7 +31,7 @@
 //
 // ONE SEARCH has a key (`fareSearchKey`): the text `outbound|return|adults|departureIds|arrivalIds`. New low, deal
 // dedupe and the current fare are all judged per key, so editing the nights, the member count, the airports or the
-// plan's date starts a fresh lineage and never compares unlike searches.
+// item's date starts a fresh lineage and never compares unlike searches.
 //
 // STRICT OBJECTS throughout, the PL1 precedent: an extra key is exactly the key that must be refused.
 //
@@ -58,7 +59,7 @@ export const FARE_NIGHTS_MAX = 60;
 export const FARE_MAX_ADULTS = 9;
 /** The most airport codes in one list (home airports, or a watch's destinations). */
 export const FARE_AIRPORTS_MAX = 6;
-/** A month plan is searched on these days of its month; they exist in every month. */
+/** A month item is searched on these days of its (start) month; they exist in every month. */
 export const FARE_MONTH_DEPARTURE_DAYS = [7, 14, 21] as const;
 /** The most checks the detail read returns. */
 export const FARE_HISTORY_LIMIT = 60;
@@ -151,7 +152,7 @@ export const FareSettingsResponseSchema = z.strictObject({
 export type FareSettingsResponse = z.infer<typeof FareSettingsResponseSchema>;
 
 /**
- * `PUT /places/plans/[id]/fare-watch`: create or replace. `nights` defaults to `FARE_NIGHTS_DEFAULT` and `targetPrice`
+ * `PUT /trips/[id]/fare-watch`: create or replace. `nights` defaults to `FARE_NIGHTS_DEFAULT` and `targetPrice`
  * to `null` (no target) when absent; the parsed output always has both keys. A string, a decimal, zero or an
  * out-of-range number is refused for either.
  */
@@ -164,7 +165,7 @@ export type FareWatchRequest = z.infer<typeof FareWatchRequestSchema>;
 
 /** A stored watch as every payload shows it. No timestamps (none is emitted), no user. */
 export const FareWatchSchema = z.strictObject({
-  planId: PositiveIdSchema,
+  tripId: PositiveIdSchema,
   destinations: z.array(FareAirportStoredSchema).min(1).max(FARE_AIRPORTS_MAX),
   nights: z.number().int().min(1).max(FARE_NIGHTS_MAX),
   targetPrice: FarePriceSchema.nullable(),
@@ -230,7 +231,7 @@ export const FareDealSchema = z.strictObject({
 export type FareDeal = z.infer<typeof FareDealSchema>;
 
 /**
- * What a planned-visit row shows (and the `current` of the detail read). `price` and `ageDays` are the current fare and
+ * What a travel item's fare line shows (and the `current` of the detail read). `price` and `ageDays` are the current fare and
  * its age in whole days; both are null when no current search has an ok check yet ("No fare yet", never zero). `deal`
  * is true when any open deal exists for the watch. `lastFailed` is true when the watch's newest attempt overall failed.
  */
@@ -247,12 +248,12 @@ export const FareSummarySchema = z
   });
 export type FareSummary = z.infer<typeof FareSummarySchema>;
 
-/** The page read: a summary per WATCHED plan, keyed by the plan id as text. An unwatched plan has no key. Page data, not a route. */
-export const FareSummariesSchema = z.record(z.string().regex(/^[1-9]\d*$/, 'a plan id'), FareSummarySchema);
+/** The page read: a summary per WATCHED item, keyed by the trip id as text. An unwatched item has no key. Page data, not a route. */
+export const FareSummariesSchema = z.record(z.string().regex(/^[1-9]\d*$/, 'a trip id'), FareSummarySchema);
 export type FareSummaries = z.infer<typeof FareSummariesSchema>;
 
 /**
- * `GET /places/plans/[id]/fare-watch`. With no watch: `watch`, `current` null and both lists empty. With a watch,
+ * `GET /trips/[id]/fare-watch`. With no watch: `watch`, `current` null and both lists empty. With a watch,
  * `current` is its summary, `checks` are newest first by (checked_at, id) and at most `FARE_HISTORY_LIMIT`, and `deals`
  * are the open ones.
  */
@@ -274,12 +275,12 @@ export const FareWatchDetailResponseSchema = z
 export type FareWatchDetailResponse = z.infer<typeof FareWatchDetailResponseSchema>;
 
 /**
- * One open deal as the alert card shows it (page data, not a route): the plan's place label, the price, the kind and
- * the whole days since the check that opened it. The in-app card may carry detail; a push never does.
+ * One open deal as the alert card shows it (page data, not a route): the item's name, the price, the kind and the
+ * whole days since the check that opened it. The in-app card may carry detail; a push never does.
  */
 export const FareAlertDealSchema = z.strictObject({
   id: CheckIdSchema,
-  planId: PositiveIdSchema,
+  tripId: PositiveIdSchema,
   placeLabel: z.string().min(1),
   kind: FareDealKindSchema,
   price: FarePriceSchema,
@@ -380,11 +381,14 @@ export function fareSearchKey(parts: FareSearchParts): string {
 export interface FarePlanInput {
   /** The database's CURRENT_DATE, 'YYYY-MM-DD'. */
   today: string;
-  /** The plan's date: 'YYYY-MM-DD' (an exact day) or 'YYYY-MM' (a month). */
-  planDate: string;
-  /** The watch's nights, a whole number 1 to `FARE_NIGHTS_MAX`. */
+  /**
+   * The item's START text: 'YYYY-MM-DD' (an exact day) or 'YYYY-MM' (a month; a period over several months searches only
+   * its first). 'YYYY' (a year) and null (undated) are accepted and give no search, never an error.
+   */
+  planDate: string | null;
+  /** The watch's nights, a whole number 1 to `FARE_NIGHTS_MAX`. The item's end day is not used. */
   nights: number;
-  /** How many members are on the plan; clamped to 1 to `FARE_MAX_ADULTS` for the search. */
+  /** How many members are on the item (a count of its members, not a join product); clamped to 1 to `FARE_MAX_ADULTS` for the search. */
   members: number;
   /** The household's home airports, any order, stored form. */
   homeAirports: readonly string[];
@@ -405,6 +409,9 @@ export interface FarePlan {
   searches: FareSearch[];
 }
 
+/** A year-only date text, years 1900 to 2100 (the period years of a travel item). */
+const YEAR_ONLY = /^(19[0-9]{2}|20[0-9]{2}|2100)$/;
+
 function sortedDistinct(codes: readonly string[], what: string): string[] {
   for (const code of codes) {
     if (!isAirportCode(code)) throw new RangeError(`${what} holds a value that is not an airport code`);
@@ -417,18 +424,23 @@ function sortedDistinct(codes: readonly string[], what: string): string[] {
  *
  * ONE request per watch and outbound day covers every destination and every home airport: the departure ids are the
  * home airports (ascending, distinct) minus any code that is also a destination, the arrival ids the destinations
- * (ascending, distinct), both comma-joined. An exact-day plan searches that day; a month plan searches the 7th, 14th and
- * 21st of its month. The return day is the outbound day plus `nights`. Only an outbound day STRICTLY after `today` and
+ * (ascending, distinct), both comma-joined. An exact-day item searches that day; a month item searches the 7th, 14th and
+ * 21st of its (start) month. A year item and an undated item (`planDate` 'YYYY' or null) give `{ overlap: false,
+ * searches: [] }`: whether an item may be searched at all (not past, not went, not awaiting "Did you go?") is the
+ * caller's rule, because it depends on flags this function is not given. The return day is the outbound day plus `nights`. Only an outbound day STRICTLY after `today` and
  * at most `FARE_HORIZON_DAYS` after it is kept: today itself, the past and a far future cost nothing and are not errors.
  * `adults` is the member count clamped to 1 to `FARE_MAX_ADULTS`.
  *
- * With no home airport or no destination there is nothing to search and `overlap` is false. A `today`, `planDate`,
- * `nights`, `members` or airport code that is malformed throws `RangeError`.
+ * With no home airport or no destination there is nothing to search and `overlap` is false. A `today`, a `planDate`
+ * that is neither a day, a month, a year nor null, `nights`, `members` or airport code that is malformed throws `RangeError`.
  */
 export function planFareSearches(input: FarePlanInput): FarePlan {
   mustDay(input.today, 'today');
-  const plan = parsePlanDate(input.planDate);
-  if (plan === null) throw new RangeError('planDate is not a plan date');
+  // An undated item (null) and a year item ('YYYY', years 1900 to 2100) have no search: not an error, so one such item
+  // never takes the whole daily run down. Any other text that is not a day or a month still throws.
+  const undatable = input.planDate === null || (typeof input.planDate === 'string' && YEAR_ONLY.test(input.planDate));
+  const plan = undatable ? null : parsePlanDate(input.planDate);
+  if (!undatable && plan === null) throw new RangeError('planDate is not a plan date');
   if (!Number.isInteger(input.nights) || input.nights < 1 || input.nights > FARE_NIGHTS_MAX) {
     throw new RangeError('nights must be a whole number from 1 to 60');
   }
@@ -436,6 +448,7 @@ export function planFareSearches(input: FarePlanInput): FarePlan {
   const adults = Math.min(FARE_MAX_ADULTS, Math.max(1, input.members));
   const home = sortedDistinct(input.homeAirports, 'homeAirports');
   const destinations = sortedDistinct(input.destinations, 'destinations');
+  if (plan === null) return { overlap: false, searches: [] };
   if (home.length === 0 || destinations.length === 0) return { overlap: false, searches: [] };
   const departures = home.filter((code) => !destinations.includes(code));
   if (departures.length === 0) return { overlap: true, searches: [] };

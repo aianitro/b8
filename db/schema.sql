@@ -2985,7 +2985,9 @@ CREATE CONSTRAINT TRIGGER place_plan_members_drop_memberless
   EXECUTE FUNCTION place_plan_members_drop_memberless();
 
 -- ─── Airfare watching (FW1, migrations/1794500000000_fare_watch.sql has the argument) ───────
--- Six new tables; nothing existing was altered. A planned visit may carry ONE fare watch; the daily job asks a fare
+-- Six new tables; nothing existing was altered. (TV1c re-keyed the watch from the planned visit to the travel item, the
+-- trips row: plan_fare_watches became trip_fare_watches and fare_checks and fare_deals carry trip_id; the text below
+-- describes the tables as they are now.) A travel item may carry ONE fare watch; the daily job asks a fare
 -- source for the cheapest round trip per watch and departure date and appends one fare_checks row per attempt. No row
 -- is ever seeded: this repository is public.
 -- Nothing "current" is stored. fare_checks is append-only, and the fare a row shows, "is this a new low" and a fare's age
@@ -2997,7 +2999,7 @@ CREATE CONSTRAINT TRIGGER place_plan_members_drop_memberless
 -- (nothing is summed, averaged or converted, so there is no scale); a source value that is not a positive whole number
 -- never reaches these tables. "Plan date in the future", "a destination is not a home airport" and "the monthly cap" are
 -- the route's and the job's rules against CURRENT_DATE, not constraints (a CHECK reading the date is not immutable).
--- Deleting a plan by any path removes its watch, checks, deals and notices by cascade, in the same statement.
+-- Deleting an item by any path removes its watch, checks, deals and notices by cascade, in the same statement.
 
 -- The household's home airports. A singleton (the boolean primary key must be true); no row = "not set". One to six
 -- distinct three-letter upper-case codes, checked as one joined text because a CHECK cannot hold a subquery.
@@ -3013,32 +3015,43 @@ CREATE TABLE fare_settings (
                      array_to_string(home_airports, ',') !~ '(^|,)([A-Z]{3}),(.*,)?\2(,|$)')
 );
 
--- One watch per planned visit (the primary key). destinations: one to six distinct airport codes, same rule as above.
--- nights: whole nights of the stay, 1 to 60; its default (7) lives in the contract, not here. target_price: NULL = no
--- target. Deleting the plan deletes the watch; deleting the watch never deletes the plan.
-CREATE TABLE plan_fare_watches (
-  plan_id       INTEGER PRIMARY KEY REFERENCES place_plans(id) ON DELETE CASCADE,
+-- One watch per travel item (the primary key; TV1c, migrations/1794700000000_trip_fare_watch.sql has the argument: the
+-- table was plan_fare_watches keyed by plan_id until then). destinations: one to six distinct airport codes, same rule as
+-- above. nights: whole nights of the stay, 1 to 60; its default (7) lives in the contract, not here, and an item edit never
+-- rewrites it. target_price: NULL = no target. Deleting the item deletes the watch, its checks, deals and notices;
+-- deleting the watch never deletes the item. Whether an item can be searched (a day or a month, not past, not went, not
+-- awaiting "Did you go?") is the planner's and the route's rule, not a constraint: it reads CURRENT_DATE.
+CREATE TABLE trip_fare_watches (
   destinations  TEXT[] NOT NULL
-                  CONSTRAINT plan_fare_watches_destinations_shape CHECK (
+                  CONSTRAINT trip_fare_watches_destinations_shape CHECK (
                     array_ndims(destinations) = 1
                     AND array_position(destinations, NULL) IS NULL
                     AND array_to_string(destinations, ',') ~ '^[A-Z]{3}(,[A-Z]{3}){0,5}$')
-                  CONSTRAINT plan_fare_watches_destinations_distinct CHECK (
+                  CONSTRAINT trip_fare_watches_destinations_distinct CHECK (
                     array_to_string(destinations, ',') !~ '(^|,)([A-Z]{3}),(.*,)?\2(,|$)'),
   nights        SMALLINT NOT NULL
-                  CONSTRAINT plan_fare_watches_nights_range CHECK (nights BETWEEN 1 AND 60),
+                  CONSTRAINT trip_fare_watches_nights_range CHECK (nights BETWEEN 1 AND 60),
   target_price  INTEGER
-                  CONSTRAINT plan_fare_watches_target_range CHECK (target_price BETWEEN 1 AND 99999),
+                  CONSTRAINT trip_fare_watches_target_range CHECK (target_price BETWEEN 1 AND 99999),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  -- TV1a (migrations/1794600000000_travel_items.sql): the travel item this watch's plan became (the trip it was
-  -- linked to, or the new item). NULL = not mapped (a watch superseded by a lower plan id on the same trip, or an
-  -- orphan plan). Unique where not NULL (below). Deleting the item deletes the watch, its checks and deals.
-  trip_id       INTEGER
-                  CONSTRAINT plan_fare_watches_trip_id_fkey REFERENCES trips(id) ON DELETE CASCADE
+  -- Last in column order because the migration re-keyed an existing table (the column was added by TV1a, the plan_id
+  -- column it replaced was dropped); every other column is where it always was.
+  trip_id       INTEGER NOT NULL
+                  CONSTRAINT trip_fare_watches_trip_id_fkey REFERENCES trips(id) ON DELETE CASCADE,
+  CONSTRAINT trip_fare_watches_pkey PRIMARY KEY (trip_id)
 );
 
-CREATE UNIQUE INDEX plan_fare_watches_trip_key ON plan_fare_watches (trip_id) WHERE trip_id IS NOT NULL;
+-- Provenance only (TV1c): which plan each watch came from when TV1c re-keyed the table, so the migration's Down can give a
+-- mapped watch its plan id back. Nothing reads it at run time; TV1d may drop it. A fact about the past that cannot be
+-- recomputed. plan_id has NO foreign key (the plan may be deleted later). A watch created after TV1c has no row here, and
+-- a watch write must therefore be an upsert on trip_id, never a delete followed by an insert.
+CREATE TABLE trip_fare_watch_origins (
+  trip_id  INTEGER PRIMARY KEY
+             CONSTRAINT trip_fare_watch_origins_trip_id_fkey REFERENCES trip_fare_watches(trip_id) ON DELETE CASCADE,
+  plan_id  INTEGER NOT NULL
+             CONSTRAINT trip_fare_watch_origins_plan_key UNIQUE
+);
 
 -- One row per search ATTEMPT, whatever its outcome; append-only.
 --   search_key               — identifies one search (outbound, return, adults, departure codes, arrival codes; built by
@@ -3054,7 +3067,6 @@ CREATE UNIQUE INDEX plan_fare_watches_trip_key ON plan_fare_watches (trip_id) WH
 --   typical_low, typical_high — the source's typical price range; both NULL or both given, ascending.
 CREATE TABLE fare_checks (
   id             BIGSERIAL PRIMARY KEY,
-  plan_id        INTEGER NOT NULL REFERENCES plan_fare_watches(plan_id) ON DELETE CASCADE,
   search_key     TEXT NOT NULL
                    CONSTRAINT fare_checks_search_key_nonempty CHECK (search_key <> ''),
   outbound_date  DATE NOT NULL,
@@ -3080,6 +3092,9 @@ CREATE TABLE fare_checks (
                    CONSTRAINT fare_checks_typical_low_range CHECK (typical_low BETWEEN 1 AND 99999),
   typical_high   INTEGER
                    CONSTRAINT fare_checks_typical_high_range CHECK (typical_high BETWEEN 1 AND 99999),
+  -- Last in column order: the migration replaced the plan_id column (see trip_fare_watches).
+  trip_id        INTEGER NOT NULL
+                   CONSTRAINT fare_checks_trip_id_fkey REFERENCES trip_fare_watches(trip_id) ON DELETE CASCADE,
   CONSTRAINT fare_checks_price_iff_ok CHECK ((status = 'ok') = (price IS NOT NULL)),
   CONSTRAINT fare_checks_failure_iff_failed CHECK ((status = 'failed') = (failure IS NOT NULL)),
   CONSTRAINT fare_checks_typical_order CHECK (typical_low IS NULL OR typical_high IS NULL OR typical_low <= typical_high),
@@ -3087,14 +3102,13 @@ CREATE TABLE fare_checks (
 );
 
 -- Serves the latest-attempt read per search (cadence), the current-fare read and the history read.
-CREATE INDEX fare_checks_plan_search_idx ON fare_checks (plan_id, search_key, checked_at DESC, id DESC);
+CREATE INDEX fare_checks_trip_search_idx ON fare_checks (trip_id, search_key, checked_at DESC, id DESC);
 
 -- A deal found by a check; OPEN while closed_at IS NULL. kind: target (price strictly below the watch's target),
 -- new_low (strictly below every earlier ok price of the same search_key), price_level (the source rates it 'low').
 -- price is the opening check's price and is never updated (a lower price closes the row and opens a new one).
 CREATE TABLE fare_deals (
   id          BIGSERIAL PRIMARY KEY,
-  plan_id     INTEGER NOT NULL REFERENCES plan_fare_watches(plan_id) ON DELETE CASCADE,
   kind        TEXT NOT NULL
                 CONSTRAINT fare_deals_kind_check CHECK (kind IN ('target', 'new_low', 'price_level')),
   search_key  TEXT NOT NULL
@@ -3103,11 +3117,14 @@ CREATE TABLE fare_deals (
   price       INTEGER NOT NULL
                 CONSTRAINT fare_deals_price_range CHECK (price BETWEEN 1 AND 99999),
   opened_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  closed_at   TIMESTAMPTZ
+  closed_at   TIMESTAMPTZ,
+  -- Last in column order: the migration replaced the plan_id column (see trip_fare_watches).
+  trip_id     INTEGER NOT NULL
+                CONSTRAINT fare_deals_trip_id_fkey REFERENCES trip_fare_watches(trip_id) ON DELETE CASCADE
 );
 
--- At most one OPEN deal per watch, kind and search key, decided by the database so overlapping runs cannot race two in.
-CREATE UNIQUE INDEX fare_deals_one_open_idx ON fare_deals (plan_id, kind, search_key) WHERE closed_at IS NULL;
+-- At most one OPEN deal per item, kind and search key, decided by the database so overlapping runs cannot race two in.
+CREATE UNIQUE INDEX fare_deals_one_open_idx ON fare_deals (trip_id, kind, search_key) WHERE closed_at IS NULL;
 
 -- Serves the cascade from fare_checks.
 CREATE INDEX fare_deals_check_idx ON fare_deals (check_id);

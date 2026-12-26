@@ -23,3 +23,13 @@
 - N4 TB-S9 "still bites" check partly re-implements the filter; covers 4 of 9 loyalty Ui suites.
 - N5 Fare history dialog and "Open in Google Flights" unreachable until TV1c; new watches cannot be
   started (owner accepted, A0b).
+
+# TV1c nits (G3 ACCEPT_WITH_NITS, 2026-12-26)
+
+- N1 A watched item that goes Past / `went` has no turn-off in the UI; the watch row and history stay
+  (Q7/S5 mandate). Only `DELETE /api/v1/trips/[id]/fare-watch` removes it.
+- N2 Deleting a household member changes an item's passenger count without closing its open deal until
+  the next daily run (no push affected).
+- N3 fareWatchUi.test.ts price expectation uses the same formatter as the component; format coverage
+  rests on the frozen fares.test.ts table.
+- N4 FIXED (orchestrator): scheduler comment now says travel items.

@@ -54,3 +54,6 @@ essentially it's the same thing."
 - D14 Nights & Miles' "Trips" tab is relabelled "Bookings" in TV1b; its `?tab=trips` value stays.
 - Defaults accepted without asking: bare `/travel` shows the new page (Q1); two fare watches on one
   trip: lowest plan id wins, destinations unioned (Q12); old place/plan API paths removed in TV1d.
+- D15 (owner, 2026-12-26): go-ahead for TV1d's table drop (place_visits, place_plan_members, place_plans
+  and the superseded fare-watch plan key), after the server-side CSV backups, which the owner runs (remote
+  writes go through the owner's `!`).

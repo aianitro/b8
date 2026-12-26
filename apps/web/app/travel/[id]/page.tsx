@@ -12,9 +12,13 @@ export const dynamic = 'force-dynamic';
 //
 // TODAY IS POSTGRES'S `CURRENT_DATE`, for the form's "We already went" offer; no clock is read here.
 //
-// THE FARE LINE (Q9a) is drawn only for an UPCOMING item with a fare watch mapped to it, read-only. Its read failing is
-// one fixed log line and no line; the rest of the page renders. A failed members read leaves the head without names
-// (its places still show) rather than failing the page.
+// THE FARE BLOCK (TV1c, SPEC-TV1c.md Q12) is read only for an UPCOMING item: its summary (`loadTripFareSummary`, null
+// when unwatched) and the household's fare settings (whether the server holds a key, the home airports). Its state is
+// `tripFareBlock` over the server's item, today and whether a watch exists, so the page decides nothing of its own:
+// Watch fares on a watchable item, the fare line and Fares on a watched one, the one sentence on a year item, history
+// and Turn off only on a watched item that cannot be searched, nothing on a Past item. Either read failing is one fixed
+// log line and NO fare block at all (never a Watch fares button over an unknown watch); the rest of the page renders.
+// A failed members read leaves the head without names (its places still show) rather than failing the page.
 //
 // TEXT-BEARING for the gift surface check: charges and candidates carry ledger labels, read through `visibleTransactions`
 // for this viewer (`pageViewer`), so a charge masked from the viewer is neither listed nor counted. H26 of
@@ -25,11 +29,13 @@ import db from '@/lib/db';
 import { pageViewer } from '@/lib/giftViewer';
 import { candidates, suggestions, tripDetail } from '@/lib/tripsStore';
 import { loadTravelMemberNames, type TravelMemberName } from '@/lib/travelStore';
-import { loadTripFareSummary } from '@/lib/fareWatchStore';
+import { loadFareSettings, loadTripFareSummary } from '@/lib/fareWatchStore';
+import { fareServerFacts } from '@/lib/fareWatch';
+import { tripFareBlock } from '@/lib/travel/travelPage';
 import { TripIdSchema } from '@b8/contracts/trips';
-import type { FareSummary } from '@b8/contracts/fares';
+import type { FareSettingsResponse, FareSummary } from '@b8/contracts/fares';
 import TripItemHeader from '@/components/TripItemHeader';
-import TripFareLine from '@/components/TripFareLine';
+import FareWatchSummary from '@/components/FareWatchSummary';
 import TripFigures from '@/components/TripFigures';
 import TripLines from '@/components/TripLines';
 import TripCharges from '@/components/TripCharges';
@@ -53,16 +59,23 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
     db.query<{ d: string }>('SELECT CURRENT_DATE::text AS d').then((r) => r.rows[0].d),
   ]);
   if (!trip || !near.ok) notFound();
-  const [members, fare] = await Promise.all([
+  // `undefined` is a failed read (no fare block at all), `null` an item with no watch; the two are never confused.
+  const [members, fare, fareSettings] = await Promise.all([
     loadTravelMemberNames().catch((err: unknown): TravelMemberName[] => { logFailure('travel members load failed', err); return []; }),
     trip.tab === 'upcoming'
-      ? loadTripFareSummary(id).catch((err: unknown): FareSummary | null => { logFailure('trip fare load failed', err); return null; })
-      : Promise.resolve(null),
+      ? loadTripFareSummary(id).catch((err: unknown): FareSummary | null | undefined => { logFailure('trip fare load failed', err); return undefined; })
+      : Promise.resolve(undefined),
+    trip.tab === 'upcoming'
+      ? loadFareSettings(fareServerFacts()).catch((err: unknown): FareSettingsResponse | undefined => { logFailure('fare settings load failed', err); return undefined; })
+      : Promise.resolve(undefined),
   ]);
+  const fareState = fare === undefined || fareSettings === undefined ? 'none' : tripFareBlock(trip, today, fare !== null);
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
       <TripItemHeader trip={trip} members={members} today={today} />
-      <TripFareLine summary={fare} />
+      {fare !== undefined && fareSettings !== undefined ? (
+        <FareWatchSummary tripId={id} name={trip.name} state={fareState} summary={fare} settings={fareSettings} />
+      ) : null}
       <TripFigures trip={trip} />
       <TripLines trip={trip} />
       <TripCharges trip={trip} />

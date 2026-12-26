@@ -167,9 +167,10 @@ export const ROUTES: Surface[] = [
   { file: 'app/api/v1/places/plans/[id]/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/places/plans/[id]/visited/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/places/plans/[id]/trip/route.ts', classes: ['no-transaction-data'] },
-  // Fare watching (FW1). Home airports, a plan's fare watch, its fare checks and deals: fare tables and
-  // place_plans only, so nothing here can carry a gift.
-  { file: 'app/api/v1/places/plans/[id]/fare-watch/route.ts', classes: ['no-transaction-data'] },
+  // Fare watching (FW1, re-keyed to the travel item by TV1c). Home airports, an item's fare watch, its fare checks and
+  // deals: the fare tables, the item's name, period columns and flags, and a count of its members only, never a ledger
+  // row or a figure of the item, so nothing here can carry a gift. (The planned visit's fare-watch route is removed.)
+  { file: 'app/api/v1/trips/[id]/fare-watch/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/fares/settings/route.ts', classes: ['no-transaction-data'] },
   // Travel (TV1a). The map derived from travel items: member ids, pin colour keys, place codes, item ids and
   // period labels. It reads household_members, trips' period columns and flags, trip_places and trip_members,

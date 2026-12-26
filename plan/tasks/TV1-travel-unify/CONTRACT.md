@@ -130,3 +130,113 @@ See the report that delivered this file for the literal list and expected output
 3. `(cd packages/contracts && npx tsc --noEmit --incremental false 2>&1 | grep "error TS" | grep -v "\.test\.ts" | grep -v " 2\.ts" | wc -l)` expects `0`.
 4. `npx eslint packages/contracts/trips.ts packages/contracts/travel.ts packages/contracts/index.ts packages/contracts/trips.test.ts packages/contracts/travel.test.ts; echo "exit=$?"` expects `exit=0`.
 5. Spec blocks C, D, E, F and #12 with the literal results in the table above.
+
+---
+
+## TV1c (contract-guardian, G1)
+
+Sub-task TV1c of TV1-travel-unify. Authority: SPEC-TV1c.md and its amendments A0a, A0b. No shell was available to the
+guardian: nothing below was executed. The orchestrator runs the commands in the last subsection.
+
+### Change classification (BUILD.md section 9.2)
+
+**Breaking (controlled).** `plan_fare_watches` is renamed `trip_fare_watches` and its primary key moves from `plan_id` to
+`trip_id`; `fare_checks` and `fare_deals` swap their `plan_id` column for `trip_id`; in the contract `FareWatchSchema.planId`
+and `FareAlertDealSchema.planId` become `tripId`, and `planFareSearches` accepts a year text and null. Every consumer is in
+this repository and the implementer updates them in TV1c. One table is added (`trip_fare_watch_origins`, deviation 1).
+`db/schema.sql` is in step. No committed migration was edited.
+
+### Rationale
+
+- **Re-key in place (Q1), no second table.** Check, deal and notice rows keep their ids, so every deal id, notice and
+  `search_key` of a mapped watch survives; the Up only replaces the key columns and rewrites no price, key text, date,
+  status, timestamp, deal or notice value.
+- **Unmapped watches are deleted (Q2)** with their checks, deals and notices, by the existing cascades, in one `DELETE`; a
+  `RAISE NOTICE` prints the four counts. The header carries the count query and the `\copy` backups the owner takes first.
+- **The planner never throws for an item that cannot be searched.** A year item or an undated item is an ordinary state of a
+  watched item (Q7), so `planFareSearches` returns `{ overlap: false, searches: [] }` for `'YYYY'` (1900 to 2100) and for
+  `null`, and still throws `RangeError` for any other malformed date, so a typo is not silently swallowed. Whether a dated
+  item is watchable (not past, not `went`, not `needsConfirm`) needs flags the planner does not hold; that rule stays with the
+  caller (Q5), and the doc comment says so.
+- **Column order follows the migration, not taste.** `trip_id` is last in the three re-keyed tables in `db/schema.sql`
+  (as TV1a put it last in `plan_fare_watches`), so a `pg_dump` of a migrated database and `db/schema.sql` agree.
+
+### Files (all inside the contract surface)
+
+| File | Change |
+|---|---|
+| `migrations/1794700000000_trip_fare_watch.sql` (new) | Up and Down, header with the count query and the `\copy` backups |
+| `db/schema.sql` | `trip_fare_watches`, `trip_fare_watch_origins`, `trip_id` on `fare_checks` and `fare_deals`, the two indexes, the section comments |
+| `packages/contracts/fares.ts` | `tripId` on `FareWatchSchema` and `FareAlertDealSchema`, summaries key comment, planner accepts `'YYYY'` and `null`, `planDate` typed `string \| null`, doc comments say item and `/trips/[id]/fare-watch` |
+| `packages/contracts/fares.test.ts` | pre-existing `planId` literals re-keyed to `tripId` (five lines, no assertion deleted or weakened); new describes TV1c-C1 to C5 |
+| `plan/tasks/TV1-travel-unify/CONTRACT.md` | this section |
+
+Not touched: `trips.ts`, `travel.ts`, `places.ts`, `placePlans.ts`, `index.ts`, any committed migration, any store, route,
+component, page or fixture.
+
+### Deviations from the spec, each with its reason
+
+1. **New table `trip_fare_watch_origins (trip_id PK, plan_id UNIQUE NOT NULL)`.** The spec requires the Down to give every
+   mapped watch its original plan id (Block F, `plan-keys-restored`), and requires zero `plan_id` columns on the three fare
+   tables (Block D line 6). Only a separate record can satisfy both: after TV1a a plan that became an item is linked to it by
+   no column. The table is provenance (a past fact that cannot be recomputed), like `trip_conversion_origins`; nothing reads
+   it at run time; `trip_id` references the watch with `ON DELETE CASCADE`; `plan_id` has no foreign key because TV1d drops
+   `place_plans`. The Down restores a watch only while an origin row exists AND its plan still exists, and deletes the others
+   (a watch created after the Up, a watch whose plan was deleted). This matches the spec's Rollback text.
+   **Implementer rule:** a watch write must be an upsert on `trip_id`, never delete then insert, or the origin row cascades
+   away and the Down cannot restore that watch.
+2. **Constraint and index names are renamed with the table** (`trip_fare_watches_*`, `fare_checks_trip_id_fkey`,
+   `fare_deals_trip_id_fkey`, `fare_checks_trip_search_idx`; `fare_deals_one_open_idx` keeps its name). A table rename alone
+   leaves the old `plan_fare_watches_*` names on a table that no longer has plans. The Down renames them back so TV1a's own
+   Down (`DROP CONSTRAINT plan_fare_watches_trip_id_fkey`, `DROP INDEX plan_fare_watches_trip_key`) still finds them.
+3. **The Down puts `plan_id` last in column order** on the three tables (it re-adds the column). Column ORDER differs from a
+   database that never ran TV1c; names, types and constraints are identical. The checksum fixtures must name their columns
+   (they do: "every column except the owner key" is a list, not `SELECT *` in positional order); a `row(t.*)` hash would differ.
+4. **Spec contradiction, #16 against the C5 layering rule (needs an orchestrator ruling).** C5 and the existing layering test
+   say `fares.ts` imports exactly `zod` and `./placePlans` (the strict calendar parse `parsePlanDate` is shared, not copied,
+   which is the point of this role). Acceptance #16 greps `fares.ts` for `placePlans'` and expects no output, which that one
+   import line (`import { parsePlanDate } from './placePlans';`) matches. The guardian kept the import (copying a second
+   calendar parser is exactly the drift this role exists to prevent) and recommends amending #16 to ignore that one line, for
+   example by dropping `placePlans'` from #16's pattern for `fares.ts` only. If the owner prefers the opposite, TV1d moving
+   `parsePlanDate` into a neutral contract file removes the import; that is not TV1c's change.
+5. **Spec says the implementer writes `fares.test.ts`; the task brief assigns the contract-level tests to the guardian.**
+   They are in `packages/contracts/**`, so the guardian wrote them (44 new tests) and re-keyed the five pre-existing
+   `planId` literals the contract change itself breaks. The implementer must not rewrite them.
+6. **`FarePlanInput.planDate` keeps its field name** although it now carries an item's start text; renaming it would ripple
+   into every caller for no gain. Its doc comment says what it holds.
+
+### Exact expected literals changed by this shape
+
+The spec's Block D and E literals stand unchanged (`6`, `5`, `3`, `3`, `t`, `0`, `{HND,NRT}|7`, `0`,
+`Germany;Italy;Kyoto, Japan;Portugal;Spain;ZQTV Spring`, `5`, `3`, `8`; and `ctl=0 dup-watch=1 bad-dest=1 dup-dest=1
+bad-nights=1 no-trip=1`, `0`, `5|3|3`, `4|2|2`). The origin table adds these, which the orchestrator may add to the block
+run (they are not in the spec): after block C `select count(*) from trip_fare_watch_origins` gives `6`, and
+`select count(*) from trip_fare_watch_origins o where not exists (select 1 from trip_fare_watches w where w.trip_id = o.trip_id)`
+gives `0`; after the `ZQTV Spring` delete of block E the first count is `5`.
+The migration prints one notice on the fixture: `trip_fare_watch: deleted 2 unmapped watch(es) with 2 check(s), 2 deal(s) and 2 notice(s)`.
+
+### Known open points for the orchestrator and the implementer
+
+- Web `tsc` (acceptance #1) is expected to FAIL after this G1 step: the store, routes, components and pages still read
+  `plan_id`, `planId` and the old route. That is implementer work. The contracts-only `tsc` must be clean.
+- The migration was not executed. Every statement was read against `1794500000000_fare_watch.sql` and
+  `1794600000000_travel_items.sql`; constraint names assumed are the PostgreSQL defaults (`fare_checks_plan_id_fkey`,
+  `fare_deals_plan_id_fkey`, `plan_fare_watches_pkey`, `plan_fare_watches_plan_id_fkey`). A wrong name fails loudly at the Up.
+- The Down is not lossless (header lists what it deletes). After TV1d drops `place_plans` it deletes every watch.
+
+### G1 commands for the orchestrator (run from `/Users/andreianpilogov/Documents/b8/app`)
+
+1. `(cd apps/web && npx vitest run ../../packages/contracts/fares.test.ts); echo "exit=$?"` expects `exit=0`, every
+   pre-existing case green, 44 new tests (TV1c-C1 to C5).
+2. `(cd apps/web && npx vitest run ../../packages/contracts); echo "exit=$?"` expects `exit=0`.
+3. `(cd packages/contracts && npx tsc --noEmit --incremental false 2>&1 | grep "error TS" | grep -v "\.test\.ts" | grep -v " 2\.ts" | wc -l)` expects `0`.
+4. `npx eslint packages/contracts/fares.ts packages/contracts/fares.test.ts; echo "exit=$?"` expects `exit=0`.
+5. Fresh-DB round trip, `dropdb --if-exists b8_tv1c_g1; createdb b8_tv1c_g1`, then with `U=postgresql://localhost/b8_tv1c_g1`:
+   `DATABASE_URL=$U npx node-pg-migrate up -m migrations >/dev/null; echo "up=$?"` then `DATABASE_URL=$U npx node-pg-migrate down 1 -m migrations >/dev/null; echo "down=$?"`
+   then `DATABASE_URL=$U npx node-pg-migrate up 1 -m migrations >/dev/null; echo "reup=$?"` then
+   `DATABASE_URL=$U npx node-pg-migrate down 2 -m migrations >/dev/null; echo "down2=$?"` then
+   `DATABASE_URL=$U npx node-pg-migrate up 2 -m migrations >/dev/null; echo "up2=$?"`; expects `up=0`, `down=0`, `reup=0`, `down2=0`, `up2=0`.
+6. Shape after step 5: `psql -d b8_tv1c_g1 -Atc "select to_regclass('trip_fare_watches') is not null, to_regclass('plan_fare_watches') is null, to_regclass('trip_fare_watch_origins') is not null"` expects `t|t|t`;
+   `psql -d b8_tv1c_g1 -Atc "select count(*) from information_schema.columns where table_schema = 'public' and table_name in ('trip_fare_watches','fare_checks','fare_deals') and column_name = 'plan_id'"` expects `0`.
+7. Down shape: `DATABASE_URL=$U npx node-pg-migrate down 1 -m migrations >/dev/null; psql -d b8_tv1c_g1 -Atc "select to_regclass('plan_fare_watches') is not null, to_regclass('trip_fare_watches') is null, to_regclass('trip_fare_watch_origins') is null"` expects `t|t|t`; then `DATABASE_URL=$U npx node-pg-migrate up 1 -m migrations >/dev/null; echo "up3=$?"` expects `up3=0`.
+8. Data round trip: spec blocks C, D, E, F (#5 to #8) once the implementer's fixtures exist, and `dropdb b8_tv1c_g1` afterwards.

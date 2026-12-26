@@ -18,6 +18,7 @@ import {
   FareSettingsResponseSchema,
   FareSummariesSchema,
   FareSummarySchema,
+  FareWatchSchema,
   FareWatchDeleteResponseSchema,
   FareWatchDetailResponseSchema,
   FareWatchRequestSchema,
@@ -191,7 +192,7 @@ describe('FW1-C3 watch request', () => {
 
   it('answers a stored watch and a delete answer', () => {
     expect(
-      FareWatchResponseSchema.safeParse({ watch: { planId: 3, destinations: ['NRT'], nights: 7, targetPrice: null } }).success,
+      FareWatchResponseSchema.safeParse({ watch: { tripId: 3, destinations: ['NRT'], nights: 7, targetPrice: null } }).success,
     ).toBe(true);
     expect(FareWatchDeleteResponseSchema.safeParse({ removed: false }).success).toBe(true);
     expect(FareWatchDeleteResponseSchema.safeParse({ removed: 'no' }).success).toBe(false);
@@ -912,7 +913,7 @@ describe('payload shapes', () => {
     expect(FareSummarySchema.safeParse({ price: 0, ageDays: 0, deal: false, lastFailed: false }).success).toBe(false);
   });
 
-  it('summaries are keyed by plan id text', () => {
+  it('summaries are keyed by trip id text', () => {
     const summary = { price: 450, ageDays: 0, deal: false, lastFailed: false };
     expect(FareSummariesSchema.safeParse({ '3': summary }).success).toBe(true);
     expect(FareSummariesSchema.safeParse({}).success).toBe(true);
@@ -921,7 +922,7 @@ describe('payload shapes', () => {
   });
 
   it('the detail answer: no watch means nothing else; a watch needs a summary', () => {
-    const watch = { planId: 3, destinations: ['NRT'], nights: 7, targetPrice: null };
+    const watch = { tripId: 3, destinations: ['NRT'], nights: 7, targetPrice: null };
     const summary = { price: null, ageDays: null, deal: false, lastFailed: false };
     expect(FareWatchDetailResponseSchema.safeParse({ watch: null, current: null, checks: [], deals: [] }).success).toBe(true);
     expect(FareWatchDetailResponseSchema.safeParse({ watch, current: summary, checks: [CHECK], deals: [] }).success).toBe(true);
@@ -930,7 +931,7 @@ describe('payload shapes', () => {
   });
 
   it('the detail answer holds at most the history limit', () => {
-    const watch = { planId: 3, destinations: ['NRT'], nights: 7, targetPrice: null };
+    const watch = { tripId: 3, destinations: ['NRT'], nights: 7, targetPrice: null };
     const summary = { price: 700, ageDays: 1, deal: false, lastFailed: false };
     const many = (n: number) => Array.from({ length: n }, () => CHECK);
     expect(FareWatchDetailResponseSchema.safeParse({ watch, current: summary, checks: many(60), deals: [] }).success).toBe(true);
@@ -938,9 +939,157 @@ describe('payload shapes', () => {
   });
 
   it('the alert deal carries a label, a price, a kind and an age', () => {
-    const alert = { id: 1, planId: 3, placeLabel: 'Kyoto, Japan', kind: 'new_low', price: 700, daysSince: 0 };
+    const alert = { id: 1, tripId: 3, placeLabel: 'Kyoto, Japan', kind: 'new_low', price: 700, daysSince: 0 };
     expect(FareAlertDealSchema.safeParse(alert).success).toBe(true);
     expect(FareAlertDealSchema.safeParse({ ...alert, placeLabel: '' }).success).toBe(false);
     expect(FareAlertDealSchema.safeParse({ ...alert, daysSince: -1 }).success).toBe(false);
+  });
+});
+
+// ─── TV1c-C1 to C5: the watch hangs off a travel item (plan/tasks/TV1-travel-unify/SPEC-TV1c.md) ──
+
+describe('TV1c-C1 planner, year and undated items', () => {
+  it.each([['2099'], ['1900'], ['2100'], [null]])('planDate %j gives no search and no overlap, and does not throw', (planDate) => {
+    expect(planFareSearches({ ...PLAN, planDate })).toEqual({ overlap: false, searches: [] });
+  });
+
+  it('a year or undated item is never an overlap, even when every home airport is a destination', () => {
+    const same = { ...PLAN, homeAirports: ['ATL', 'JFK'], destinations: ['JFK', 'ATL'] };
+    expect(planFareSearches({ ...same, planDate: '2099' })).toEqual({ overlap: false, searches: [] });
+    expect(planFareSearches({ ...same, planDate: null })).toEqual({ overlap: false, searches: [] });
+    expect(planFareSearches({ ...same, planDate: '2027-04-05' })).toEqual({ overlap: true, searches: [] });
+  });
+
+  it.each([['2099-13'], ['abc'], [''], ['2099-02-30'], ['1899'], ['2101'], ['20991'], ['209']])(
+    'planDate %j still throws RangeError',
+    (planDate) => {
+      expect(() => planFareSearches({ ...PLAN, planDate })).toThrow(RangeError);
+    },
+  );
+
+  it('a year or undated item still refuses malformed nights, members and airports', () => {
+    expect(() => planFareSearches({ ...PLAN, planDate: null, nights: 0 })).toThrow(RangeError);
+    expect(() => planFareSearches({ ...PLAN, planDate: '2099', members: 1.5 })).toThrow(RangeError);
+    expect(() => planFareSearches({ ...PLAN, planDate: null, homeAirports: ['atl'] })).toThrow(RangeError);
+    expect(() => planFareSearches({ ...PLAN, planDate: '2099', today: '2027-03' })).toThrow(RangeError);
+  });
+
+  it('a day item and a month item are unchanged by the new inputs', () => {
+    expect(planFareSearches(PLAN).searches.map((s) => s.searchKey)).toEqual(['2027-04-05|2027-04-12|2|ATL,JFK|HND,NRT']);
+    expect(planFareSearches({ ...PLAN, planDate: '2027-04' }).searches.map((s) => s.outboundDate)).toEqual([
+      '2027-04-07',
+      '2027-04-14',
+      '2027-04-21',
+    ]);
+  });
+});
+
+describe('TV1c-C2 the key is a trip id', () => {
+  const WATCH = { tripId: 7, destinations: ['HND'], nights: 7, targetPrice: null };
+  const ALERT = { id: 1, tripId: 7, placeLabel: 'ZQTV Spring', kind: 'target', price: 450, daysSince: 0 };
+  const SUMMARY = { price: 450, ageDays: 0, deal: false, lastFailed: false };
+
+  it('FareWatchSchema parses a tripId and refuses a planId, alone or beside it', () => {
+    expect(FareWatchSchema.safeParse(WATCH).success).toBe(true);
+    const { tripId, ...rest } = WATCH;
+    expect(tripId).toBe(7);
+    expect(FareWatchSchema.safeParse({ ...rest, planId: 7 }).success).toBe(false);
+    expect(FareWatchSchema.safeParse({ ...WATCH, planId: 7 }).success).toBe(false);
+    expect(FareWatchSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it.each([[0], [-1], [1.5], [2147483648], ['7']])('FareWatchSchema refuses tripId %j', (tripId) => {
+    expect(FareWatchSchema.safeParse({ ...WATCH, tripId }).success).toBe(false);
+  });
+
+  it('FareAlertDealSchema parses a tripId and refuses a planId, alone or beside it', () => {
+    expect(FareAlertDealSchema.safeParse(ALERT).success).toBe(true);
+    const { tripId, ...rest } = ALERT;
+    expect(tripId).toBe(7);
+    expect(FareAlertDealSchema.safeParse({ ...rest, planId: 7 }).success).toBe(false);
+    expect(FareAlertDealSchema.safeParse({ ...ALERT, planId: 7 }).success).toBe(false);
+    expect(FareAlertDealSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it('FareSummariesSchema accepts the key "7" and refuses "0", "07" and "x"', () => {
+    expect(FareSummariesSchema.safeParse({ '7': SUMMARY }).success).toBe(true);
+    expect(FareSummariesSchema.safeParse({ '0': SUMMARY }).success).toBe(false);
+    expect(FareSummariesSchema.safeParse({ '07': SUMMARY }).success).toBe(false);
+    expect(FareSummariesSchema.safeParse({ x: SUMMARY }).success).toBe(false);
+  });
+
+  it('the stored-watch answer carries the trip id', () => {
+    expect(FareWatchResponseSchema.safeParse({ watch: WATCH }).success).toBe(true);
+    expect(FareWatchResponseSchema.safeParse({ watch: { ...WATCH, tripId: undefined, planId: 7 } }).success).toBe(false);
+  });
+});
+
+describe('TV1c-C3 the detail answer keeps its two cross-field rules', () => {
+  const watch = { tripId: 7, destinations: ['HND', 'NRT'], nights: 7, targetPrice: 450 };
+  const summary = { price: 700, ageDays: 1, deal: true, lastFailed: false };
+
+  it('no watch means nothing else', () => {
+    expect(FareWatchDetailResponseSchema.safeParse({ watch: null, current: null, checks: [], deals: [] }).success).toBe(true);
+    expect(FareWatchDetailResponseSchema.safeParse({ watch: null, current: summary, checks: [], deals: [] }).success).toBe(false);
+    expect(FareWatchDetailResponseSchema.safeParse({ watch: null, current: null, checks: [CHECK], deals: [] }).success).toBe(false);
+    const deal = { id: 1, kind: 'target', searchKey: 'k', price: 450, openedOn: '2031-04-01' };
+    expect(FareWatchDetailResponseSchema.safeParse({ watch: null, current: null, checks: [], deals: [deal] }).success).toBe(false);
+  });
+
+  it('a watch has a summary', () => {
+    expect(FareWatchDetailResponseSchema.safeParse({ watch, current: summary, checks: [CHECK], deals: [] }).success).toBe(true);
+    expect(FareWatchDetailResponseSchema.safeParse({ watch, current: null, checks: [], deals: [] }).success).toBe(false);
+  });
+
+  it('a watch with a plan key is refused', () => {
+    const { tripId, ...rest } = watch;
+    expect(tripId).toBe(7);
+    expect(
+      FareWatchDetailResponseSchema.safeParse({ watch: { ...rest, planId: 7 }, current: summary, checks: [], deals: [] }).success,
+    ).toBe(false);
+  });
+});
+
+describe('TV1c-C4 the watch request is unchanged', () => {
+  it('defaults nights to 7 and targetPrice to null', () => {
+    expect(FareWatchRequestSchema.parse({ destinations: ['NRT'] })).toEqual({ destinations: ['NRT'], nights: 7, targetPrice: null });
+  });
+
+  it('normalises lower case and surrounding spaces', () => {
+    expect(FareWatchRequestSchema.parse({ destinations: ['hnd', ' nrt'] }).destinations).toEqual(['HND', 'NRT']);
+  });
+
+  it.each([[{ nights: 0 }], [{ nights: 61 }], [{ nights: 7.5 }], [{ nights: '7' }], [{ targetPrice: 0 }], [{ targetPrice: 450.5 }], [{ targetPrice: '450' }]])(
+    'refuses %j',
+    (patch) => {
+      expect(FareWatchRequestSchema.safeParse({ destinations: ['NRT'], ...patch }).success).toBe(false);
+    },
+  );
+
+  it('refuses seven destinations, a duplicate destination, an extra key and a trip id in the body', () => {
+    expect(FareWatchRequestSchema.safeParse({ destinations: ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF', 'GGG'] }).success).toBe(false);
+    expect(FareWatchRequestSchema.safeParse({ destinations: ['NRT', 'nrt'] }).success).toBe(false);
+    expect(FareWatchRequestSchema.safeParse({ destinations: ['NRT'], x: 1 }).success).toBe(false);
+    expect(FareWatchRequestSchema.safeParse({ destinations: ['NRT'], tripId: 7 }).success).toBe(false);
+    expect(FareWatchRequestSchema.safeParse({ destinations: ['NRT'], planId: 7 }).success).toBe(false);
+  });
+});
+
+describe('TV1c-C5 layering', () => {
+  const source = readFileSync(fileURLToPath(new URL('./fares.ts', import.meta.url)), 'utf8');
+
+  it('fares.ts imports exactly what it imported before TV1c', () => {
+    const froms = Array.from(source.matchAll(/^import[^;]*?from '([^']+)';/gm)).map((m) => m[1]);
+    expect(froms.sort()).toEqual(['./placePlans', 'zod']);
+  });
+
+  it.each([['new Date('], ['Date.now'], ['Date.UTC'], ['Intl.'], ['toLocale']])('fares.ts never contains %s', (word) => {
+    expect(source.includes(word)).toBe(false);
+  });
+
+  it('fares.ts names no plan key, plan table or plan route', () => {
+    for (const word of ['plan_id', 'planId', 'place_plans', 'plan_fare_watches', 'places/plans']) {
+      expect(source.includes(word), word).toBe(false);
+    }
   });
 });

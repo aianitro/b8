@@ -70,6 +70,7 @@ import {
 } from './domain/trips';
 import { budgetDifferenceOf, plannedForYear } from './domain/tripBudget';
 import { itemSuggestionWindow } from './domain/tripWindow';
+import { closeStaleTripFareDeals } from './fareWatchStore';
 import {
   itemMemberIdsOf, itemPeriodOf, itemPickerOrder, itemPlacesOf, itemTab, sortItemsForTab, type StoredItemPlace,
 } from './domain/travelItems';
@@ -416,12 +417,21 @@ async function patchTripIn(client: PoolClient, id: number, body: TripPatchReques
     [id, name, note, precision, start, end, budget, went, needsConfirm]);
   if (body.places !== undefined) await replacePlaces(client, id, body.places);
   if (body.memberIds !== undefined) await replaceMembers(client, id, body.memberIds);
+  // TV1c (SPEC-TV1c.md Q11): an edit that can change the item's fare searches — its period, its flags, its members
+  // (the passenger count) or its places — closes, in this same transaction, every open fare deal of the item whose
+  // search the edited item no longer makes, so a Deal mark and a bell entry never outlive their search until the next
+  // morning. A rename, a note or a budget changes no search and is left out, so it closes nothing. The fare store
+  // owns the rule; nothing about fares is decided here.
+  const searchesMayChange = body.precision !== undefined || body.start !== undefined || body.end !== undefined
+    || body.went !== undefined || body.needsConfirm !== undefined || body.memberIds !== undefined || body.places !== undefined;
+  if (searchesMayChange) await closeStaleTripFareDeals(client, id);
   return { ok: true, value: null };
 }
 
 /**
  * Deletes the trip, its lines and its links (the foreign keys cascade); no ledger row is touched.
- * TV1a: its places, members and dismissals cascade too, and a fare watch mapped to it (`plan_fare_watches.trip_id`).
+ * TV1a: its places, members and dismissals cascade too; TV1c: so do its fare watch (`trip_fare_watches`) and that
+ * watch's checks, deals and notices.
  */
 export async function deleteTrip(id: number): Promise<TripResult<{ id: number }>> {
   const r = await db.query<{ id: number }>('DELETE FROM trips WHERE id = $1 RETURNING id', [id]);

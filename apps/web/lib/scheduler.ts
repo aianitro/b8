@@ -109,7 +109,7 @@ export async function runDailyJob() {
   // crossed a lead threshold to every active user not yet told — after the charge pass, so it reads
   // this morning's data, and before the digest, which it does not touch. Resolves rather than rejects.
   await runLoyaltyAlertsDaily();
-  // Fare watching (FW1): the due fare searches of the watched planned visits, under a hard monthly cap,
+  // Fare watching (FW1): the due fare searches of the watched travel items (TV1c), under a hard monthly cap,
   // each answer stored as a dated check with its deal decisions, then one content-free ping per active
   // user with a new deal — after the loyalty alerts and before the digest, which it does not touch. With
   // no source key it logs one line and sends nothing. Resolves rather than rejects.

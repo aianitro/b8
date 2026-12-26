@@ -90,3 +90,34 @@ eslint of the new/edited page, component and lib files: no errors; `npm run buil
 `/travel/[id]`, `/travel/miles`); travel unit tests 112 green after the N1 fix; web tsc 0; full suite in
 the pre-commit hook. Committed on local main with TV1a; push of both awaits the owner's go-ahead and the
 migration-header backups.
+
+## TV1c — Tier Full (migration re-keying fare watches, contract change, outbound SerpApi surface)
+## G0 — PASS 2026-12-26 (orchestrator), TV1c
+SPEC-TV1c.md from spec-writer (fresh dispatch, persisted verbatim, A0a/A0b appended). Toolchain on HEAD
+`22f796c`: T1 `1`; T2 `up 1` exit 0; T4 `1`; T5 `0`; T7 `0` dataless; T8 port free, `OK H1-H28`. T3 at G1.
+Prod has 0 fare watches (read-only, 2026-12-26). Frozen.
+
+## G1 — PASS 2026-12-26 (orchestrator ran the commands; guardian has no shell), TV1c
+Files: migration `1794700000000_trip_fare_watch.sql` (up+down), `db/schema.sql`, `packages/contracts/
+fares.ts`, `fares.test.ts` (5 literals re-keyed, 44 new), CONTRACT.md "## TV1c" (class breaking-controlled,
+deviations 1–4 accepted, incl. new provenance table `trip_fare_watch_origins`). Results: contracts 21 files
+/ 890 tests; contracts tsc 0; eslint exit 0; fresh `b8_tv1c_g1` up/down 1/up 1/down 2/up 2 all 0; tables
+`t|t|t`, plan_id columns `0`; down 1 `t|t|t`; up3 0. Rulings → A1 (#16 import exempt; fares.test.ts frozen).
+Blocks C–F at G2 with the implementer's fixtures. Lease closed. Contracts frozen.
+
+## G2 — PASS 2026-12-26 (orchestrator), TV1c
+Implementer: 23/25 as specified; #16 and #23 ruled by A2. Orchestrator re-ran: dataless 0; money scan of
+added lines clean; frozen files (migration, schema, fares.ts, fares.test.ts) unchanged since G1 (mtimes
+before the G1 log); web tsc 0; unit 182 files / 2675 tests; fresh DB migrate exit 0, integration 75 files /
+840 tests (+31 conversion tests skipped off their own DBs, green in the implementer's #10); gift script
+`OK H1-H28`; build exit 0 with `/api/v1/trips/[id]/fare-watch`. Phone probe 390 px in EVIDENCE-TV1c.md
+(form not seen live: no SERPAPI_KEY by design).
+
+## G3 — ACCEPT_WITH_NITS 2026-12-26 (adversarial-reviewer, fresh), TV1c
+29 hypotheses, no BLOCK; N1–N4 in NITS.md (N4 fixed). Inconclusives run by orchestrator: I1 TV1c+TV1a
+down 2 with data on b8_tv1c_conv `down2-data=0`, `t|0`; I2 body sentence identical to FW1; I3
+`grep-exit=1`; I4 every FW1-I id carried over (`diff` 0).
+
+## G4 — PASS 2026-12-26 (orchestrator), TV1c
+Build exit 0 and full suites at G2; comment-only change since; pre-commit hook reruns the unit suite.
+Pushed on the owner's standing go-ahead ("push once the review passes").

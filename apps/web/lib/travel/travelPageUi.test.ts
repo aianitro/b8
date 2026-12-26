@@ -339,9 +339,9 @@ describe('TB-S7: the link inventory (Q15)', () => {
     expect(read('components/LoyaltyFindingsCard.tsx')).toContain('href="/travel/miles"');
     expect(read('components/LoyaltyCertificatePopup.tsx')).toContain('href="/travel/miles?tab=certificates"');
   });
-  it('points the fare deals card at /travel', () => {
-    const html = renderToStaticMarkup(createElement(FareDealsCard, { deals: [{ id: 1, planId: 2, placeLabel: 'Japan', kind: 'price_level', price: 9, daysSince: 0 }] }));
-    expect(html).toMatch(/<a [^>]*href="\/travel"[^>]*>Open<\/a>/);
+  it('points the fare deals card at the Travel item page of its deal (TV1c: /travel/<tripId>, was /travel)', () => {
+    const html = renderToStaticMarkup(createElement(FareDealsCard, { deals: [{ id: 1, tripId: 2, placeLabel: 'Japan', kind: 'price_level', price: 9, daysSince: 0 }] }));
+    expect(html).toMatch(/<a [^>]*href="\/travel\/2"[^>]*>Open<\/a>/);
     expect(strip(read('components/FareDealsCard.tsx'))).not.toMatch(/\/places/);
   });
   it('sends the old trip header back and after a delete to /travel?tab=<tab>', () => {
@@ -363,7 +363,16 @@ describe('TB-S7: the link inventory (Q15)', () => {
 describe('TB-S8: no old-model access from the pages', () => {
   it.each(PAGES)('%s imports no old store, no checklist, no plan component and no plan-keyed fare control', (f) => {
     const src = read(f);
-    expect(src).not.toMatch(/placesStore|placePlansStore|PlacesList|PlacesVisitCell|PlacePlan|TripPlaces|FareWatchSummary|FareWatchDialog/);
+    // TV1c: FareWatchSummary and FareWatchDialog are no longer plan-keyed (they take a trip id and request
+    // /api/v1/trips/<id>/fare-watch), so the item page may draw them; that they are trip-keyed is asserted just below.
+    expect(src).not.toMatch(/placesStore|placePlansStore|PlacesList|PlacesVisitCell|PlacePlan|TripPlaces/);
+  });
+  it('draws only a trip-keyed fare control: the fare components name no plan and no plan route (TV1c)', () => {
+    for (const f of ['components/FareWatchSummary.tsx', 'components/FareWatchDialog.tsx', 'components/TripFareLine.tsx']) {
+      const code = strip(read(f));
+      expect(code).not.toMatch(/planId|places\/plans|PlacePlan/);
+    }
+    expect(read('components/FareWatchDialog.tsx')).toContain('const path = `/api/v1/trips/${tripId}/fare-watch`;');
   });
   it('reads the map from the travel derivation and the names from household_members', () => {
     expect(read('app/travel/page.tsx')).toContain('loadTravelPageMap()');

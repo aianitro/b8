@@ -564,42 +564,64 @@ describe('TB-P12: scale and no cap', () => {
 
 // ─── TB-P13 ──────────────────────────────────────────────────────────────────────────────────
 
-describe('TB-P13: the fare line', () => {
+describe('TB-P13: the fare line (TV1c: the fare block of an upcoming item, keyed by the item)', () => {
+  /** A watch on the item itself (TV1c), and optionally one ok check on its current key, two days old. */
   async function watched(tripId: number, opts: { checks: boolean }): Promise<void> {
-    const planDate = (await one(`SELECT to_char(CURRENT_DATE + 30, 'YYYY-MM-DD') AS d`)).d as string;
     const today = (await one(`SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS d`)).d as string;
     await q(`INSERT INTO fare_settings (singleton, home_airports) VALUES (TRUE, '{ZQA}') ON CONFLICT (singleton) DO UPDATE SET home_airports = '{ZQA}'`);
-    const plan = (await one(`INSERT INTO place_plans (place_kind, place_code, plan_date, plan_precision, trip_id) VALUES ('country', 'JP', $1::date, 'day', $2) RETURNING id`, [planDate, tripId])).id as number;
-    await q(`INSERT INTO place_plan_members (plan_id, member_id) VALUES ($1, $2)`, [plan, ann]);
-    await q(`INSERT INTO plan_fare_watches (plan_id, destinations, nights, trip_id) VALUES ($1, '{HND}', 5, $2)`, [plan, tripId]);
+    await q(`INSERT INTO trip_fare_watches (trip_id, destinations, nights) VALUES ($1, '{HND}', 5)`, [tripId]);
     if (!opts.checks) return;
-    const s = planFareSearches({ today, planDate, nights: 5, members: 1, homeAirports: ['ZQA'], destinations: ['HND'] }).searches[0];
-    await q(`INSERT INTO fare_checks (plan_id, search_key, outbound_date, return_date, adults, departure_ids, arrival_ids, status, price, checked_on)
+    const planDate = (await one('SELECT start_text FROM trips WHERE id = $1', [tripId])).start_text as string;
+    const s = planFareSearches({ today, planDate, nights: 5, members: 1, homeAirports: ['ZQA'], destinations: ['HND'] }).searches[0]
+      ?? { searchKey: `${planDate}|zqtv-not-current`, outboundDate: planDate, returnDate: '2099-12-31', adults: 1, departureIds: 'ZQA', arrivalIds: 'HND' };
+    await q(`INSERT INTO fare_checks (trip_id, search_key, outbound_date, return_date, adults, departure_ids, arrival_ids, status, price, checked_on)
              VALUES ($1, $2, $3::date, $4::date, $5, $6, $7, 'ok', 450, CURRENT_DATE - 2)`,
-    [plan, s.searchKey, s.outboundDate, s.returnDate, s.adults, s.departureIds, s.arrivalIds]);
+    [tripId, s.searchKey, s.outboundDate, s.returnDate, s.adults, s.departureIds, s.arrivalIds]);
   }
+  const in30 = async () => (await one(`SELECT to_char(CURRENT_DATE + 30, 'YYYY-MM-DD') AS d`)).d as string;
   afterAll(async () => { await q(`DELETE FROM fare_settings`); });
-  it('shows the read-only fare line on an upcoming item with a mapped watch and a stored check', async () => {
-    const t = await item('Fare', { start: '2099-05-01' });
+  it('shows the fare line and one Fares control on an upcoming item with a watch and a stored check', async () => {
+    const t = await item('Fare', { start: await in30() });
     await watched(t, { checks: true });
     const html = await itemPage(t);
     const fare = html.slice(html.indexOf('<p data-item-fare=""'), html.indexOf('</p>', html.indexOf('data-item-fare=""')));
     expect(textOf(fare)).toBe(`Fare ${formatFarePrice(450)} 2 days ago`);
+    // The line itself is still only words; the control is the block's one button beside it.
     expect(fare).not.toMatch(/<button|<form|<input/);
+    expect([...html.matchAll(/data-fare-open="(\d+)"[^>]*>([^<]*)</g)].map((m) => [Number(m[1]), m[2]])).toEqual([[t, 'Fares']]);
   });
-  it('shows none on an upcoming item with no mapped watch, nor on a past item with one', async () => {
+  it('offers Watch fares and no line on an upcoming item with no watch, and nothing on a past item with one', async () => {
     const plain = await item('No Fare', { start: '2099-05-02' });
-    expect(await itemPage(plain)).not.toContain('data-item-fare');
+    const plainHtml = await itemPage(plain);
+    expect(plainHtml).not.toContain('data-item-fare');
+    expect([...plainHtml.matchAll(/data-fare-open="(\d+)"[^>]*>([^<]*)</g)].map((m) => [Number(m[1]), m[2]])).toEqual([[plain, 'Watch fares']]);
     const past = await item('Past Fare', { start: '2020-05-02' });
     await watched(past, { checks: true });
-    expect(await itemPage(past)).not.toContain('data-item-fare');
+    const pastHtml = await itemPage(past);
+    expect(pastHtml).not.toContain('data-item-fare');
+    expect(pastHtml).not.toContain('data-fare-open');
   });
-  it('keeps the page whole when the fare read fails', async () => {
+  it('says the one sentence and offers no control on an upcoming year item with no watch', async () => {
+    const year = await item('Year Fare', { precision: 'year', start: '2099' });
+    const html = await itemPage(year);
+    expect(html).not.toContain('data-fare-open');
+    expect(textOf(html)).toContain('Fare watching needs a trip with a day or a month.');
+  });
+  it('keeps the page whole and draws no fare block when the fare read fails', async () => {
     const t = await item('Fare Fails', { start: '2099-05-03' });
     await watched(t, { checks: false });
     rec.fail.add('fare');
     const html = await itemPage(t);
     expect(html).not.toContain('data-item-fare');
+    expect(html).not.toContain('data-fare-open');
+    expect(html).toContain('data-item-head=""');
+  });
+  it('keeps the page whole and draws no fare block when the fare settings read fails', async () => {
+    const t = await item('Fare Settings Fail', { start: '2099-05-04' });
+    rec.fail.add('settings');
+    const html = await itemPage(t);
+    expect(html).not.toContain('data-fare-open');
+    expect(html).not.toContain('Fare watching');
     expect(html).toContain('data-item-head=""');
   });
   it('draws the home airports control on /travel when the settings load, and omits it when they throw', async () => {

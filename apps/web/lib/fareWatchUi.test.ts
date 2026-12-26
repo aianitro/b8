@@ -1,5 +1,7 @@
 // FW1 — the fare watching UI, by source and by static render (FW1-UI1 to FW1-UI6), in the style of
-// PL2's `placePlansUi.test.ts`: no browser and no jsdom. What the dialog and the row do at 1440 and
+// PL2's `placePlansUi.test.ts`: no browser and no jsdom. TV1c re-keyed the watch from the planned visit to the
+// travel item: the dialog and the block take a `tripId` and the item's `name`, the card links to the item, and a
+// plan row draws no fare node at all (SPEC-TV1c.md Q13; the item-page states are `travel/tripFareUi.test.ts`). What the dialog and the row do at 1440 and
 // 390 px in a real browser is the scratch harness's (SPEC.md #20).
 //
 // EVERYTHING IS FABRICATED: `ZQFW1` names, made-up ids, literal dates, the airports ATL, JFK, HND and
@@ -14,7 +16,7 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import type { PlaceMember } from '@b8/contracts/places';
 import type { PlacePlan } from '@b8/contracts/placePlans';
-import type { FareAlertDeal, FareCheck, FareSettingsResponse, FareWatchDetailResponse } from '@b8/contracts/fares';
+import { formatFarePrice, type FareAlertDeal, type FareCheck, type FareSettingsResponse, type FareWatchDetailResponse } from '@b8/contracts/fares';
 import FareWatchSummary, { fareAgeText } from '@/components/FareWatchSummary';
 import FareWatchDialog, { FARE_DETAIL_FAILED } from '@/components/FareWatchDialog';
 import FareHomeAirports from '@/components/FareHomeAirports';
@@ -62,7 +64,7 @@ const check = (id: number, over: Partial<FareCheck> = {}): FareCheck => ({
   airlines: 'ZQFW1 Air, ZQFW1 Wings', stops: 1, priceLevel: 'low', typicalLow: 500, typicalHigh: 900, ...over,
 });
 const DETAIL: FareWatchDetailResponse = {
-  watch: { planId: 7, destinations: ['HND', 'NRT'], nights: 7, targetPrice: 500 },
+  watch: { tripId: 7, destinations: ['HND', 'NRT'], nights: 7, targetPrice: 500 },
   current: { price: 450, ageDays: 2, deal: true, lastFailed: false },
   checks: [
     check(30, { checkedOn: '2027-03-10', price: 450 }),
@@ -76,10 +78,11 @@ const DETAIL: FareWatchDetailResponse = {
   ],
 };
 const dialog = (props: Partial<Parameters<typeof FareWatchDialog>[0]> = {}) => renderToStaticMarkup(createElement(FareWatchDialog, {
-  planId: 7, place: 'Japan', watched: true, configured: true, homeAirports: ['ATL', 'JFK'], initialDetail: DETAIL, ...props,
+  tripId: 7, name: 'Japan', watched: true, configured: true, homeAirports: ['ATL', 'JFK'], initialDetail: DETAIL, ...props,
 }));
-const summary = (s: Parameters<typeof FareWatchSummary>[0]['summary'], place = 'Japan') =>
-  renderToStaticMarkup(createElement(FareWatchSummary, { planId: 7, place, summary: s, settings: SETTINGS }));
+/** The item page's fare block of a watchable item: `watched` with a summary, `start` (Watch fares) without one. */
+const summary = (s: Parameters<typeof FareWatchSummary>[0]['summary'], name = 'Japan') =>
+  renderToStaticMarkup(createElement(FareWatchSummary, { tripId: 7, name, state: s === null ? 'start' : 'watched', summary: s, settings: SETTINGS }));
 /** Every value of an `aria-label` or `title` attribute in `html`. */
 const labels = (html: string) => [...html.matchAll(/(?:aria-label|title)="([^"]*)"/g)].map((m) => m[1]);
 const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((m) => text(m[1]));
@@ -115,10 +118,11 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
     expect(text(html)).toContain('2 days ago');
     expect(html).toMatch(/data-fare-deal=""[^>]*>Deal</);
     expect(text(html)).not.toContain('No fare yet');
-    expect(text(summary({ price: 1234, ageDays: 0, deal: false, lastFailed: false }))).toContain('$1,234 today');
+    // The expected text is built with the shared formatter, so no money-looking figure is written into this file (AGENTS.md).
+    expect(text(summary({ price: 1234, ageDays: 0, deal: false, lastFailed: false }))).toContain(`${formatFarePrice(1234)} today`);
     expect(fareAgeText(1)).toBe('1 day ago');
     expect(fareAgeText(0)).toBe('today');
-    // The opener and the dialog's icon-only Close. No submit: a watched plan's form waits for its watch (G3 A3g),
+    // The opener and the dialog's icon-only Close. No submit: a watched item's form waits for its watch (G3 A3g),
     // so the server-rendered dialog carries no blank "Watch fares" button that could replace the watch.
     expect(buttons(html)).toEqual(['Fares', '']);
   });
@@ -131,7 +135,7 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
     const failed = summary({ price: null, ageDays: null, deal: false, lastFailed: true });
     expect(text(failed)).toContain('No fare yet');
     expect(text(failed)).toContain('Last check failed');
-    // An unwatched plan: no fare words at all, only the button to start watching.
+    // An unwatched item: no fare words at all, only the button to start watching.
     const unwatched = summary(null);
     expect(text(unwatched.slice(0, unwatched.indexOf('<dialog')))).not.toMatch(/No fare yet|Deal|\$/);
     expect(buttons(unwatched)[0]).toBe('Watch fares');
@@ -140,14 +144,16 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
   it('FW1-UI2c: no place, airport code or price is ever in an aria-label or a title', () => {
     for (const html of [
       summary({ price: 450, ageDays: 2, deal: true, lastFailed: true }, 'Kyoto, Japan'),
-      dialog({ place: 'Kyoto, Japan' }),
+      dialog({ name: 'Kyoto, Japan' }),
       renderToStaticMarkup(createElement(FareHomeAirports, { settings: SETTINGS })),
     ]) {
       for (const l of labels(html)) expect(l).not.toMatch(/Kyoto|Japan|ATL|JFK|HND|NRT|\$|\d/);
     }
   });
 
-  it('FW1-UI2d: with no fare data PlacePlanRow renders nothing extra, and with it only upcoming rows get the fare line', () => {
+  it('FW1-UI2d (re-pointed by TV1c Q13): a plan row renders no fare node at all, and the item block draws the fare line only for a watched item', () => {
+    // TV1c: a plan-keyed fare control cannot exist, so PlacePlans and PlacePlanRow take no fare prop and draw no fare node,
+    // whatever the plan. (FW1 asserted here that only upcoming plan rows got the line; that line now lives on the item.)
     const members: PlaceMember[] = [{ id: 4, displayName: 'ZQFW1 Alice', pinColor: 'blue', counts: { countries: 0, states: 0, parks: 0 } }];
     const plans: PlacePlan[] = [
       { id: 1, kind: 'country', code: 'FR', date: '2027-03-02', memberIds: [4] },
@@ -157,14 +163,18 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
     const base = { today: '2027-03-12', plans, members, who: null };
     const plain = renderToStaticMarkup(createElement(PlacePlans, base));
     expect(plain).not.toContain('data-fare');
-    expect(renderToStaticMarkup(createElement(PlacePlans, { ...base, fares: null }))).toBe(plain);
-    const withFares = renderToStaticMarkup(createElement(PlacePlans, { ...base, fares: { settings: SETTINGS, summaries: { 7: { price: 450, ageDays: 2, deal: true, lastFailed: false } } } }));
-    expect([...withFares.matchAll(/data-fare-summary="(\d+)"/g)].map((m) => m[1])).toEqual(['7', '8']);
-    const row7 = withFares.slice(withFares.indexOf('data-plan-row="7"'), withFares.indexOf('data-plan-row="8"'));
-    expect(text(row7)).toContain('$450');
-    expect(text(row7)).toContain('Deal');
-    const row8 = withFares.slice(withFares.indexOf('data-plan-row="8"'));
-    expect(buttons(row8)).toContain('Watch fares');
+    for (const f of ['components/PlacePlans.tsx', 'components/PlacePlanRow.tsx']) {
+      expect(strip(read(f))).not.toMatch(/FareWatchSummary|FareWatchDialog|fares?\b/);
+    }
+    // The item block: a watched item gets its line (with the fare and the Deal mark), an unwatched one only Watch fares.
+    const watched = summary({ price: 450, ageDays: 2, deal: true, lastFailed: false });
+    expect([...watched.matchAll(/data-fare-summary="(\d+)"/g)].map((m) => m[1])).toEqual(['7']);
+    expect(text(watched)).toContain(formatFarePrice(450));
+    expect(text(watched)).toContain('Deal');
+    expect(watched).toContain('data-item-fare=""');
+    const unwatched = summary(null);
+    expect(unwatched).not.toContain('data-item-fare');
+    expect(buttons(unwatched)).toContain('Watch fares');
   });
 
   it('FW1-UI3: the dialog lists the history newest first with its fields, empty and failed rows as fixed words, and the deals as phrases', () => {
@@ -189,7 +199,7 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
   });
 
   it('FW1-UI3b: each check links out to Google Flights in a new tab with noopener, and a typed name is escaped', () => {
-    const html = dialog({ place: '<b>x</b>, Japan' });
+    const html = dialog({ name: '<b>x</b>, Japan' });
     const links = [...html.matchAll(/<a data-fare-link="" href="([^"]+)" target="_blank" rel="noopener noreferrer"[^>]*>Open in Google Flights<\/a>/g)];
     expect(links).toHaveLength(4);
     expect(links[0][1]).toBe('https://www.google.com/travel/flights?q=Flights%20from%20ATL%20or%20JFK%20to%20HND%20or%20NRT%20on%202027-04-05%20through%202027-04-12');
@@ -240,7 +250,7 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
       expect(buttons(html)).toContain('Turn off');
       expect(html).toMatch(/data-fare-off=""/);
     }
-    // Nothing to turn off on an unwatched plan.
+    // Nothing to turn off on an unwatched item.
     expect(dialog({ configured: false, watched: false, initialDetail: null })).not.toContain('data-fare-off');
   });
 
@@ -279,14 +289,14 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
   it('FW1-UI5: the deals card is silent when empty and otherwise names the first deal, the others and the link', () => {
     expect(renderToStaticMarkup(createElement(FareDealsCard, { deals: [] }))).toBe('');
     const deals: FareAlertDeal[] = [
-      { id: 9, planId: 7, placeLabel: 'Kyoto, Japan', kind: 'target', price: 450, daysSince: 0 },
-      { id: 8, planId: 3, placeLabel: 'France', kind: 'new_low', price: 1200, daysSince: 2 },
+      { id: 9, tripId: 7, placeLabel: 'Kyoto, Japan', kind: 'target', price: 450, daysSince: 0 },
+      { id: 8, tripId: 3, placeLabel: 'France', kind: 'new_low', price: 1200, daysSince: 2 },
     ];
     const html = renderToStaticMarkup(createElement(FareDealsCard, { deals }));
     expect(text(html)).toContain('Kyoto, Japan: $450, below your target price');
     expect(text(html)).toContain('And 1 more.');
-    // TV1b: the Places page became the Travel page; the card links there.
-    expect(html).toMatch(/<a [^>]*href="\/travel"[^>]*>Open<\/a>/);
+    // TV1c (Q9): the card links to the item page of the deal it names, the newest one.
+    expect(html).toMatch(/<a [^>]*href="\/travel\/7"[^>]*>Open<\/a>/);
     expect(text(renderToStaticMarkup(createElement(FareDealsCard, { deals: deals.slice(0, 1) })))).not.toContain('more');
     const src = read('components/FareDealsCard.tsx');
     for (const banned of ['api_key', 'process.env', 'innerHTML', 'fetch']) expect(src).not.toContain(banned);
@@ -300,7 +310,7 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
       expect(code).not.toMatch(/\{[^{}]*\.length\s*\}/);
       expect(code).not.toMatch(/from '@\/lib\/fares\/serpApi'|from '@\/lib\/fareWatch'|serpApi'|fareWatch'/);
     }
-    // TV1b: /places became /travel; the item page carries the read-only fare line.
+    // TV1b: /places became /travel; TV1c: the item page carries the fare block.
     for (const page of ['app/travel/page.tsx', 'app/travel/[id]/page.tsx', 'app/dashboard/page.tsx']) {
       const src = read(page);
       expect(src.trimStart().startsWith("'use client'")).toBe(false);
@@ -325,6 +335,7 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
     const travel = read('app/travel/page.tsx');
     expect(travel).toContain("import { loadFareSettings } from '@/lib/fareWatchStore';");
     expect(travel).toContain('<FareHomeAirports settings={fares} />');
-    expect(read('app/travel/[id]/page.tsx')).toContain("import { loadTripFareSummary } from '@/lib/fareWatchStore';");
+    // TV1c: the item page reads its summary and the fare settings (key set? home airports?) through the store.
+    expect(read('app/travel/[id]/page.tsx')).toContain("import { loadFareSettings, loadTripFareSummary } from '@/lib/fareWatchStore';");
   });
 });

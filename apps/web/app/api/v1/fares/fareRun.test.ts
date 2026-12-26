@@ -13,7 +13,7 @@
 // with VAPID keys generated in this process (`installFabricatedVapid`), so "who was pinged" is asserted
 // on the requests the real send path made.
 //
-// NO JS CLOCK. Plan dates are SQL offsets from `current_date`; the expected search keys come from the
+// NO JS CLOCK. Item dates are SQL offsets from `current_date`; the expected search keys come from the
 // contract's own planner over the SQL day. A second run on the same day is made due by moving the stored
 // checks back in time (`ageChecks`), as a later morning would find them.
 //
@@ -40,7 +40,7 @@ import { planFareSearches, type FareSearch } from '@b8/contracts/fares';
 import type { FareFetch } from '@/lib/fares/serpApi';
 import { bootstrapOwner, cookie, enrolSecondUser, installFabricatedVapid, ORIGIN, resetAuth, type EnrolledUser } from '../auth/secondUserTestKit';
 import * as settingsRoute from './settings/route';
-import * as watchRoute from '../places/plans/[id]/fare-watch/route';
+import * as watchRoute from '../trips/[id]/fare-watch/route';
 
 const H = vi.hoisted(() => ({ throwStore: false, throwRecord: false, dayShift: 0, sendCalls: [] as unknown[][] }));
 
@@ -116,9 +116,11 @@ const fareLogs = () => LOGS.filter((l) => l.includes('"scope":"fare-'));
 
 interface Push { url: string; body: unknown }
 const PUSHES: Push[] = [];
+/** How many times a test reached the global fetch for anything but a fabricated push endpoint (TV1c-J9). */
+const GUARD = { refused: 0 };
 const guard = async (input: string | URL | Request, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  if (!url.startsWith('https://push.example.invalid/')) throw new Error('ZQFW1 network guard: a test reached the global fetch');
+  if (!url.startsWith('https://push.example.invalid/')) { GUARD.refused++; throw new Error('ZQFW1 network guard: a test reached the global fetch'); }
   PUSHES.push({ url, body: init?.body });
   return new Response(null, { status: 201 });
 };
@@ -157,34 +159,50 @@ const subscribe = (endpoint: string, userId: number) =>
   q('INSERT INTO web_push_subscriptions (endpoint, user_id) VALUES ($1, $2) ON CONFLICT (endpoint) DO UPDATE SET revoked_at = NULL, last_error = NULL, user_id = EXCLUDED.user_id', [endpoint, userId]);
 const unsubscribe = (endpoint: string) => q('DELETE FROM web_push_subscriptions WHERE endpoint = $1', [endpoint]);
 
+/** The note every item this file seeds carries, so cleanup removes exactly them. */
+const ITEM_NOTE = 'ZQFW1 fare run';
 async function clearFares(): Promise<void> {
-  for (const t of ['fare_deal_notices', 'fare_deals', 'fare_checks', 'plan_fare_watches', 'fare_search_usage', 'fare_settings']) await q(`DELETE FROM ${t}`);
-  await q('DELETE FROM place_plans');
+  for (const t of ['fare_deal_notices', 'fare_deals', 'fare_checks', 'trip_fare_watches', 'fare_search_usage', 'fare_settings']) await q(`DELETE FROM ${t}`);
+  await q('DELETE FROM trips WHERE note = $1', [ITEM_NOTE]);
 }
 const setHome = (codes: string) => q(`INSERT INTO fare_settings (home_airports) VALUES ($1::text[])`, [`{${codes}}`]);
-/** A plan seeded raw at `offset` days from today (a day plan), or the month containing that day. */
+// KEYED BY THE TRAVEL ITEM (TV1c). A watch belongs to a `trips` row: `plan(...)` seeds an ITEM named after the
+// country (so the card's label is still 'Japan', 'France'), dated by SQL, with its members, and `watch(...)` writes
+// `trip_fare_watches`. Nothing else about the rules changed; the TV1c cases J1 to J9 are at the end. (This note sits
+// here, below the key canary, so the canary keeps the line its `.gitleaksignore` fingerprint names.)
+const COUNTRY: Record<string, string> = {
+  JP: 'Japan', FR: 'France', DE: 'Germany', IT: 'Italy', ES: 'Spain', GB: 'United Kingdom', IE: 'Ireland', PT: 'Portugal', NL: 'Netherlands',
+};
+/**
+ * A travel item seeded raw (TV1c), named after the country `code`: a day item at `offset` days from today, or the month
+ * containing that day, with `members`. `date` is its start text, the planner's input. The end day is the start (a day)
+ * or the same month: the search never reads it.
+ */
 async function plan(code: string, offset: number, precision: 'day' | 'month' = 'day', members: number[] = [alice]): Promise<{ id: number; date: string }> {
-  const start = precision === 'day' ? await sqlDay(`CURRENT_DATE + ${offset}`) : await sqlDay(`date_trunc('month', CURRENT_DATE + ${offset})`);
-  const id = Number((await one('INSERT INTO place_plans (place_kind, place_code, plan_date, plan_precision) VALUES ($1, $2, $3::date, $4) RETURNING id',
-    ['country', code, start, precision])).id);
-  for (const m of members) await q('INSERT INTO place_plan_members (plan_id, member_id) VALUES ($1, $2)', [id, m]);
-  return { id, date: precision === 'day' ? start : start.slice(0, 7) };
+  const start = precision === 'day' ? await sqlDay(`CURRENT_DATE + ${offset}`) : (await sqlDay(`date_trunc('month', CURRENT_DATE + ${offset})`)).slice(0, 7);
+  const id = Number((await one('INSERT INTO trips (name, note, precision, start_text, end_text) VALUES ($1, $2, $3, $4, $4) RETURNING id',
+    [COUNTRY[code], ITEM_NOTE, precision, start])).id);
+  for (const m of members) await q('INSERT INTO trip_members (trip_id, member_id) VALUES ($1, $2)', [id, m]);
+  return { id, date: start };
 }
-const watch = (planId: number, destinations: string, nights = 7, target: number | null = null) =>
-  q('INSERT INTO plan_fare_watches (plan_id, destinations, nights, target_price) VALUES ($1, $2::text[], $3, $4)', [planId, `{${destinations}}`, nights, target]);
+/** Moves an item's period to the given SQL day (both ends; a day item), e.g. into the past. */
+const redate = (tripId: number, expr: string) =>
+  q(`UPDATE trips SET precision = 'day', start_text = to_char(${expr}, 'YYYY-MM-DD'), end_text = to_char(${expr}, 'YYYY-MM-DD') WHERE id = $1`, [tripId]);
+const watch = (tripId: number, destinations: string, nights = 7, target: number | null = null) =>
+  q('INSERT INTO trip_fare_watches (trip_id, destinations, nights, target_price) VALUES ($1, $2::text[], $3, $4)', [tripId, `{${destinations}}`, nights, target]);
 /** The planner's searches for a plan, over Postgres's today. */
 async function searchesOf(date: string, destinations: string[], home: string[], nights = 7, members = 1): Promise<FareSearch[]> {
   return planFareSearches({ today: await sqlDay('CURRENT_DATE'), planDate: date, nights, members, homeAirports: home, destinations }).searches;
 }
-/** Moves every stored check (or one plan's) `days` back, as a later morning would find them. */
-const ageChecks = (days: number, planId?: number) =>
+/** Moves every stored check (or one item's) `days` back, as a later morning would find them. */
+const ageChecks = (days: number, tripId?: number) =>
   q(`UPDATE fare_checks SET checked_on = checked_on - $1::int, checked_at = checked_at - make_interval(days => $1::int)
-      ${planId === undefined ? '' : 'WHERE plan_id = $2'}`, planId === undefined ? [days] : [days, planId]);
-const checksOf = async (planId: number) => (await q(
-  `SELECT status, failure, price FROM fare_checks WHERE plan_id = $1 ORDER BY checked_at, id`, [planId])).rows;
-const dealsOf = async (planId: number, open?: boolean) => (await q(
-  `SELECT kind, price, (closed_at IS NULL) AS open FROM fare_deals WHERE plan_id = $1 ${open === undefined ? '' : open ? 'AND closed_at IS NULL' : 'AND closed_at IS NOT NULL'}
-    ORDER BY id`, [planId])).rows;
+      ${tripId === undefined ? '' : 'WHERE trip_id = $2'}`, tripId === undefined ? [days] : [days, tripId]);
+const checksOf = async (tripId: number) => (await q(
+  `SELECT status, failure, price FROM fare_checks WHERE trip_id = $1 ORDER BY checked_at, id`, [tripId])).rows;
+const dealsOf = async (tripId: number, open?: boolean) => (await q(
+  `SELECT kind, price, (closed_at IS NULL) AS open FROM fare_deals WHERE trip_id = $1 ${open === undefined ? '' : open ? 'AND closed_at IS NULL' : 'AND closed_at IS NOT NULL'}
+    ORDER BY id`, [tripId])).rows;
 const usage = async () => (await q(`SELECT to_char(month, 'YYYY-MM-DD') AS month, used FROM fare_search_usage ORDER BY month`)).rows;
 const thisMonth = () => sqlDay(`date_trunc('month', CURRENT_DATE)`);
 const counts = async () => (await one(
@@ -265,7 +283,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     const row = await one(
       `SELECT search_key, to_char(outbound_date, 'YYYY-MM-DD') AS outbound, to_char(return_date, 'YYYY-MM-DD') AS ret, adults, departure_ids, arrival_ids,
               status, failure, price, airlines, stops, price_level, typical_low, typical_high, (checked_on = CURRENT_DATE) AS today
-         FROM fare_checks WHERE plan_id = $1`, [p.id]);
+         FROM fare_checks WHERE trip_id = $1`, [p.id]);
     const [expected] = await searchesOf(p.date, ['HND', 'NRT'], ['ATL', 'JFK'], 7, 2);
     expect(row).toEqual({
       search_key: expected.searchKey, outbound: expected.outboundDate, ret: expected.returnDate, adults: 2, departure_ids: 'ATL,JFK', arrival_ids: 'HND,NRT',
@@ -346,7 +364,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
       await watch(p.id, c.dest);
       const [srch] = await searchesOf(p.date, [c.dest], ['ATL']);
       const status = c.status ?? 'ok';
-      await q(`INSERT INTO fare_checks (plan_id, search_key, outbound_date, return_date, adults, departure_ids, arrival_ids, checked_at, checked_on, status, failure, price)
+      await q(`INSERT INTO fare_checks (trip_id, search_key, outbound_date, return_date, adults, departure_ids, arrival_ids, checked_at, checked_on, status, failure, price)
                VALUES ($1, $2, $3::date, $4::date, 1, 'ATL', $5, NOW() - make_interval(days => $6), CURRENT_DATE - $6::int, $7, $8, $9)`,
         [p.id, srch.searchKey, srch.outboundDate, srch.returnDate, c.dest, c.since, status, status === 'failed' ? 'http' : null, status === 'ok' ? 600 : null]);
     }
@@ -386,7 +404,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
       if (before === undefined) delete process.env.FARE_WATCH_MONTHLY_CAP; else process.env.FARE_WATCH_MONTHLY_CAP = before;
     }
     // Deleting every watch and re-creating them does not reset the counter.
-    await q('DELETE FROM plan_fare_watches');
+    await q('DELETE FROM trip_fare_watches');
     for (let i = 0; i < 5; i++) await watch(ids[i], dests[i]);
     const recreated = serp(() => fixture('no-insights'));
     await run(recreated, 3);
@@ -496,7 +514,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     expect(await dealsOf(all, true)).toEqual([
       { kind: 'target', price: 700, open: true }, { kind: 'new_low', price: 700, open: true }, { kind: 'price_level', price: 700, open: true },
     ]);
-    const checkIds = (await q(`SELECT DISTINCT check_id FROM fare_deals WHERE plan_id = $1 AND closed_at IS NULL`, [all])).rows;
+    const checkIds = (await q(`SELECT DISTINCT check_id FROM fare_deals WHERE trip_id = $1 AND closed_at IS NULL`, [all])).rows;
     expect(checkIds).toHaveLength(1);
   });
 
@@ -546,7 +564,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     await ageChecks(30);
     price[s1.outboundDate] = 500;
     await run(serp(body));
-    const deals = async () => (await q(`SELECT kind, search_key, price FROM fare_deals WHERE plan_id = $1 AND closed_at IS NULL ORDER BY id`, [p.id])).rows;
+    const deals = async () => (await q(`SELECT kind, search_key, price FROM fare_deals WHERE trip_id = $1 AND closed_at IS NULL ORDER BY id`, [p.id])).rows;
     expect(await deals()).toEqual([{ kind: 'new_low', search_key: s1.searchKey, price: 500 }]);
     // A low on the second day neither closes nor satisfies the first's.
     await ageChecks(30);
@@ -557,14 +575,14 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     // are no longer current, so the step closes their deals before it sends anything (G3 A3b; this
     // supersedes SPEC R9's "the old key's open deal stays").
     await ageChecks(30);
-    await q('UPDATE plan_fare_watches SET nights = 9 WHERE plan_id = $1', [p.id]);
+    await q('UPDATE trip_fare_watches SET nights = 9 WHERE trip_id = $1', [p.id]);
     price[s1.outboundDate] = 100;
     await run(serp(body));
     expect(await deals()).toEqual([]);
     const [n1] = await searchesOf(p.date, ['NRT'], ['ATL'], 9);
     expect((await loadFareSummaries())[String(p.id)]).toMatchObject({ price: 100, deal: false });
     expect((await q('SELECT count(*)::int AS n FROM fare_deals WHERE search_key = $1', [n1.searchKey])).rows[0].n).toBe(0);
-    expect((await q('SELECT count(*)::int AS n FROM fare_deals WHERE plan_id = $1 AND closed_at IS NOT NULL', [p.id])).rows[0].n).toBe(2);
+    expect((await q('SELECT count(*)::int AS n FROM fare_deals WHERE trip_id = $1 AND closed_at IS NOT NULL', [p.id])).rows[0].n).toBe(2);
   });
 
   it('FW1-R10: one content-free ping per active user per run, notices only when delivered, the unreached retried alone, the revoked never', async () => {
@@ -614,15 +632,15 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     await watch(b.id, 'CDG', 7, 800);
     await run(serp((u) => (u.searchParams.get('arrival_id') === 'NRT' ? offer(700) : offer(650))));
     const alerts = await loadFareDealAlerts();
-    expect(alerts.map((x) => ({ planId: x.planId, placeLabel: x.placeLabel, kind: x.kind, price: x.price, daysSince: x.daysSince })).sort((x, y) => x.planId - y.planId))
+    expect(alerts.map((x) => ({ tripId: x.tripId, placeLabel: x.placeLabel, kind: x.kind, price: x.price, daysSince: x.daysSince })).sort((x, y) => x.tripId - y.tripId))
       .toEqual([
-        { planId: a.id, placeLabel: 'Japan', kind: 'target', price: 700, daysSince: 0 },
-        { planId: b.id, placeLabel: 'France', kind: 'target', price: 650, daysSince: 0 },
-      ].sort((x, y) => x.planId - y.planId));
+        { tripId: a.id, placeLabel: 'Japan', kind: 'target', price: 700, daysSince: 0 },
+        { tripId: b.id, placeLabel: 'France', kind: 'target', price: 650, daysSince: 0 },
+      ].sort((x, y) => x.tripId - y.tripId));
     expect(alerts[0].id).toBeGreaterThan(alerts[1].id);
     // A plan moved into the past: its deal is no longer listed.
-    await q(`UPDATE place_plans SET plan_date = CURRENT_DATE - 1 WHERE id = $1`, [a.id]);
-    expect((await loadFareDealAlerts()).map((x) => x.planId)).toEqual([b.id]);
+    await redate(a.id, 'CURRENT_DATE - 1');
+    expect((await loadFareDealAlerts()).map((x) => x.tripId)).toEqual([b.id]);
     await q('UPDATE fare_deals SET closed_at = NOW()');
     expect(await loadFareDealAlerts()).toEqual([]);
     const src = readFileSync(new URL('../../../../lib/fareWatchStore.ts', import.meta.url), 'utf8');
@@ -682,13 +700,13 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
   // ─── G3 A3b: a deal lives only as long as its search is current ────────────────────────────────
 
   /** A raw ok check and an open deal on `key`, as the step would have written them on an earlier day. */
-  async function rawDeal(planId: number, key: string, outbound: string, ret: string, kind = 'target', price = 450): Promise<number> {
+  async function rawDeal(tripId: number, key: string, outbound: string, ret: string, kind = 'target', price = 450): Promise<number> {
     const check = Number((await one(
-      `INSERT INTO fare_checks (plan_id, search_key, outbound_date, return_date, adults, departure_ids, arrival_ids, checked_at, checked_on, status, price)
+      `INSERT INTO fare_checks (trip_id, search_key, outbound_date, return_date, adults, departure_ids, arrival_ids, checked_at, checked_on, status, price)
        VALUES ($1, $2, $3::date, $4::date, 1, 'ATL', 'NRT', NOW() - interval '5 days', CURRENT_DATE - 5, 'ok', $5) RETURNING id`,
-      [planId, key, outbound, ret, price])).id);
-    return Number((await one('INSERT INTO fare_deals (plan_id, kind, search_key, check_id, price) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-      [planId, kind, key, check, price])).id);
+      [tripId, key, outbound, ret, price])).id);
+    return Number((await one('INSERT INTO fare_deals (trip_id, kind, search_key, check_id, price) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+      [tripId, kind, key, check, price])).id);
   }
   const isOpen = async (dealId: number) => (await one('SELECT (closed_at IS NULL) AS open FROM fare_deals WHERE id = $1', [dealId])).open as boolean;
   type Who = EnrolledUser;
@@ -713,7 +731,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     await watch(past.id, 'CDG');
     const [pk] = await searchesOf(past.date, ['CDG'], ['ATL']);
     const pastDeal = await rawDeal(past.id, pk.searchKey, pk.outboundDate, pk.returnDate);
-    await q('UPDATE place_plans SET plan_date = CURRENT_DATE - 1 WHERE id = $1', [past.id]);
+    await redate(past.id, 'CURRENT_DATE - 1');
     // Before any close, the pending notices already leave the past plan's deal out (the card's rule).
     expect((await pendingFareNotices()).get(owner.userId)).toEqual([live, aged]);
     // No key: the step closes the two stale deals, keeps the current one, sends nothing and logs only its skip line.
@@ -743,7 +761,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     const oldDeal = await rawDeal(p.id, oldKey.searchKey, oldKey.outboundDate, oldKey.returnDate);
     const newDeal = await rawDeal(p.id, newKey.searchKey, newKey.outboundDate, newKey.returnDate, 'new_low', 400);
     expect((await loadFareSummaries())[String(p.id)].deal).toBe(true);
-    const r = await watchRoute.PUT(routeReq('PUT', `/places/plans/${p.id}/fare-watch`, owner, { destinations: ['NRT'], nights: 9, targetPrice: 800 }),
+    const r = await watchRoute.PUT(routeReq('PUT', `/trips/${p.id}/fare-watch`, owner, { destinations: ['NRT'], nights: 9, targetPrice: 800 }),
       { params: Promise.resolve({ id: String(p.id) }) });
     expect(r.status).toBe(200);
     // No run in between: the PUT itself closed the old key's deal; the guard saw no request and nothing was pushed.
@@ -751,7 +769,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     expect(PUSHES).toEqual([]);
     expect((await loadFareDealAlerts()).map((x) => x.id)).toEqual([newDeal]);
     // A refused edit (a destination that is a home airport) rolls back and closes nothing.
-    const refused = await watchRoute.PUT(routeReq('PUT', `/places/plans/${p.id}/fare-watch`, owner, { destinations: ['ATL'], nights: 5 }),
+    const refused = await watchRoute.PUT(routeReq('PUT', `/trips/${p.id}/fare-watch`, owner, { destinations: ['ATL'], nights: 5 }),
       { params: Promise.resolve({ id: String(p.id) }) });
     expect(refused.status).toBe(400);
     expect(await isOpen(newDeal)).toBe(true);
@@ -788,7 +806,7 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     const [oldKey] = await searchesOf(p.date, ['NRT'], ['ATL'], 7);
     // The edit lands while the old search's request is out; the answer is then below the target.
     const s = serp(async () => {
-      const r = await watchRoute.PUT(routeReq('PUT', `/places/plans/${p.id}/fare-watch`, owner, { destinations: ['NRT'], nights: 9, targetPrice: 800 }),
+      const r = await watchRoute.PUT(routeReq('PUT', `/trips/${p.id}/fare-watch`, owner, { destinations: ['NRT'], nights: 9, targetPrice: 800 }),
         { params: Promise.resolve({ id: String(p.id) }) });
       expect(r.status).toBe(200);
       return new Response(offer(500), { status: 200 });
@@ -802,5 +820,207 @@ describe('the daily fare step (FW1-R1 to FW1-R12)', () => {
     expect(PUSHES).toEqual([]);
     expect(await loadFareDealAlerts()).toEqual([]);
     expect((await loadFareSummaries())[String(p.id)].deal).toBe(false);
+  });
+});
+
+// ─── TV1c: the daily step by travel item (TV1c-J1 to J9, SPEC-TV1c.md) ─────────────────────────────────────────
+
+describe('the daily fare step by travel item (TV1c-J1 to J9)', () => {
+  /** A raw item with any period and flags (the cases `plan` cannot make), with one member, named `ZQFW1 …`. */
+  async function rawItem(name: string, period: { precision: 'day' | 'month' | 'year'; start: string } | null, flags: { went?: boolean; needsConfirm?: boolean } = {}): Promise<number> {
+    const id = Number((await one(
+      `INSERT INTO trips (name, note, precision, start_text, end_text, went, needs_confirm) VALUES ($1, $2, $3, $4, $4, $5, $6) RETURNING id`,
+      [name, ITEM_NOTE, period?.precision ?? null, period?.start ?? null, flags.went ?? false, flags.needsConfirm ?? false])).id);
+    await q('INSERT INTO trip_members (trip_id, member_id) VALUES ($1, $2)', [id, alice]);
+    return id;
+  }
+  const arrivals = (s: { calls: Sent[] }) => s.calls.map((c) => c.url.searchParams.get('arrival_id'));
+  const doneLine = () => fareLogs().map((l) => JSON.parse(l)).find((l) => l.message === 'fare watch pass done');
+
+  it('TV1c-J1: the run goes by outbound day, then trip id ascending, then search key', async () => {
+    await setHome('ATL');
+    const low = await plan('FR', 20);
+    const high = await plan('DE', 20);
+    const sooner = await plan('IT', 15);
+    expect(low.id).toBeLessThan(high.id);
+    // Watches are written in the opposite order, so insertion order cannot be what decides.
+    await watch(sooner.id, 'FCO');
+    await watch(high.id, 'FRA');
+    await watch(low.id, 'CDG');
+    const month = await plan('JP', 70, 'month');
+    await watch(month.id, 'NRT');
+    const s = serp(() => fixture('no-insights'));
+    await run(s);
+    const monthDays = (await searchesOf(month.date, ['NRT'], ['ATL'])).map((x) => x.outboundDate);
+    expect(arrivals(s)).toEqual(['FCO', 'CDG', 'FRA', ...monthDays.map(() => 'NRT')]);
+    expect(s.calls.slice(3).map((c) => c.url.searchParams.get('outbound_date'))).toEqual(monthDays);
+  });
+
+  const J2: { label: string; make: () => Promise<number>; dest: string; overlapping?: boolean }[] = [
+    { label: 'went with a future period', dest: 'MAD', make: async () => rawItem('ZQFW1 went', { precision: 'day', start: await sqlDay('CURRENT_DATE + 20') }, { went: true }) },
+    { label: 'awaiting "Did you go?"', dest: 'MAD', make: async () => rawItem('ZQFW1 pending', { precision: 'day', start: await sqlDay('CURRENT_DATE + 20') }, { needsConfirm: true }) },
+    { label: 'a year', dest: 'MAD', make: async () => rawItem('ZQFW1 year', { precision: 'year', start: (await sqlDay('CURRENT_DATE + 20')).slice(0, 4) }) },
+    { label: 'undated', dest: 'MAD', make: async () => rawItem('ZQFW1 undated', null) },
+    { label: 'past', dest: 'MAD', make: async () => rawItem('ZQFW1 past', { precision: 'day', start: await sqlDay('CURRENT_DATE - 5') }) },
+    { label: 'destinations equal to every home airport', dest: 'ATL', overlapping: true, make: async () => (await plan('ES', 20)).id },
+  ];
+  it.each(J2)('TV1c-J2: an item that is $label sends nothing, and the run goes on to the next item', async (c) => {
+    await setHome('ATL');
+    const bad = await c.make();
+    await watch(bad, c.dest);
+    const good = await plan('JP', 21);
+    await watch(good.id, 'NRT');
+    const s = serp(() => fixture('no-insights'));
+    await expect(run(s)).resolves.toBeUndefined();
+    expect(arrivals(s)).toEqual(['NRT']);
+    expect(await checksOf(bad)).toEqual([]);
+    expect(doneLine()).toMatchObject({ due: 1, sent: 1, overlapping: c.overlapping ? 1 : 0 });
+  });
+
+  it('TV1c-J3: with the cap at 2 and four due searches exactly two are sent, and recreating a watch does not reset the counter', async () => {
+    await setHome('ATL');
+    const items: { id: number; dest: string }[] = [];
+    for (const [code, dest, offset] of [['FR', 'CDG', 10], ['DE', 'FRA', 11], ['IT', 'FCO', 12], ['ES', 'MAD', 13]] as const) {
+      const p = await plan(code, offset);
+      await watch(p.id, dest);
+      items.push({ id: p.id, dest });
+    }
+    const s = serp(() => fixture('no-insights'));
+    await run(s, 2);
+    expect(arrivals(s)).toEqual(['CDG', 'FRA']);
+    expect((await one(`SELECT used FROM fare_search_usage WHERE month = date_trunc('month', CURRENT_DATE)::date`)).used).toBe(2);
+    expect(fareLogs().some((l) => JSON.parse(l).message === 'fare watch stopped, monthly search limit reached')).toBe(true);
+    await q('DELETE FROM trip_fare_watches WHERE trip_id = $1', [items[2].id]);
+    await watch(items[2].id, 'FCO');
+    const again = serp(() => fixture('no-insights'));
+    await run(again, 2);
+    expect(again.calls).toHaveLength(0);
+    expect((await one(`SELECT used FROM fare_search_usage WHERE month = date_trunc('month', CURRENT_DATE)::date`)).used).toBe(2);
+  });
+
+  it('TV1c-J4: with no key no request is sent and one fixed line is logged', async () => {
+    await setHome('ATL');
+    const p = await plan('JP', 20);
+    await watch(p.id, 'NRT');
+    const s = serp(() => fixture('ok'));
+    await runFareWatchDaily({ fetch: s.fetch, cap: 200 });
+    expect(s.calls).toHaveLength(0);
+    expect(fareLogs().map((l) => JSON.parse(l).message)).toEqual(['fare watch skipped, not set up']);
+    expect(await counts()).toEqual({ checks: 0, usage: 0, deals: 0, notices: 0 });
+  });
+  it('TV1c-J4: with no home airports no request is sent and one fixed line is logged', async () => {
+    const p = await plan('JP', 20);
+    await watch(p.id, 'NRT');
+    const s = serp(() => fixture('ok'));
+    await run(s);
+    expect(s.calls).toHaveLength(0);
+    expect(fareLogs().map((l) => JSON.parse(l).message)).toEqual(['fare watch skipped, no home airports']);
+  });
+
+  it('TV1c-J5: a failed search is stored on its item as the class word only and does not stop the next', async () => {
+    await setHome('ATL');
+    const a = await plan('FR', 10);
+    const b = await plan('JP', 11);
+    await watch(a.id, 'CDG');
+    await watch(b.id, 'NRT');
+    await run(serp((u) => (u.searchParams.get('arrival_id') === 'CDG' ? new Response(`ZQFW1 ${u.href}`, { status: 502 }) : fixture('ok'))));
+    expect(await checksOf(a.id)).toEqual([{ status: 'failed', failure: 'http', price: null }]);
+    expect(await checksOf(b.id)).toEqual([{ status: 'ok', failure: null, price: 700 }]);
+    const owners = (await q('SELECT DISTINCT trip_id FROM fare_checks ORDER BY trip_id')).rows.map((r) => Number(r.trip_id));
+    expect(owners).toEqual([a.id, b.id].sort((x, y) => x - y));
+    expect((await q('SELECT row_to_json(c)::text AS r FROM fare_checks c')).rows.map((r) => r.r).join('\n')).not.toMatch(/https?:|serpapi/i);
+  });
+
+  it('TV1c-J6: a target hit and a new low open deals on the item; one open deal per (trip, kind, key); a lower price closes then opens', async () => {
+    await setHome('ATL');
+    const p = await plan('JP', 20);
+    await watch(p.id, 'NRT', 7, 800);
+    await run(serp(() => offer(750)));
+    expect(await dealsOf(p.id)).toEqual([{ kind: 'target', price: 750, open: true }]);
+    await ageChecks(30);
+    await run(serp(() => offer(600)));
+    expect(await dealsOf(p.id)).toEqual([
+      { kind: 'target', price: 750, open: false }, { kind: 'target', price: 600, open: true }, { kind: 'new_low', price: 600, open: true },
+    ]);
+    // The database refuses a second open deal of the same item, kind and key.
+    const open = await one(`SELECT search_key, check_id FROM fare_deals WHERE trip_id = $1 AND kind = 'target' AND closed_at IS NULL`, [p.id]);
+    await expect(q('INSERT INTO fare_deals (trip_id, kind, search_key, check_id, price) VALUES ($1, $2, $3, $4, 1)', [p.id, 'target', open.search_key, open.check_id]))
+      .rejects.toThrow();
+  });
+
+  it('TV1c-J7: a deal whose item became went is closed at the start of the run and never announced', async () => {
+    await setHome('ATL');
+    await subscribe(ENDPOINT.owner, owner.userId);
+    const p = await plan('JP', 20);
+    await watch(p.id, 'NRT', 7, 800);
+    await run(serp(() => offer(750)));
+    expect(PUSHES.map((x) => x.url)).toEqual([ENDPOINT.owner]);
+    const [deal] = (await q('SELECT id FROM fare_deals WHERE trip_id = $1', [p.id])).rows.map((r) => Number(r.id));
+    await q('DELETE FROM fare_deal_notices');
+    await q('UPDATE trips SET went = TRUE WHERE id = $1', [p.id]);
+    PUSHES.length = 0;
+    const s = serp(() => offer(500));
+    await run(s);
+    expect(s.calls).toHaveLength(0);
+    expect((await one('SELECT (closed_at IS NOT NULL) AS closed FROM fare_deals WHERE id = $1', [deal])).closed).toBe(true);
+    expect(PUSHES).toEqual([]);
+    expect(await loadFareDealAlerts()).toEqual([]);
+  });
+  it('TV1c-J7: an item that becomes went while the run is checking has its deal closed again before the push', async () => {
+    await setHome('ATL');
+    await subscribe(ENDPOINT.owner, owner.userId);
+    const a = await plan('FR', 10);
+    const b = await plan('JP', 11);
+    await watch(a.id, 'CDG', 7, 800);
+    await watch(b.id, 'NRT', 7, 800);
+    // The edit lands (raw, so only the run's own second close can catch it) while the first request is out.
+    const s = serp(async (u) => {
+      if (u.searchParams.get('arrival_id') === 'CDG') await q('UPDATE trips SET went = TRUE WHERE id = $1', [b.id]);
+      return new Response(offer(500), { status: 200 });
+    });
+    await run(s);
+    expect(arrivals(s)).toEqual(['CDG', 'NRT']);
+    expect(await dealsOf(b.id)).toEqual([{ kind: 'target', price: 500, open: false }]);
+    expect(await dealsOf(a.id)).toEqual([{ kind: 'target', price: 500, open: true }]);
+    expect(PUSHES.map((x) => x.url)).toEqual([ENDPOINT.owner]);
+    const announced = (await q('SELECT d.trip_id FROM fare_deal_notices n JOIN fare_deals d ON d.id = n.deal_id')).rows.map((r) => Number(r.trip_id));
+    expect(announced).toEqual([a.id]);
+  });
+
+  it('TV1c-J8: the push is content-free, once per active user per run, recorded only when delivered, never to the revoked', async () => {
+    await setHome('ATL');
+    await subscribe(ENDPOINT.owner, owner.userId);
+    await subscribe(ENDPOINT.revoked, revokedId);
+    const a = await plan('FR', 10, 'day', [alice, bob]);
+    const b = await plan('JP', 11);
+    await watch(a.id, 'CDG', 7, 800);
+    await watch(b.id, 'NRT', 7, 800);
+    await run(serp(() => offer(500)));
+    // Two deals, one ping to the one reached device; the second user has no device and is not recorded.
+    expect(PUSHES.map((x) => x.url)).toEqual([ENDPOINT.owner]);
+    expect(H.sendCalls.map((c) => c.length)).toEqual(H.sendCalls.map(() => 2));
+    expect(H.sendCalls.every((c) => c[0] === 'normal' && c[1] !== revokedId)).toBe(true);
+    expect(H.sendCalls.map((c) => c[1]).sort()).toEqual([owner.userId, second.userId].sort());
+    for (const push of PUSHES) expect(JSON.stringify(push)).not.toMatch(/Japan|France|NRT|CDG|ATL|500|ZQFW1/);
+    const noticed = (await q('SELECT DISTINCT user_id FROM fare_deal_notices')).rows.map((r) => Number(r.user_id));
+    expect(noticed).toEqual([owner.userId]);
+    expect(Number((await one('SELECT count(*)::int AS n FROM fare_deal_notices')).n)).toBe(2);
+  });
+
+  it('TV1c-J9: the stub fetch is the only network path; the throwing global is never reached and the run completes', async () => {
+    await setHome('ATL');
+    const p = await plan('JP', 20);
+    await watch(p.id, 'NRT');
+    const before = GUARD.refused;
+    expect(globalThis.fetch).toBe(guard);
+    const s = serp(() => fixture('ok'));
+    await expect(run(s)).resolves.toBeUndefined();
+    expect(s.calls).toHaveLength(1);
+    expect(GUARD.refused).toBe(before);
+    expect(doneLine()).toMatchObject({ sent: 1, failed: 0 });
+    // The task's new test files hold no live URL at all (only this file's fabricated push endpoints and fixture bodies).
+    for (const f of ['../trips/tripFareWatch.test.ts', '../trips/tripFareConversion.test.ts', '../../../../lib/travel/tripFareUi.test.ts']) {
+      expect(readFileSync(new URL(f, import.meta.url), 'utf8')).not.toContain('https://');
+    }
   });
 });
