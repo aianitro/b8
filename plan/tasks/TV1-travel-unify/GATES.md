@@ -167,3 +167,9 @@ place_plan_members 7, trip_conversion_origins 116, trip_fare_watch_origins 0.
 Build exit 0 (100 api routes), web tsc 0, unit 2506, integration 801, gift `OK H1-H28` at G2; no code change
 since. Committed on local main. PUSH WAITS for the owner's backup run and the orchestrator's CSV count
 check (Rollout steps 2–4).
+
+## Rollout — backups verified 2026-12-26 (orchestrator), TV1d
+Owner ran the header backups on the server (`~/b8-backups/tv1d-2026-12-26`, mode 700/600). CSV lines − 1
+equal live counts re-read at check time: place_visits 234, place_plans 3, place_plan_members 7,
+trip_conversion_origins 116, trip_fare_watch_origins 0. `full-before-tv1d.dump` present, `pg_restore -l`
+lists TABLE DATA for all five tables. Push cleared.
