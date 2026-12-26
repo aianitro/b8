@@ -158,15 +158,9 @@ export const ROUTES: Surface[] = [
   // viewer. The line routes answer the same detail (`tripDetail(viewer, …)`, the builder X1 sweeps
   // through GET /trips/[id]), so they are text-bearing on the same scenario. Nothing here writes a
   // transactions row.
-  // Places (PL1). Household members' visits to countries, US states and national parks, and their pin
-  // colours: no ledger row is read or written, so nothing here can carry a gift.
-  { file: 'app/api/v1/places/route.ts', classes: ['no-transaction-data'] },
-  { file: 'app/api/v1/places/visits/[memberId]/[kind]/[code]/route.ts', classes: ['no-transaction-data'] },
+  // Places (PL1). Household members' pin colours: no ledger row is read or written, so nothing here can
+  // carry a gift. The visit and plan routes and the old GET went with the old place model (TV1d).
   { file: 'app/api/v1/places/members/[id]/route.ts', classes: ['no-transaction-data'] },
-  { file: 'app/api/v1/places/plans/route.ts', classes: ['no-transaction-data'] },
-  { file: 'app/api/v1/places/plans/[id]/route.ts', classes: ['no-transaction-data'] },
-  { file: 'app/api/v1/places/plans/[id]/visited/route.ts', classes: ['no-transaction-data'] },
-  { file: 'app/api/v1/places/plans/[id]/trip/route.ts', classes: ['no-transaction-data'] },
   // Fare watching (FW1, re-keyed to the travel item by TV1c). Home airports, an item's fare watch, its fare checks and
   // deals: the fare tables, the item's name, period columns and flags, and a count of its members only, never a ledger
   // row or a figure of the item, so nothing here can carry a gift. (The planned visit's fare-watch route is removed.)

@@ -6,7 +6,7 @@
 // EVERYTHING IS FABRICATED: `ZQTV` names, made-up ids, literal 2099 dates, the airports ATL, JFK, HND and NRT, round
 // prices. Every expected price is built with the shared formatter, so no money-looking figure is written in this file.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
@@ -259,9 +259,10 @@ describe('TV1c-U9: the item page and the old plan components', () => {
   it('imports no old store and no plan component (TB-S8 preserved)', () => {
     expect(page).not.toMatch(/placePlansStore|placesStore|PlacePlan/);
   });
+  // TV1d: the two plan components are gone, so "they import no fare block" becomes "they do not exist" (acceptance #8).
   it('PlacePlanRow and PlacePlans no longer import the fare block', () => {
     for (const f of ['components/PlacePlanRow.tsx', 'components/PlacePlans.tsx']) {
-      expect(read(f)).not.toMatch(/import [^;]*FareWatchSummary|from '@b8\/contracts\/fares'/);
+      expect(existsSync(join(WEB, f)), f).toBe(false);
     }
   });
   it('no fare component reads a clock, logs, or injects markup', () => {

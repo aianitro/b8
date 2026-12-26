@@ -55,7 +55,7 @@ export function travelVisits(facts: readonly TravelMapFact[]): PlaceVisit[] {
 
 /**
  * The hollow pins: one per `planned` fact whose member has no `visited` fact for the same place, only `who`'s when focused.
- * Ordered by kind, code in byte order, then member id, as `hollowPins` orders them.
+ * Ordered by kind, code in byte order, then member id, as the PL2 plan-based rule ordered them (removed in TV1d).
  */
 export function travelHollowPins(facts: readonly TravelMapFact[], who: number | null): HollowPin[] {
   const visited = new Set<string>();

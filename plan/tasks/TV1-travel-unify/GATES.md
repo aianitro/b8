@@ -121,3 +121,49 @@ down 2 with data on b8_tv1c_conv `down2-data=0`, `t|0`; I2 body sentence identic
 ## G4 — PASS 2026-12-26 (orchestrator), TV1c
 Build exit 0 and full suites at G2; comment-only change since; pre-commit hook reruns the unit suite.
 Pushed on the owner's standing go-ahead ("push once the review passes").
+
+## TV1d — Tier Full (data-destructive migration, contract removals, public route removals)
+## G0 — PASS 2026-12-26 (orchestrator), TV1d
+SPEC-TV1d.md from spec-writer (fresh dispatch; one network interruption, resumed; spec extracted
+verbatim from its transcript). Toolchain on HEAD `fc47d6d`: T1 `1`; T2 `1`; T3 `1794700000000_trip_fare_watch.sql`;
+T4 `0`; T5 `1`; T6 `0`; T7 `0`; T8 port free, `OK H1-H28`; T9 N0=182, M0=2675, R0=106.
+A0a #10 counts non-comment lines; A0b owner defaults (D15) + push gated by backup confirmation; A0c server
+paths. Frozen.
+
+## G1a — PASS 2026-12-26 (migration + schema only; orchestrator ran the commands), TV1d
+Migration `1794800000000_retire_old_places.sql`: BACKUP `6`, RESTORE `7`, Up-only cascade `0`,
+household_members `0` (A1a). Block D: `ref-up=0 dn-up=0 dn-down=0 struct-diff=0`, `5`. schema.sql: `5`
+tables removed, `0` added; pin-colour function `1`, trigger `1`. Contracts not trimmed (guardian has no
+search/delete) → order changed by A1b (implementer first, G1b trim after). Lease closed for the
+implementer pass; reopens at G1b.
+
+## Implementer pass (A1b) — 2026-12-26, TV1d
+apps/web done against untrimmed contracts: #1 0, #3 0, #4 890 green, #6 apps clean, #7–#9 ok, #10 A1a
+`0 0`, #11 all 16 lines, #12 struct-diff 0 / 5, #13 restore-same 0 / t, #14–#16 green (members + retire 28
+tests, mutation probe ok), #17 181 files / 2656 tests, #18–#20 ok (`OK H1-H28`, routes 100 = R0−6), #22–#25
+ok. #2 and #21 ruled by A2. Block X: 69 DEAD exports → G1b input (EVIDENCE-TV1d.md / implementer report).
+
+## G1b — PASS 2026-12-26 (contracts trimmed; orchestrator ran the commands), TV1d
+placePlans.ts down to 7 exports (Block Z set), places.ts old-model exports removed or un-exported
+(incl. PlaceVisitSchema after one Block X hit). Contracts 21 files / 742 tests; filtered tsc 0 (A2a);
+Block X `scan-done` only; Block Z clean; eslint 0. Accepted coverage loss: member strict-object /
+patch-response extra-key and visit-schema cases in PL1-C7 (schemas no longer exported; PATCH response
+covered by members.test.ts). Lease closed. Contracts frozen.
+
+## G2 — PASS 2026-12-26 (orchestrator), TV1d
+Implementer final rerun after G1b: all 25 commands as specified (under A1a, A2); block C/D/E literal.
+Orchestrator re-ran: dataless 0; money scan of added lines clean; web tsc 0; unit 181 files / 2506 tests
+(drop from 2675 itemised in EVIDENCE-TV1d.md: 20+2 app tests, 148 contract-test trims, +1); gift script
+`OK H1-H28`; build `ƒ /api/v1/` lines 100 = R0 − 6. 3 eslint warnings in places.ts (schemas used only
+as types) → nit.
+
+## G3 — ACCEPT_WITH_NITS 2026-12-26 (adversarial-reviewer, fresh), TV1d
+22 hypotheses, no BLOCK; N1–N5 in NITS.md. Inconclusives run read-only on prod by the orchestrator:
+I1 no rewrite-rule (view) dependency and no outside FK into the old tables (both empty); I2 prod column
+order equals the Down's for all five tables. Live counts before backup: place_visits 234, place_plans 3,
+place_plan_members 7, trip_conversion_origins 116, trip_fare_watch_origins 0.
+
+## G4 — PASS 2026-12-26 (orchestrator), TV1d
+Build exit 0 (100 api routes), web tsc 0, unit 2506, integration 801, gift `OK H1-H28` at G2; no code change
+since. Committed on local main. PUSH WAITS for the owner's backup run and the orchestrator's CSV count
+check (Rollout steps 2–4).

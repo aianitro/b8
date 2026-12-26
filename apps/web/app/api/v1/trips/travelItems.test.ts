@@ -2,15 +2,19 @@
 // I11b from amendment A0a; plan/tasks/TV1-travel-unify/SPEC.md): an undated item, a dated item that reads as before,
 // adding and removing a date, places and members, the country/state code collision, deletion and cascades, money that
 // places and members never touch, suggestions and linking for an undated item, the picker and the badge, auth, the
-// `went` and "Did you go?" flags, and the independence of the old place model until TV1b.
+// `went` and "Did you go?" flags.
+//
+// TV1d: TV1-I12 ("the old model is independent until TV1b") and its two old-store cases are removed with the old place
+// model they tested (the old routes, `placePlansStore.ts` and the old tables are gone); the rest of the file is unchanged
+// except that its cleanup no longer names an old table. Each removed case is listed in EVIDENCE-TV1d.md; TV1d-R3 in
+// `../travel/travelRetire.test.ts` re-runs the item lifecycle on a database with no old table.
 //
 // TIER 2, collected by `vitest.integration.config.mts`, on the scratch database `b8_tv1a_throwaway` (acceptance #13).
 // The owner signs in through the real passkey path, a second user through an invitation (the gift giver), and a
 // read-scope token is minted with `createPersonalToken`; handlers are called directly with a `NextRequest`.
 //
 // DATES ARE LITERALS FAR FROM ANY CLOCK (2001 for Past, 2097 to 2099 for Upcoming) except where the rule itself is about
-// today: the roll-up year of "now" and the plan dates the old routes require to be in the future are read from
-// Postgres's CURRENT_DATE, never from a JS clock.
+// today: the roll-up year of "now" is read from Postgres's CURRENT_DATE, never from a JS clock.
 //
 // EVERYTHING IS FABRICATED: items `ZQTV …`, members `ZQTV …`, accounts `zqtv_…`, merchant tokens `ZQTVPLAIN` and
 // `ZQTVGIFT`, small round figures, and no currency sign before a digit. Cleanup removes this suite's own rows only.
@@ -22,7 +26,6 @@ import { createPersonalToken } from '@/lib/authSession';
 import { visibleTransactions } from '@/lib/giftReadPath';
 import { tripBadgeSql } from '@/lib/transactionTripBadge';
 import { tripInitial } from '@/lib/domain/tripBadge';
-import { loadTripOptions, loadTripPlaces } from '@/lib/placePlansStore';
 import {
   TRIP_UNDATED_LABEL, TripDetailSchema, TripLinkReadResponseSchema, TripListResponseSchema, TripRollupResponseSchema,
   TripSuggestionsResponseSchema, type TripDetail,
@@ -38,9 +41,6 @@ import * as candidatesRoute from './[id]/candidates/route';
 import * as suggestionsRoute from './[id]/suggestions/route';
 import * as linkRoute from '../transactions/[id]/trip/route';
 import * as mapRoute from '../travel/map/route';
-import * as plansRoute from '../places/plans/route';
-import * as planTripRoute from '../places/plans/[id]/trip/route';
-import * as visitRoute from '../places/visits/[memberId]/[kind]/[code]/route';
 
 // ─── Requests ──────────────────────────────────────────────────────────────────────────────────
 
@@ -80,11 +80,6 @@ const api = {
   putLink: (txn: number, body: unknown, who: Who = owner) => call(linkRoute.PUT, 'PUT', `/api/v1/transactions/${txn}/trip`, who, { id: String(txn) }, body),
   deleteLink: (txn: number, who: Who = owner) => call(linkRoute.DELETE, 'DELETE', `/api/v1/transactions/${txn}/trip`, who, { id: String(txn) }),
   map: (who: Who = owner, query = '') => call(mapRoute.GET, 'GET', `/api/v1/travel/map${query}`, who),
-  postPlan: (body: unknown, who: Who = owner) => call(plansRoute.POST, 'POST', '/api/v1/places/plans', who, {}, body),
-  planTrip: (id: number, body: unknown, who: Who = owner) =>
-    call(planTripRoute.PUT, 'PUT', `/api/v1/places/plans/${id}/trip`, who, { id: String(id) }, body),
-  putVisit: (memberId: number, kind: string, code: string, body: unknown, who: Who = owner) =>
-    call(visitRoute.PUT, 'PUT', `/api/v1/places/visits/${memberId}/${kind}/${code}`, who, { memberId: String(memberId), kind, code }, body),
 };
 
 const detailOf = (a: Answer, status = 200): TripDetail => {
@@ -117,7 +112,6 @@ let thisYear: number;
 async function clearWorld(): Promise<void> {
   await q(`DELETE FROM trip_charges WHERE transaction_id IN (${ZQ_TXNS})`);
   await q(`DELETE FROM trips WHERE name LIKE 'ZQTV%'`);
-  await q(`DELETE FROM place_plans WHERE id IN (SELECT plan_id FROM place_plan_members pm JOIN household_members m ON m.id = pm.member_id WHERE m.display_name LIKE 'ZQTV %')`);
   await q(`DELETE FROM gift_transactions WHERE transaction_id IN (${ZQ_TXNS})`);
   await q(`DELETE FROM gifts WHERE merchant LIKE 'ZQTV%'`);
   await q(`DELETE FROM transactions WHERE account_id LIKE 'zqtv%'`);
@@ -149,14 +143,6 @@ const linkRaw = (tripId: number, lineId: number | null, transactionId: number) =
 const created = async (body: Record<string, unknown>): Promise<TripDetail> => detailOf(await api.create(body), 201);
 const count = async (sql: string, values: unknown[] = []) => Number((await one(sql, values)).n);
 
-/** Every `place_*` row as text: "no write to the old model" compares two of these. */
-async function oldModelSnapshot(): Promise<string[]> {
-  return (await q(`
-    SELECT 'v' || row_to_json(v)::text AS r FROM place_visits v
-    UNION ALL SELECT 'p' || row_to_json(p)::text FROM place_plans p
-    UNION ALL SELECT 'm' || row_to_json(m)::text FROM place_plan_members m
-    ORDER BY 1`)).rows.map((r) => r.r);
-}
 /** Every `trips`, `trip_places` and `trip_members` row as text. */
 async function newModelSnapshot(): Promise<string[]> {
   return (await q(`
@@ -597,54 +583,5 @@ describe('TV1-I11b "Did you go?"', () => {
     expect(detailOf(await api.detail(t))).toEqual(before);
     const answered = detailOf(await api.patch(t, { precision: null, start: null, end: null, went: true }));
     expect([answered.precision, answered.needsConfirm, answered.tab]).toEqual([null, false, 'past']);
-  });
-});
-
-describe('TV1-I12 the old model is independent until TV1b', () => {
-  it('a write through the old plan and visit routes changes no trips, trip_places or trip_members row', async () => {
-    await created({ name: 'ZQTV Bystander', places: [{ kind: 'country', code: 'FR' }], memberIds: [ann] });
-    const day = (await one(`SELECT (CURRENT_DATE + 30)::text AS d`)).d as string;
-    const before = await newModelSnapshot();
-    const plan = await api.postPlan({ kind: 'country', code: 'IT', date: day, memberIds: [ann] });
-    expect(plan.status, plan.text).toBe(201);
-    const visit = await api.putVisit(bob, 'country', 'JP', { year: 2019 });
-    expect(visit.status, visit.text).toBe(200);
-    expect(await newModelSnapshot()).toEqual(before);
-  });
-
-  it('a write through the new fields changes no place_visits, place_plans or place_plan_members row', async () => {
-    const before = await oldModelSnapshot();
-    const d = await created({ name: 'ZQTV New Only', places: [{ kind: 'country', code: 'JP' }], memberIds: [bob] });
-    detailOf(await api.patch(d.id, { went: true, places: [{ kind: 'country', code: 'IT' }], memberIds: [ann, bob] }));
-    await api.remove(d.id);
-    expect(await oldModelSnapshot()).toEqual(before);
-  });
-
-  // SPEC.md failure mode 5. The old plan form still reads `trips` through `placePlansStore.ts`, which TV1a may not edit.
-  // With an undated item present it must keep working: the undated item is not offered, and a plan cannot be linked to
-  // it (a 400 refusal, never a crash), while a dated upcoming trip is still offered and linkable.
-  it('the old plan-to-trip link still works with an undated item present: the undated one is neither offered nor linkable', async () => {
-    const undatedItem = (await created({ name: 'ZQTV Old Form Undated' })).id;
-    const live = await rawTrip('Old Form Live', 'month', '2099-04');
-    const options = await loadTripOptions();
-    expect(options.map((o) => o.id)).toContain(live);
-    expect(options.map((o) => o.id)).not.toContain(undatedItem);
-    const day = (await one(`SELECT (CURRENT_DATE + 30)::text AS d`)).d as string;
-    const plan = await api.postPlan({ kind: 'country', code: 'IT', date: day, memberIds: [ann] });
-    const planId = (plan.body.data as { plan: { id: number } }).plan.id;
-    expect((await api.planTrip(planId, { tripId: live })).status).toBe(200);
-    refused(await api.planTrip(planId, { tripId: undatedItem }));
-  });
-
-  // Amendment A2, B4: the trip page's Places section reads `loadTripPlaces`; for an undated item it must answer, not
-  // throw, and offer nothing to add (a link to it is refused as ended).
-  it('loadTripPlaces of an undated item answers with nothing available, and the create form refuses it as ended', async () => {
-    const undatedItem = (await created({ name: 'ZQTV Places Undated' })).id;
-    const day = (await one(`SELECT (CURRENT_DATE + 30)::text AS d`)).d as string;
-    await api.postPlan({ kind: 'country', code: 'IT', date: day, memberIds: [ann] });
-    const places = await loadTripPlaces(undatedItem);
-    expect(places?.available).toEqual([]);
-    expect(places?.linked).toEqual([]);
-    refused(await api.postPlan({ kind: 'country', code: 'FR', date: day, memberIds: [ann], tripId: undatedItem }));
   });
 });

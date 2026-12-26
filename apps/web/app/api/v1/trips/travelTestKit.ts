@@ -1,10 +1,10 @@
-// TV1a — what the two suites that run on the CONVERSION database share (`travelConversion.test.ts` and
-// `../travel/travelMap.test.ts`, acceptance #10 and #11): a signed-in owner, a full and a read token, and a second user
-// to be a gift's giver, all made WITHOUT `resetAuth`.
+// TV1a — what the suites that may run on a database holding someone else's fixture share (the travel map and page
+// suites in `../travel/`; until TV1d also the conversion suite, removed with the old place model): a signed-in owner, a
+// full and a read token, and a second user to be a gift's giver, all made WITHOUT `resetAuth`.
 //
 // WHY NOT `resetAuth`. It is `TRUNCATE users … CASCADE`, and `household_members.user_id` references `users`, so the
-// cascade truncates household_members and with it every place_visits, place_plan_members and trip_members row. On the
-// conversion database that would erase the fixture the suites and blocks E and F assert on. So: the owner is
+// cascade truncates household_members and with it every member-keyed row (trip_members among them). On a database
+// carrying a fixture (TV1a's conversion database was the first) that would erase what the other suites assert on. So: the owner is
 // bootstrapped through the real passkey path only when no user exists yet (the first suite to run), tokens are minted
 // for whoever the owner is, and the second user is a plain users row (it never signs in; it only gives a gift).
 //

@@ -240,3 +240,130 @@ The migration prints one notice on the fixture: `trip_fare_watch: deleted 2 unma
    `psql -d b8_tv1c_g1 -Atc "select count(*) from information_schema.columns where table_schema = 'public' and table_name in ('trip_fare_watches','fare_checks','fare_deals') and column_name = 'plan_id'"` expects `0`.
 7. Down shape: `DATABASE_URL=$U npx node-pg-migrate down 1 -m migrations >/dev/null; psql -d b8_tv1c_g1 -Atc "select to_regclass('plan_fare_watches') is not null, to_regclass('trip_fare_watches') is null, to_regclass('trip_fare_watch_origins') is null"` expects `t|t|t`; then `DATABASE_URL=$U npx node-pg-migrate up 1 -m migrations >/dev/null; echo "up3=$?"` expects `up3=0`.
 8. Data round trip: spec blocks C, D, E, F (#5 to #8) once the implementer's fixtures exist, and `dropdb b8_tv1c_g1` afterwards.
+
+---
+
+## TV1d (contract-guardian, G1 then G1b) — migration and db/schema.sql (G1), packages/contracts trimmed (G1b)
+
+Sub-task TV1d of TV1-travel-unify. Authority: SPEC-TV1d.md and its amendments A0a to A0c. The guardian had Read, Edit and Write only
+(no shell, no search tool). Nothing below was executed. Status of each assigned file is stated honestly in the table.
+
+### Change classification (BUILD.md section 9.2)
+
+**Breaking (controlled), data-destructive.** Five tables, one function and its trigger are dropped. Every consumer is in this
+repository and is updated by the implementer in TV1d. The data is recoverable only from the CSV backups in the migration header.
+
+### Rationale
+
+- **Exactly the five tables go (Q1).** `trip_conversion_origins` and `trip_fare_watch_origins` are provenance whose only reader was the
+  Down of TV1a and TV1c, and those Downs read tables that no longer exist after this migration.
+- **No keyword that removes dependent objects silently.** Every DROP names its object, so an unexpected dependency fails the Up loudly
+  instead of removing a retained object. `household_members.pin_color`, its CHECK, `household_members_default_pin_color()` and the
+  trigger `household_members_pin_color_default` are untouched (born in migration 1794100000000, not part of the place model).
+- **The Down restores structure, not data (Q2).** It recreates the five tables, the function (byte-identical body, because the structure
+  check compares its md5) and the deferred trigger, empty, in the column order and with the constraint and index names that the original
+  migrations produced. Data returns only through the header's RESTORE lines.
+- **The header is executable (Q3).** Six `-- BACKUP: ` lines and seven `-- RESTORE: ` lines, each a self-contained shell command using
+  only `psql`, `$DATABASE_URL` and `$BACKUP_DIR`. The two `setval` lines pass `is_called` as `max(id) IS NOT NULL`, so an empty table
+  keeps its sequence at the start.
+
+### Files
+
+| File | Status |
+|---|---|
+| `migrations/1794800000000_retire_old_places.sql` (new) | DONE. Up: a notice with the five row counts, then DROP of `trip_fare_watch_origins`, `trip_conversion_origins`, `place_plan_members`, the function, `place_plans`, `place_visits`. Down: recreates all of them empty. |
+| `db/schema.sql` | DONE. The place_visits, place_plans, place_plan_members, function, trigger, `trip_fare_watch_origins` and `trip_conversion_origins` definitions are removed and replaced by one retirement comment; two comments that named `place_plans` as a rule source were reworded. `household_members` is untouched. |
+| `packages/contracts/placePlans.ts`, `places.ts` | DONE at G1b, see "G1b: contracts trim". `index.ts` is unchanged (`export *` keeps working). |
+| `packages/contracts/{placePlans,placePlansFree,placePlansTrip,places}.test.ts` | DONE at G1b, trimmed with case ids kept. No file is empty, so none needs deleting. |
+
+### Spec contradiction found (needs an orchestrator ruling)
+
+Acceptance #10 expects `grep -ciE 'cascade' $MIG` to be `0`, and the A0a form `grep -v '^\s*--' $MIG | grep -c 'household_members'` to be
+`0`. Both are impossible for a Down that recreates the tables "structurally identical" (Q2): `place_visits` and `place_plan_members` have
+`REFERENCES household_members(id) ON DELETE CASCADE`, `place_plan_members.plan_id` and the origin tables cascade too, and the function body
+(whose md5 block D compares) contains the word "cascade" in a comment. Proposed amendment: run both counts on the Up section only,
+`sed '/^-- Down Migration/,$d' $MIG | ...`. On that scope the file gives `0` and `0`; the BACKUP and RESTORE counts (`6`, `7`) hold on the whole file.
+
+### G1b: contracts trim (A1b, A2a; the exports to remove came from the orchestrator's Block X output)
+
+Rule applied: an export Block X reported dead is deleted when nothing else in its own file uses it, and kept with the `export`
+keyword dropped when a live export in the same file still uses it. `index.ts` needed no edit.
+
+**`placePlans.ts` after** (7 exports): `parsePlanDate` (fares.ts, and travel/trips code), `formatPlanDate` (FareWatchDialog),
+`planPlaceLabel` (travel.ts, travelPage.ts; its parameter type no longer names `PlacePlan`, it is
+`{ kind: PlaceKind; code: string; name?: string | undefined }`), `tripHasEnded` (travel.ts, travelPage.ts), `tripPeriodBounds`
+(TripItemForm), `normalizePlanName` and `PLACE_PLAN_NAME_MAX` (trips.ts). Importers are those named in SPEC-TV1d Q6; the
+orchestrator's Block Z and the web `tsc` confirm them.
+**`placePlans.ts` before** (46 more): every name in the coordinator's G1b list.
+- Deleted outright: `PLACE_PLAN_PRECISIONS`, `PlacePlanPrecisionSchema`, `PLACE_PLAN_MAX_MEMBERS`, `planDateProblem`, `planIsPast`,
+  `planStart`, `planYear`, `planNameKey`, `comparePlans`, `yearForMarkedVisit`, `PLAN_TRIP_OPTIONS_CAP`, `spansOverlap`, `spanDistance`,
+  `PlanTripOption`, `orderTripOptions`, `orderPlansForTrip`, `PlanIdSchema`, `PlanDateSchema`, `PlanDate`, `PlanMemberIdsSchema`,
+  `PlanMemberIds`, `PlanTripRefSchema`, `PlanTripRef`, `PlanTripWriteRequestSchema`, `PlanTripWriteRequest`, `PlanWriteRequestSchema`,
+  `PlanWriteRequest`, `PlanSchema`, `PlacePlan`, `PlansResponseSchema`, `PlansResponse`, `PlanCreateResponseSchema`,
+  `PlanCreateResponse`, `PlanDeleteResponseSchema`, `PlanDeleteResponse`, `PlanVisitedResponseSchema`, `PlanVisitedResponse`,
+  `PlanTripOptionSchema`, `TripPlacesSchema`, `TripPlaces`, and the helpers only they used (`isBefore`, `monthIndex`, `dayNumber`,
+  `dayNumberOf`, `compareCodePoints`, `PlanOrderKey`, `TodaySchema`, `DaySchema`, `PositiveIdSchema`, `NAME_MESSAGE`, `DATE_MESSAGE`).
+  The `zod` import went with them.
+- Kept, `export` dropped (still used inside the file): `PlacePlanPrecision` (now a plain `'day' | 'month'` type), `ParsedPlanDate`
+  (return type of `parsePlanDate`), `DaySpan` and `TripPeriodPrecision` (types of `tripPeriodBounds`), `planSpan` (used by
+  `tripPeriodBounds`). If a contracts `tsconfig` ever turns on `declaration`, TS4058 could flag the un-exported return types; it is
+  off today, so #2 is expected clean.
+
+**`places.ts` after** (exports): `PLACE_KINDS`, `PlaceKindSchema`, `PlaceKind`, `PLACE_BUCKETS`, `PlaceBucketKey` (params.ts),
+`PLACE_MAP_VIEWS`, `PlaceMapView`, `PLACE_COUNTRY_COUNT`, `PLACE_STATE_COUNT`, `PLACE_PARK_COUNT` (pins.ts),
+`PLACE_MAP_LAND_FILL`, `PLACE_MAP_PAGE_BACKGROUND`, `PinColorSchema`, `PinColor`, `PIN_PALETTE` (pinTips.ts, PlacesMembers),
+`placeLookup`, `isPlaceInCatalog` (fill.ts), `PlaceIdSchema` (params.ts), `PlaceMemberPatchRequestSchema` (members route),
+`PlaceCountsSchema`, `PlaceMember`, `PlaceVisitSchema`, `PlaceVisit`, `PlaceMemberPatchResponse` (placesStore.ts).
+**`places.ts` before** (24 more): every name in the coordinator's G1b list.
+- Deleted outright: `placeCodeShapeOk`, `placeYearProblem`, `pinInitial`, `PlaceCodeSchema`, `PlaceCodeShapeSchema`,
+  `PlaceKindCodeSchema`, `PlaceKindCode`, `PlaceVisitPutRequestSchema`, `PlaceVisitPutRequest`, `PlaceMemberPatchRequest`,
+  `PlaceCounts`, `PlacesResponseSchema`, `PlacesResponse`, `PlaceVisitPutResponseSchema`, `PlaceVisitPutResponse`,
+  `PlaceVisitDeleteResponseSchema`, `PlaceVisitDeleteResponse`.
+- Kept, `export` dropped: `PLACE_YEAR_MIN`, `PLACE_YEAR_MAX` (bound `PlaceVisitSchema`'s year), `PIN_PALETTE_KEYS` (backs
+  `PinColorSchema`), `PinPaletteEntry` (type of `PIN_PALETTE`), `PlaceEntryByKind` (typing of `placeLookup`), `PlaceMemberSchema`
+  (backs `PlaceMember`), `PlaceMemberPatchResponseSchema` (backs `PlaceMemberPatchResponse`).
+
+**Tests.** `placePlans.test.ts` keeps PL2-C1 and the `formatPlanDate` cases of PL2-C6; `placePlansFree.test.ts` keeps PL2a-C1, C4,
+C7 (parse and format parts) and C9; `placePlansTrip.test.ts` keeps PL2b-C4 (`tripPeriodBounds`, `tripHasEnded`) and PL2b-C8;
+`places.test.ts` keeps PL1-C1 to C4, the patch-request part of C5, the lookup and membership parts of C6 and the counts, visit and
+palette parts of C7. Removed because the code they test is gone: PL2-C2 to C5, C7, C8, the `planStart`/`planYear` cases, PL2a-C2,
+C3, C5, C6, C8, PL2b-C1 to C3, C5 to C7 and the read-shape cases, the `PlaceVisitPutRequestSchema`, `placeYearProblem`,
+`PlaceCodeSchema` and `pinInitial` cases.
+Deliberate adjustments to surviving assertions, each forced by a removal: (1) the layering cases (PL2a-C9, PL2b-C8) allowed
+`zod`, `./places`, `./placesCatalog` or exactly `['./places','zod']`; placePlans.ts no longer imports `zod`, so PL2b-C8 now checks
+every import is one of `./places` and `zod` rather than equality; (2) the barrel case in PL2a-C9 lost its `planNameKey` line;
+(3) `PIN_PALETTE_KEYS` became `PinColorSchema.options` in two cases; (4) the PL1-C6 `PlaceCodeSchema` checks became the same checks
+through `isPlaceInCatalog`; (5) PL2a-C1 table rows that held invisible characters are rewritten as `\u` escapes with the same inputs
+and outputs; (6) COVERAGE LOSS: the `PlaceMemberSchema` strict-object and null-pin-colour checks and the
+`PlaceMemberPatchResponseSchema` extra-key check in PL1-C7 cannot be written against an un-exported schema.
+`trips.test.ts`, `travel.test.ts` and `fares.test.ts` import only `./trips`, `./travel`, `./fares`, `./loyalty`, `./placesCatalog` and the
+kept names `planPlaceLabel`, `tripPeriodBounds`; they needed no edit (the guardian could not search, so the orchestrator's #4 diff
+check and the run confirm it).
+
+### Open points
+
+1. (Historical, from G1; resolved by G1b above.) **Contracts (Q6) not done.** The guardian cannot search the repository, so it cannot prove which exports of `places.ts` and `placePlans.ts` have
+   a live non-test importer (block X needs that proof), and trimming the four test files needs full reads of several thousand lines plus the
+   deletion of whole files, which no tool available to it can do. Facts established from the files read: the old-model-only exports of
+   `placePlans.ts` are `PlanWriteRequestSchema`, `PlansResponseSchema`, `PlanCreateResponseSchema`, `PlanDeleteResponseSchema`,
+   `PlanVisitedResponseSchema`, `PlanTripWriteRequestSchema`, `PlanTripOptionSchema`, `TripPlacesSchema`, `PlanSchema`, `PlacePlan`, `PlanIdSchema`,
+   `comparePlans`, `orderTripOptions`, `orderPlansForTrip`, `yearForMarkedVisit`, `PLAN_TRIP_OPTIONS_CAP` and the schemas and types that only they use.
+   Live and to be kept there: `parsePlanDate`, `formatPlanDate`, `planPlaceLabel` (its parameter type must stop naming `PlacePlan`), `tripPeriodBounds`,
+   `tripHasEnded`, `normalizePlanName`, `PLACE_PLAN_NAME_MAX`, and whatever they call. In `places.ts` the old-only exports are the visit request
+   and response schemas, `PlacesResponseSchema` and the visit path helpers; `PLACE_BUCKETS`/`PlaceBucketKey` and `PlaceIdSchema` are still imported by
+   `apps/web/lib/places/params.ts`, `PLACE_COUNTRY_COUNT`, `PLACE_STATE_COUNT`, `PLACE_PARK_COUNT` by `lib/places/pins.ts`, `PIN_PALETTE` by
+   `lib/places/pinTips.ts`, `isPlaceInCatalog` by `lib/places/fill.ts`, `placeYearProblem` only by the old `placesStore.ts` functions the implementer removes.
+   `lib/places/planPins.ts` (kept for `layoutPlanPins` and `drawsHollowPin`) imports `planIsPast` and the `PlacePlan` type today, so the implementer
+   must re-home those two before the contract type goes.
+2. The next contract-guardian run needs a shell or a search tool, then removes the exports above, runs block X, trims the tests with case ids kept, and
+   writes the before and after export list with each kept name's importer in this section.
+3. Acceptance #1 and #2 are not expected to be green until open point 1 and the implementer's work are done.
+
+### G1 commands for the orchestrator (run from `/Users/andreianpilogov/Documents/b8/app`)
+
+Migration and schema only, because the contracts are untouched:
+
+1. `MIG=$(ls migrations/1794800000000_*.sql); grep -c '^-- BACKUP: ' $MIG; grep -c '^-- RESTORE: ' $MIG; sed '/^-- Down Migration/,$d' $MIG | grep -ciE 'cascade'; sed '/^-- Down Migration/,$d' $MIG | grep -v '^\s*--' | grep -c 'household_members'` expects `6`, `7`, `0`, `0`.
+2. Spec block D (the Down recreates the structure) expects `ref-up=0 dn-up=0 dn-down=0 struct-diff=0` then `5`.
+3. Spec block C expects its 16 lines once the implementer's fixtures exist; the `keep-diff=0`, `13` and `1|1|1` lines are the ones this migration controls.
+4. `diff <(git show HEAD:db/schema.sql | grep -oE '^CREATE TABLE [a-z_0-9]+' | sort) <(grep -oE '^CREATE TABLE [a-z_0-9]+' db/schema.sql | sort) | grep -c '^<'` expects `5`, then the same with `'^>'` expects `0`.

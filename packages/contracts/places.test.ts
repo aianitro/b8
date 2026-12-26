@@ -1,27 +1,24 @@
-// PL1 contract tests, cases PL1-C1 to PL1-C7 (plan/tasks/PL1-visited-places/SPEC.md). Pure: no
-// database, no clock, no network.
+// PL1 contract tests, cases PL1-C1 to PL1-C7 (plan/tasks/PL1-visited-places/SPEC.md), trimmed by TV1d to what the retained
+// exports cover. Pure: no database, no clock, no network.
+//
+// Removed with the old place model (no assertion about a retained export was dropped): the PUT visit request (PL1-C5),
+// `placeYearProblem` (PL1-C5), `PlaceCodeSchema` (PL1-C6), the `PlacesResponseSchema`, `PlaceVisitPutResponseSchema` and
+// `PlaceVisitDeleteResponseSchema` assertions (PL1-C7) and the `pinInitial` cases. `PlaceMemberSchema` and
+// `PlaceMemberPatchResponseSchema` are no longer exported (they back the exported `PlaceMember` and `PlaceMemberPatchResponse`
+// types), so their direct assertions in PL1-C7 can no longer be written (the member strict-object, null pin colour and
+// patch-response extra-key checks). That is a coverage loss forced by the un-export; it is listed in CONTRACT.md "## TV1d".
 
 import { describe, expect, it } from 'vitest';
 import {
   PIN_PALETTE,
-  PIN_PALETTE_KEYS,
   PLACE_COUNTRY_COUNT,
   PLACE_PARK_COUNT,
   PLACE_STATE_COUNT,
-  PlaceCodeSchema,
+  PinColorSchema,
   PlaceCountsSchema,
   PlaceMemberPatchRequestSchema,
-  PlaceMemberPatchResponseSchema,
-  PlaceMemberSchema,
-  PlaceVisitDeleteResponseSchema,
-  PlaceVisitPutRequestSchema,
-  PlaceVisitPutResponseSchema,
-  PlaceVisitSchema,
-  PlacesResponseSchema,
   isPlaceInCatalog,
-  pinInitial,
   placeLookup,
-  placeYearProblem,
 } from './places';
 import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from './placesCatalog';
 
@@ -141,26 +138,8 @@ describe('PL1-C4 ordering', () => {
 });
 
 describe('PL1-C5 requests', () => {
-  it('put request accepts null and the year bounds', () => {
-    for (const year of [null, 1900, 2001, 2100]) {
-      expect(PlaceVisitPutRequestSchema.safeParse({ year }).success).toBe(true);
-    }
-  });
-  it('put request refuses everything else', () => {
-    const bad: unknown[] = [
-      {},
-      { year: 0 },
-      { year: 1899 },
-      { year: 2101 },
-      { year: 2001.5 },
-      { year: '2001' },
-      { year: 2001, extra: 1 },
-      { year: undefined },
-    ];
-    for (const body of bad) expect(PlaceVisitPutRequestSchema.safeParse(body).success).toBe(false);
-  });
   it('patch request accepts each palette key and refuses the rest', () => {
-    for (const k of PIN_PALETTE_KEYS) {
+    for (const k of PinColorSchema.options) {
       expect(PlaceMemberPatchRequestSchema.safeParse({ pinColor: k }).success).toBe(true);
     }
     const bad: unknown[] = [
@@ -172,38 +151,20 @@ describe('PL1-C5 requests', () => {
     ];
     for (const body of bad) expect(PlaceMemberPatchRequestSchema.safeParse(body).success).toBe(false);
   });
-  it('placeYearProblem takes the current year as a parameter', () => {
-    expect(placeYearProblem(2030, 2030)).toBeNull();
-    expect(placeYearProblem(2031, 2030)).not.toBeNull();
-    expect(placeYearProblem(null, 2030)).toBeNull();
-    expect(placeYearProblem(0, 2030)).not.toBeNull();
-    expect(placeYearProblem(1900, 2030)).toBeNull();
-    expect(placeYearProblem(1899, 2030)).not.toBeNull();
-    expect(placeYearProblem(2099, 2099)).toBeNull();
-    expect(placeYearProblem(2001.5, 2030)).not.toBeNull();
-    expect(placeYearProblem(2101, 2200)).not.toBeNull();
-  });
 });
 
 describe('PL1-C6 code check', () => {
-  it('country', () => {
-    const s = PlaceCodeSchema('country');
-    expect(s.safeParse('FR').success).toBe(true);
-    for (const c of ['fr', 'FRA', 'ZZ', '']) expect(s.safeParse(c).success).toBe(false);
-  });
-  it('state', () => {
-    const s = PlaceCodeSchema('state');
-    expect(s.safeParse('DC').success).toBe(true);
-    expect(s.safeParse('PR').success).toBe(false);
-  });
-  it('park', () => {
-    const s = PlaceCodeSchema('park');
-    expect(s.safeParse('yell').success).toBe(true);
-    for (const c of ['YELL', 'muwo']) expect(s.safeParse(c).success).toBe(false);
-  });
   it('a kind outside the three is refused', () => {
     expect(isPlaceInCatalog('city', 'FR')).toBe(false);
     expect(isPlaceInCatalog('country', 'FR')).toBe(true);
+  });
+  it('catalog membership by kind', () => {
+    expect(isPlaceInCatalog('country', 'FR')).toBe(true);
+    for (const c of ['fr', 'FRA', 'ZZ', '']) expect(isPlaceInCatalog('country', c)).toBe(false);
+    expect(isPlaceInCatalog('state', 'DC')).toBe(true);
+    expect(isPlaceInCatalog('state', 'PR')).toBe(false);
+    expect(isPlaceInCatalog('park', 'yell')).toBe(true);
+    for (const c of ['YELL', 'muwo']) expect(isPlaceInCatalog('park', c)).toBe(false);
   });
   it('lookup returns the entry or undefined', () => {
     expect(placeLookup('country', 'FR')?.name).toBe('France');
@@ -214,25 +175,12 @@ describe('PL1-C6 code check', () => {
 
 describe('PL1-C7 responses are strict', () => {
   const counts = { countries: 1, states: 0, parks: 2 };
-  const member = { id: 1, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts };
-  const visit = { memberId: 1, kind: 'country', code: 'FR', year: null };
 
   it('accepts well-formed payloads', () => {
     expect(PlaceCountsSchema.safeParse(counts).success).toBe(true);
-    expect(PlaceMemberSchema.safeParse(member).success).toBe(true);
-    expect(PlaceVisitSchema.safeParse(visit).success).toBe(true);
-    expect(PlaceVisitSchema.safeParse({ ...visit, year: 2001 }).success).toBe(true);
-    expect(PlacesResponseSchema.safeParse({ members: [member], visits: [visit] }).success).toBe(true);
-    expect(PlaceVisitPutResponseSchema.safeParse({ visit, counts }).success).toBe(true);
-    expect(PlaceVisitDeleteResponseSchema.safeParse({ removed: false, counts }).success).toBe(true);
-    expect(PlaceMemberPatchResponseSchema.safeParse({ id: 1, pinColor: 'pink' }).success).toBe(true);
   });
-  it('refuses an extra key on a member, visit or counts object', () => {
+  it('refuses an extra key on a counts object', () => {
     expect(PlaceCountsSchema.safeParse({ ...counts, cities: 0 }).success).toBe(false);
-    expect(PlaceMemberSchema.safeParse({ ...member, userId: 7 }).success).toBe(false);
-    expect(PlaceVisitSchema.safeParse({ ...visit, note: 'x' }).success).toBe(false);
-    expect(PlaceMemberPatchResponseSchema.safeParse({ id: 1, pinColor: 'pink', name: 'x' }).success).toBe(false);
-    expect(PlaceVisitDeleteResponseSchema.safeParse({ removed: true, counts, extra: 1 }).success).toBe(false);
   });
   it('counts are non-negative integers, never null or text', () => {
     for (const bad of [null, '1', -1, 1.5]) {
@@ -240,35 +188,14 @@ describe('PL1-C7 responses are strict', () => {
     }
     expect(PlaceCountsSchema.safeParse({ countries: 0, states: 0, parks: 0 }).success).toBe(true);
   });
-  it('pinColor is a palette key and year is an integer or null', () => {
-    expect(PlaceMemberSchema.safeParse({ ...member, pinColor: 'chartreuse' }).success).toBe(false);
-    expect(PlaceMemberSchema.safeParse({ ...member, pinColor: null }).success).toBe(false);
-    for (const bad of [0, 1899, 2.5, '2001', undefined]) {
-      expect(PlaceVisitSchema.safeParse({ ...visit, year: bad }).success).toBe(false);
-    }
-  });
-  it('a visit whose code is not in its catalog is not a valid response visit', () => {
-    expect(PlaceVisitSchema.safeParse({ ...visit, code: 'ZZ' }).success).toBe(false);
-    expect(PlaceVisitSchema.safeParse({ ...visit, kind: 'state', code: 'PR' }).success).toBe(false);
-  });
   it('the palette has 8 entries in the S7 order with unique keys and hexes', () => {
     expect(PIN_PALETTE.map((p) => p.key)).toEqual(['blue', 'orange', 'green', 'violet', 'red', 'teal', 'gold', 'pink']);
-    expect(PIN_PALETTE.map((p) => p.key)).toEqual([...PIN_PALETTE_KEYS]);
+    expect(PIN_PALETTE.map((p) => p.key)).toEqual([...PinColorSchema.options]);
     expect(new Set(PIN_PALETTE.map((p) => p.hex)).size).toBe(8);
     for (const p of PIN_PALETTE) {
       expect(p.hex).toMatch(/^#[0-9a-f]{6}$/);
       expect(p.ink).toMatch(/^#[0-9a-f]{6}$/);
       expect(p.label.length).toBeGreaterThan(0);
     }
-  });
-});
-
-describe('pinInitial', () => {
-  it('takes the first code point, upper-cased, never half a surrogate pair', () => {
-    expect(pinInitial('Daniil')).toBe('D');
-    expect(pinInitial('élodie')).toBe('É');
-    expect(pinInitial('ZQPL1 Alice')).toBe('Z');
-    expect(pinInitial('😀 Sam')).toBe('😀');
-    expect(pinInitial('')).toBe('?');
   });
 });

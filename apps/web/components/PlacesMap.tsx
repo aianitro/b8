@@ -33,21 +33,26 @@
 // `--map-z`. Pin rows divide their size by it and outline strokes divide their width by it, so pins
 // stay `PIN_PX` and borders stay hairlines at any zoom. Keyed by view, so World/US starts at 1×.
 //
-// PLANNED PLACES (PL2). With `plans`, a member who planned a place and has no visit stored there gets a
-// HOLLOW pin in their colour: an outlined teardrop in the browser, an outlined dot in the installed
-// app, never a fill and never a region shade. `lib/places/planPins.ts` decides which members get one
-// and lays them out with the filled pins in one row per place, by member id. A hollow pin carries
-// `data-plan-pin` and never `data-pin`, so every PL1 count of `[data-pin]` is unchanged; with no plans
-// the rows are PL1's own and the markup is byte-identical (PL2-UI2). The "Planned" legend entry shows
-// only when this map draws at least one hollow pin.
+// PLANNED PLACES (PL2). A member who planned a place and has no visit there gets a HOLLOW pin in their
+// colour: an outlined teardrop in the browser, an outlined dot in the installed app, never a fill and
+// never a region shade. `lib/places/planPins.ts` lays the hollow pins out with the filled pins in one row
+// per place, by member id. A hollow pin carries `data-plan-pin` and never `data-pin`, so every PL1 count
+// of `[data-pin]` is unchanged; with no hollow pin the rows are PL1's own and the markup is byte-identical
+// (PL2-UI2). The "Planned" legend entry shows only when this map draws at least one hollow pin.
 //
-// TOOLTIPS (owner 2026-12-24). `pinTips` says what each row's tooltip reads; the zoom wrapper gets that
-// as data and shows it on hover or tap, so the pins' own markup is unchanged.
+// TOOLTIPS (owner 2026-12-24). The zoom wrapper gets each row's tooltip as data and shows it on hover or
+// tap, so the pins' own markup is unchanged.
 //
-// TRAVEL ITEMS (TV1b, SPEC-TV1b.md Q17). The Travel page passes `facts`, the derived travel map, and `visits` built from
-// its visited facts (`lib/travel/travelMap.ts`). With `facts` the hollow pins and the tooltips come from those facts
-// instead of from place plans: a planned fact draws a hollow pin unless the same member visited the same place, and a
-// tooltip line reads the item's period label. Without `facts` every line below behaves exactly as before.
+// TRAVEL ITEMS (TV1b, SPEC-TV1b.md Q17). The Travel page passes `facts`, the derived travel map, and
+// `visits` built from its visited facts (`lib/travel/travelMap.ts`). The hollow pins and the tooltips
+// come from those facts: a planned fact draws a hollow pin unless the same member visited the same
+// place, and a tooltip line reads the item's period label.
+//
+// ONE PATH (TV1d). Until TV1d the map also took place plans and built hollow pins and tooltips from
+// them when no `facts` were given. That path served the old /places page only and went with the old
+// place model, so `facts` is now the only source of hollow pins and tooltips. For the same facts the
+// markup is exactly what the facts path drew before. Left out, it is no facts: the filled pins of
+// `visits` alone, no hollow pin (the PL1 map and fill tests render it so).
 
 import { Fragment } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
@@ -55,9 +60,7 @@ import type { PlaceMapView } from '@b8/contracts/places';
 import { mapWorld } from '@/lib/places/mapWorld';
 import { mapUs } from '@/lib/places/mapUs';
 import { PIN_PX, farParksVisited, rowPosition } from '@/lib/places/pins';
-import { drawsHollowPin, hollowPins, layoutPlanPins } from '@/lib/places/planPins';
-import { pinTips } from '@/lib/places/pinTips';
-import type { PlacePlan } from '@b8/contracts/placePlans';
+import { drawsHollowPin, layoutPlanPins } from '@/lib/places/planPins';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
 import type { TravelMapFact } from '@b8/contracts/travel';
@@ -75,14 +78,14 @@ const PIN_GLYPH_H = 22;
 const PIN_GLYPH_PATH = 'M12 1C5.9 1 1 5.9 1 12c0 8.3 9.6 17.6 10.3 18.3a1 1 0 0 0 1.4 0C13.4 29.6 23 20.3 23 12 23 5.9 18.1 1 12 1z';
 const PIN_TREE_PATH = 'M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z';
 
-export default function PlacesMap({ view, members, visits, who = null, plans = [], facts }: {
-  view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null; plans?: readonly PlacePlan[];
-  /** TV1b: the travel map's facts; when given, they decide the hollow pins and the tooltips instead of `plans`. */
+export default function PlacesMap({ view, members, visits, who = null, facts = [] }: {
+  view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null;
+  /** TV1b: the travel map's facts; they decide the hollow pins and the tooltips (the only path since TV1d). */
   facts?: readonly TravelMapFact[];
 }) {
   const geo = view === 'us' ? mapUs : mapWorld;
   const fill = mapFill(view, members, visits, who);
-  const rows = layoutPlanPins(geo, fill.shown, facts === undefined ? hollowPins(plans, visits, who) : travelHollowPins(facts, who));
+  const rows = layoutPlanPins(geo, fill.shown, travelHollowPins(facts, who));
   const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));
   const far = view === 'us' ? farParksVisited(fill.shown) : [];
@@ -90,7 +93,7 @@ export default function PlacesMap({ view, members, visits, who = null, plans = [
   const focusHex = (PIN_PALETTE.find((c) => c.key === focused?.pinColor) ?? PIN_PALETTE[0]).hex;
   return (
     <figure className="mb-4">
-      <PlacesMapZoom key={view} tips={facts === undefined ? pinTips(rows, members, visits, plans) : travelPinTips(rows, members, facts)}>
+      <PlacesMapZoom key={view} tips={travelPinTips(rows, members, facts)}>
       <div data-map={view} role="img" aria-label={fill.label} data-who={who === null ? 'all' : String(who)}
         className="relative overflow-hidden rounded-xl border border-gray-200">
         <div data-zoom-layer="" className="relative origin-top-left">

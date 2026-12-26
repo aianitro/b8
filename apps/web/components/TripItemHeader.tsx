@@ -5,7 +5,7 @@
 // "We already went" mark, the note, the item's places by their labels and the members who went (name and colour), then
 // Edit (the travel item form, with places, members and dates, including "No date") and Delete behind a confirmation.
 //
-// It replaces `TripHeader` on this page and keeps its rules: deleting an item removes its lines and releases its charges
+// It replaced the old trip page's head (removed in TV1d) and keeps its rules: deleting an item removes its lines and releases its charges
 // (the ledger rows stay exactly as they were, which the confirmation says), and its places and members go with it.
 //
 // An item with places and nobody who went is on no map; the head says so in one sentence (`NO_MEMBER_NOTE`).

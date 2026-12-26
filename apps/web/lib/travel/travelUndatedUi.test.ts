@@ -6,6 +6,12 @@
 //   3. Suggested shows nothing for a null window.
 //
 // EVERYTHING IS FABRICATED: `ZQTV` names, small round figures, no currency sign.
+//
+// TV1d: the old trip head and trip form went with the old place model. The header cases now render the item head
+// (`TripItemHeader`, which replaced the old head on /travel/<id>) and the form case the travel item form; the two source
+// pins on the old head's edit mapping are removed, because the item form's request body is built by `editItemBody`,
+// whose undated rules (no period key unless the date changed, the three nulls to clear it) are asserted in
+// `lib/travel/travelPage.test.ts`. Each removal is listed in EVIDENCE-TV1d.md.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,15 +20,16 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { TRIP_UNDATED_LABEL, type TripDetail } from '@b8/contracts/trips';
-import TripHeader from '@/components/TripHeader';
+import TripItemHeader from '@/components/TripItemHeader';
 import TripSuggestions from '@/components/TripSuggestions';
-import TripForm from '@/components/TripForm';
+import TripItemForm from '@/components/TripItemForm';
 
 // The client components ask for a router; rendered to a string here, nothing navigates.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
 const WEB = fileURLToPath(new URL('../../', import.meta.url));
 const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
+const TODAY = '2099-06-01';
 const textOf = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 const DATED: TripDetail = {
@@ -39,39 +46,25 @@ const UNDATED: TripDetail = {
 
 describe('the header of an undated item', () => {
   it('renders "Date unknown" and no "spans two years" note, without throwing', () => {
-    const text = textOf(renderToStaticMarkup(createElement(TripHeader, { trip: UNDATED })));
+    const text = textOf(renderToStaticMarkup(createElement(TripItemHeader, { trip: UNDATED, members: [], today: TODAY })));
     expect(text).toContain('ZQTV Undated');
     expect(text).toContain('Date unknown');
     expect(text).not.toContain('spans two years');
   });
 
   it('a dated trip spanning two years still shows its note with the start year', () => {
-    const text = textOf(renderToStaticMarkup(createElement(TripHeader, { trip: DATED })));
+    const text = textOf(renderToStaticMarkup(createElement(TripItemHeader, { trip: DATED, members: [], today: TODAY })));
     expect(text).toContain('Dec 30, 2099 – Jan 2, 2100');
     expect(text).toContain('spans two years · counts in 2099');
   });
 });
 
 describe('the edit form of an undated item', () => {
-  it('is built with no period preset: the form\'s default unit and blank dates', () => {
-    const src = read('components/TripHeader.tsx');
-    expect(src).toContain("precision: trip.precision ?? 'month', start: trip.start ?? '', end: trip.end ?? ''");
-  });
-
   it('that initial value renders with every date field empty', () => {
-    const html = renderToStaticMarkup(createElement(TripForm, {
-      initial: { name: 'ZQTV Undated', note: '', precision: 'month', start: '', end: '', budget: '' },
-      submitLabel: 'Save trip', onSubmit: async () => {}, onCancel: () => {},
-    }));
+    const html = renderToStaticMarkup(createElement(TripItemForm, { item: UNDATED, members: [], today: TODAY, onDone: () => {} }));
     const values = [...html.matchAll(/<(?:input|select)[^>]*\bvalue="([^"]*)"/g)].map((m) => m[1]);
     expect(values).not.toContain('2099');
     expect(html).not.toMatch(/value="\d{4}-\d{2}(-\d{2})?"/);
-  });
-
-  it('saving it with the dates still blank leaves the period out of the request; a dated trip sends it as before', () => {
-    const src = read('components/TripHeader.tsx');
-    expect(src).toContain("const keepUndated = trip.precision === null && v.start === '';");
-    expect(src).toContain('...(keepUndated ? {} : { precision: v.precision, start: v.start, end: v.end })');
   });
 });
 

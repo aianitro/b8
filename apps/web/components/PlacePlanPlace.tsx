@@ -1,9 +1,9 @@
 'use client';
 
-// Place plans (PL2a) — the "where" part of the Add plan / Edit form: either a place from the catalog,
-// as PL2 had it, or a typed place name with the country or US state it is in (SPEC.md Q11). Split out
-// of PlacePlanForm so that file stays about the date, the members and saving; the form owns the state
-// and this draws it.
+// Place plans (PL2a) — the "where" part of a place form: either a place from the catalog, as PL2 had
+// it, or a typed place name with the country or US state it is in (SPEC.md Q11). It was split out of
+// the old plan form (removed in TV1d with the old place model) so that form stayed about the date, the
+// members and saving; today the travel item form (`TripItemForm`) owns the state and this draws it.
 //
 // TWO MODES, ONE PAIR OF SELECTS. "From the list" shows Kind (Country, US state, National park) and
 // Place. "Type a place" shows a Place name field above the same two selects, which now name the PARENT,

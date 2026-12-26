@@ -14,7 +14,7 @@ import { PIN_PALETTE, type PlaceKind, type PlaceMember, type PlaceVisit } from '
 import { mapWorld } from '@/lib/places/mapWorld';
 import PlacesMap from '@/components/PlacesMap';
 import PlacesMembers from '@/components/PlacesMembers';
-import { PlacesBucketTabs, PlacesMapSwitch } from '@/components/PlacesTabs';
+import { PlacesMapSwitch } from '@/components/PlacesTabs';
 
 // The client components ask for a router; rendered to a string here, nothing navigates.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
@@ -183,24 +183,20 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
     }
     for (const a of html.match(/<a [\s\S]*?<\/a>/g) ?? []) expect(a).not.toMatch(/<select|<a [\s\S]*<a /);
     const COMPONENTS = readdirSync(join(WEB, 'components')).filter((f) => /^Places[A-Za-z]*\.tsx$/.test(f));
-    expect(COMPONENTS.flatMap((f) => read(`components/${f}`).match(/<(input|select|textarea)\b/g) ?? [])).toHaveLength(4);
+    // TV1d: 1, the colour select alone (was 4 with the visited list's search, tick and year, removed with it).
+    expect(COMPONENTS.flatMap((f) => read(`components/${f}`).match(/<(input|select|textarea)\b/g) ?? [])).toHaveLength(1);
     // An option another member holds stays disabled.
     expect(html).toMatch(/data-colour-select="9"[\s\S]*?<option value="blue" disabled="">/);
   });
 
-  it('PL1a-W7: the World/US switch and the bucket tabs carry who, and are PL1\'s without it', () => {
+  // TV1d: the bucket tabs went with the visited list; the lines about them are removed, the switch's stay.
+  it('PL1a-W7: the World/US switch carries who, and is PL1\'s without it', () => {
     const sw = renderToStaticMarkup(createElement(PlacesMapSwitch, { map: 'world', bucket: 'states', who: 9 }));
     expect(sw).toMatch(/data-map-link="world" aria-current="page"[^>]*href="\/travel\?map=world&amp;who=9"/);
     expect(sw).toMatch(/data-map-link="us" class="[^"]*" href="\/travel\?map=us&amp;who=9"/);
-    const tabs = renderToStaticMarkup(createElement(PlacesBucketTabs, { map: 'us', bucket: 'parks', who: 9 }));
-    const hrefs = [...tabs.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
-    expect(hrefs).toHaveLength(3);
-    expect(hrefs.every((h) => h.endsWith('&amp;who=9'))).toBe(true);
-    const plain = renderToStaticMarkup(createElement('div', null, createElement(PlacesMapSwitch, { map: 'us', bucket: 'parks' }), createElement(PlacesBucketTabs, { map: 'us', bucket: 'parks' })));
+    const plain = renderToStaticMarkup(createElement('div', null, createElement(PlacesMapSwitch, { map: 'us', bucket: 'parks' })));
     expect(plain).toMatch(/data-map-link="us" aria-current="page"[^>]*href="\/travel\?map=us"/);
     expect(plain).toMatch(/data-map-link="world" class="[^"]*" href="\/travel\?map=world"/);
-    expect(plain).toMatch(/data-bucket-link="parks" aria-current="page"[^>]*href="\/travel\?map=us"/);
-    expect(plain).toMatch(/data-bucket-link="countries" class="[^"]*" href="\/travel\?map=us"/);
     expect(plain).not.toContain('who=');
   });
 

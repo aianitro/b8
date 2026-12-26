@@ -47,10 +47,10 @@
 //
 // ─── A WATCH WRITE IS AN UPSERT ON trip_id ────────────────────────────────────────────────────
 //
-// `INSERT ... ON CONFLICT (trip_id) DO UPDATE`, never a delete followed by an insert: the provenance row in
-// `trip_fare_watch_origins` references the watch with ON DELETE CASCADE, and a delete-then-insert would drop
-// it, so the migration's Down could no longer give that watch its original key back (CONTRACT.md, TV1c
-// deviation 1). A replace also keeps the watch's checks and deals.
+// `INSERT ... ON CONFLICT (trip_id) DO UPDATE`, never a delete followed by an insert, so a replace keeps the
+// watch's own id and with it its checks and deals (TV1d-R6 asserts a re-PUT keeps them). TV1c chose the upsert
+// first for a provenance row that referenced the watch (CONTRACT.md, TV1c deviation 1); that table went with the
+// old place model in TV1d, and the upsert stays for the checks and deals.
 //
 // ─── NO LEDGER DATA ───────────────────────────────────────────────────────────────────────────
 //

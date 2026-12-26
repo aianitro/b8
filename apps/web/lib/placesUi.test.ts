@@ -3,6 +3,11 @@
 // script's H1 and H2; what it does in a browser at 1440 and 390 px is the scratch harness's.
 //
 // EVERYTHING IS FABRICATED: `ZQPL1` names and made-up ids.
+//
+// TV1d: the visited list (`PlacesList`), its cells and the bucket tabs went with the old place model.
+// PL1-UI5 tested only the removed visit cell and is gone; UI3, UI4 and UI6 lose exactly the lines about
+// the removed components and keep every assertion about the map, the switch, the chips and the scans
+// (each removal is listed in EVIDENCE-TV1d.md).
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -14,9 +19,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { PIN_PALETTE, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
 import { resolvePlacesParams } from '@/lib/places/params';
 import PlacesMap from '@/components/PlacesMap';
-import PlacesList from '@/components/PlacesList';
 import PlacesMembers from '@/components/PlacesMembers';
-import { PlacesBucketTabs, PlacesMapSwitch } from '@/components/PlacesTabs';
+import { PlacesMapSwitch } from '@/components/PlacesTabs';
 
 // The client components ask for a router; rendered to a string here, nothing navigates.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
@@ -108,18 +112,18 @@ describe('places UI', () => {
   });
 
   it('PL1-UI3: every input, select and textarea in the places components carries text-base sm:text-sm, and the scan catches one that does not', () => {
-    expect(COMPONENTS.length).toBeGreaterThanOrEqual(5);
+    // TV1d: four Places* components remain (map, zoom, members, tabs); was at least 5 with the list and cell.
+    expect(COMPONENTS.length).toBeGreaterThanOrEqual(4);
     expect([...COMPONENTS, 'app/travel/page.tsx'].flatMap((f) => fieldClassProblems(f, read(f)))).toEqual([]);
     const fields = COMPONENTS.flatMap((f) => read(f).match(/<(input|select|textarea)\b/g) ?? []);
-    expect(fields).toHaveLength(4); // the colour select, the search, the tick, the year
+    expect(fields).toHaveLength(1); // the colour select (TV1d: the search, the tick and the year went with the list)
     expect(fieldClassProblems('x.tsx', 'const a = <input className="text-sm border" />;')).toEqual(['x.tsx:1 <input>']);
   });
 
-  it('PL1-UI4: the components count nothing: no reduce, no .length shown as a figure, no filter over visits; the only filter is the search', () => {
+  it('PL1-UI4: the components count nothing: no reduce, no .length shown as a figure, no filter over visits; no filter at all once the search went (TV1d)', () => {
     expect(COMPONENTS.flatMap((f) => countingProblems(f, read(f)))).toEqual([]);
     const filters = COMPONENTS.flatMap((f) => [...strip(read(f)).matchAll(/([\w.[\]]+)\.filter\(/g)].map((m) => `${f}: ${m[1]}`));
-    expect(filters).toEqual(['components/PlacesList.tsx: CATALOG[kind]']);
-    expect(read('components/PlacesList.tsx')).toContain('CATALOG[kind].filter((r) => r.name.toLowerCase().includes(needle))');
+    expect(filters).toEqual([]);
     // The scan is not vacuous.
     expect(countingProblems('x.tsx', 'const n = visits.filter((v) => v.kind === k).length;')).toEqual(['x.tsx: .length at 44', 'x.tsx: visits.filter(']);
     expect(countingProblems('x.tsx', 'const n = rows.reduce((a) => a + 1, 0);')).toEqual(['x.tsx: .reduce(']);
@@ -128,23 +132,6 @@ describe('places UI', () => {
     expect(html.replace(/<[^>]+>/g, '')).toContain('2 of 195 countries · 1 of 51 states · 0 of 63 parks');
     expect(html.replace(/<[^>]+>/g, '')).toContain('1 of 195 countries · 0 of 51 states · 1 of 63 parks');
     expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">2 · 1 · 0<\/span><span data-counts="4" class="sr-only">2 of 195 countries · 1 of 51 states · 0 of 63 parks<\/span>/);
-  });
-
-  it('PL1-UI5: unticking a visit with a year goes through a rendered confirmation, never window.confirm', () => {
-    const cell = read('components/PlacesVisitCell.tsx');
-    const code = strip(cell);
-    expect(code).not.toMatch(/\bconfirm\(/);
-    expect(code).toContain('if (year !== null) return setConfirming(true);');
-    expect(code).toContain('data-confirm-remove=""');
-    expect(code).toMatch(/onClick=\{\(\) => send\('DELETE'\)\}/);
-    expect(code).toContain("return send('DELETE');");
-    // REVIEW-1 N3 and #30: the refresh is a transition whose pending state keeps the control
-    // disabled, and a blur after Enter cannot send a second request.
-    expect(code).toContain('startRefresh(() => router.refresh());');
-    expect(code).toContain('const busy = saving || refreshing;');
-    expect(code).toMatch(/function saveYear\(\) \{\n\s+if \(inFlight\.current \|\| busy\) return;/);
-    expect(code).toMatch(/async function send\([^)]*\) \{\n\s+if \(inFlight\.current\) return;\n\s+inFlight\.current = true;/);
-    expect(code).not.toMatch(/disabled=\{saving\b/);
   });
 
   it('PL1-UI6: the test seams and the map\'s accessible name are rendered', () => {
@@ -163,17 +150,10 @@ describe('places UI', () => {
     expect(us).toMatch(/data-pin="" data-member="4" data-kind="state" data-code="CA"[^>]*class="[^"]*rounded-full/);
     expect(us).toContain('Not on this map: American Samoa');
     expect(renderToStaticMarkup(createElement(PlacesMap, { view: 'us', members: MEMBERS, visits: VISITS.slice(0, 3) }))).not.toContain('Not on this map');
-    const list = renderToStaticMarkup(createElement(PlacesList, { kind: 'country', members: MEMBERS, visits: VISITS.filter((v) => v.kind === 'country') }));
-    expect([...list.matchAll(/data-place-row=""/g)]).toHaveLength(195);
-    expect(list).toMatch(/data-member="4" data-code="FR" aria-label="ZQPL1 Alice visited France"[^>]*checked=""/);
-    expect(list).not.toMatch(/data-member="9" data-code="JP"[^>]*checked=""/);
-    expect(list).toMatch(/placeholder="Year" data-year-member="9" data-code="FR"[^>]*value=""/);
-    expect(list).toMatch(/data-year-member="4" data-code="FR"[^>]*value="2001"/);
-    const tabs = renderToStaticMarkup(createElement('div', null, createElement(PlacesMapSwitch, { map: 'us', bucket: 'parks' }), createElement(PlacesBucketTabs, { map: 'us', bucket: 'parks' })));
+    const tabs = renderToStaticMarkup(createElement('div', null, createElement(PlacesMapSwitch, { map: 'us', bucket: 'parks' })));
     // TV1b: the links go to /travel and carry no bucket.
     expect(tabs).toMatch(/data-map-link="us" aria-current="page"[^>]*href="\/travel\?map=us"/);
     expect(tabs).toMatch(/data-map-link="world" class="[^"]*" href="\/travel\?map=world"/);
-    expect(tabs).toMatch(/data-bucket-link="parks" aria-current="page"[^>]*href="\/travel\?map=us"/);
   });
 
   it('PL1-UI7: only the map component imports the geometry, and nothing outside the places files does', () => {

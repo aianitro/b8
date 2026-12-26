@@ -3,32 +3,24 @@
 // `apiResponseSchema(...)` from envelope.ts, and every schema named "...ResponseSchema" below is the
 // schema of its `data`):
 //
-//   GET    /places                                       —                          → PlacesResponseSchema
-//   PUT    /places/visits/[memberId]/[kind]/[code]       PlaceVisitPutRequestSchema → PlaceVisitPutResponseSchema
-//   DELETE /places/visits/[memberId]/[kind]/[code]       —                          → PlaceVisitDeleteResponseSchema
-//   PATCH  /places/members/[id]                          PlaceMemberPatchRequestSchema → PlaceMemberPatchResponseSchema
+//   PATCH  /places/members/[id]                          PlaceMemberPatchRequestSchema → PlaceMemberPatchResponse
 //
-// Ids in a path are validated by `PlaceIdSchema`, the kind by `PlaceKindSchema`, and the code by
-// `PlaceCodeSchema(kind)` on a PUT (the code must be in that kind's catalog) or by
-// `PlaceCodeShapeSchema(kind)` on a DELETE (shape only, so a row naming a code a later catalog dropped
-// can still be cleaned up). Error codes are `INVALID_INPUT` (400) and `NOT_FOUND` (404) only, besides
-// the platform's 401 and 403 `INSUFFICIENT_SCOPE`.
+// TV1d: the old place model (place_visits, place_plans) and its routes `GET /places`, `PUT|DELETE /places/visits/...` and
+// `/places/plans/...` are gone; every visit and plan is a travel item now (travel.ts, trips.ts). What stays here is the catalog
+// vocabulary (kinds, codes, lookups), the map views, the pin palette and the member pin-colour PATCH.
 //
-// WHO RECEIVES THESE SHAPES: both b8 users, as peers; visits and pin colours are household data and
-// either user may edit any member's. A read-scope bearer token may call the GET; every write refuses
-// it. No `userId` appears in any payload: the member strip must not reveal which member is which login.
+// Ids in a path are validated by `PlaceIdSchema` and the kind by `PlaceKindSchema`. Error codes are `INVALID_INPUT` (400) and
+// `NOT_FOUND` (404) only, besides the platform's 401 and 403 `INSUFFICIENT_SCOPE`.
 //
-// A VISIT. A stored row means "visited"; no row means "not visited". `year` is the year of FIRST visit,
-// an integer 1900 to 2100, or `null` meaning "visited, year unknown". It is never 0. That a year is not
-// later than the current year is the route's rule, judged by the database's CURRENT_DATE; the pure
-// function `placeYearProblem` takes the current year as a parameter so no clock is read here.
+// WHO RECEIVES THESE SHAPES: both b8 users, as peers; pin colours are household data and either user may edit any member's. No
+// `userId` appears in any payload: the member strip must not reveal which member is which login.
 //
-// COUNTS are integers computed by the server over catalog-valid rows only, so a member with no visits
-// has `0`, `0`, `0` (a real count, never null) and a stored row whose code a later catalog dropped (an
-// orphan) is neither listed nor counted.
+// A VISIT shape (`PlaceVisit`) is the fact the map draws: `year` is the year of FIRST visit, an integer 1900 to 2100, or `null`
+// meaning "visited, year unknown". It is never 0.
 //
-// ORDER. `members` are in `id` ascending order. `visits` are ordered by `memberId`, then `kind`
-// (country, state, park), then `code`.
+// COUNTS are integers computed by the server, so a member with no visits has `0`, `0`, `0` (a real count, never null).
+//
+// ORDER. `members` are in `id` ascending order.
 //
 // PIN COLOUR is one of 8 palette KEYS, never a hex, so the hex values can change for contrast without
 // touching stored data. Keys are never removed. Colours are unique per member through the API only.
@@ -57,8 +49,8 @@ export const PLACE_BUCKETS = [
 export type PlaceBucketKey = (typeof PLACE_BUCKETS)[number]['key'];
 
 /** A visit's year runs from this to `PLACE_YEAR_MAX` inclusive; the current year is a tighter ceiling. */
-export const PLACE_YEAR_MIN = 1900;
-export const PLACE_YEAR_MAX = 2100;
+const PLACE_YEAR_MIN = 1900;
+const PLACE_YEAR_MAX = 2100;
 
 /** The `?map=` URL values. */
 export const PLACE_MAP_VIEWS = ['world', 'us'] as const;
@@ -77,11 +69,11 @@ export const PLACE_MAP_PAGE_BACKGROUND = '#ffffff';
  * The 8 pin colour keys, in the order existing members receive them (lowest id first) and the order
  * the database trigger picks a free one. Never remove or reorder a key.
  */
-export const PIN_PALETTE_KEYS = ['blue', 'orange', 'green', 'violet', 'red', 'teal', 'gold', 'pink'] as const;
+const PIN_PALETTE_KEYS = ['blue', 'orange', 'green', 'violet', 'red', 'teal', 'gold', 'pink'] as const;
 export const PinColorSchema = z.enum(PIN_PALETTE_KEYS);
 export type PinColor = z.infer<typeof PinColorSchema>;
 
-export interface PinPaletteEntry {
+interface PinPaletteEntry {
   key: PinColor;
   /** The English word shown in the colour select. */
   label: string;
@@ -125,7 +117,7 @@ export const PIN_PALETTE: readonly PinPaletteEntry[] = [
 
 // ─── Catalog lookups ─────────────────────────────────────────────────────────────────────────
 
-export type PlaceEntryByKind = { country: PlaceCountry; state: PlaceState; park: PlacePark };
+type PlaceEntryByKind ={ country: PlaceCountry; state: PlaceState; park: PlacePark };
 
 const BY_CODE: { [K in PlaceKind]: ReadonlyMap<string, PlaceEntryByKind[K]> } = {
   country: new Map(PLACE_COUNTRIES.map((e) => [e.code, e] as const)),
@@ -143,36 +135,6 @@ export function isPlaceInCatalog(kind: string, code: string): boolean {
   return (PLACE_KINDS as readonly string[]).includes(kind) && BY_CODE[kind as PlaceKind].has(code);
 }
 
-/** Whether `code` has the stored shape for `kind`: two upper-case letters, or four lower-case for a park. */
-export function placeCodeShapeOk(kind: PlaceKind, code: string): boolean {
-  return kind === 'park' ? /^[a-z]{4}$/.test(code) : /^[A-Z]{2}$/.test(code);
-}
-
-// ─── Pure helpers ────────────────────────────────────────────────────────────────────────────
-
-/**
- * Why `year` is not a valid first-visit year, or `null` when it is. `null` (year unknown) is fine. `0`,
- * a non-integer, a year below 1900, above 2100 and above `currentYear` are problems. The current year
- * is a parameter, never read from a clock, so tests inject it.
- */
-export function placeYearProblem(year: number | null, currentYear: number): string | null {
-  if (year === null) return null;
-  if (!Number.isInteger(year)) return 'must be a whole year';
-  if (year < PLACE_YEAR_MIN) return `must be ${PLACE_YEAR_MIN} or later`;
-  if (year > PLACE_YEAR_MAX) return `must be ${PLACE_YEAR_MAX} or earlier`;
-  if (year > currentYear) return 'may not be in the future';
-  return null;
-}
-
-/**
- * The letter a member's pin carries: the first Unicode code point of the name, upper-cased, never half
- * of a surrogate pair. An empty (or all-space) name gives `?`.
- */
-export function pinInitial(displayName: string): string {
-  const first = [...displayName.trim().toUpperCase()][0];
-  return first === undefined ? '?' : first;
-}
-
 // ─── Field schemas ───────────────────────────────────────────────────────────────────────────
 
 /** A path id: a positive decimal integer in the int4 range with no sign, no leading zero, no fraction. */
@@ -184,42 +146,13 @@ export const PlaceIdSchema = z
 
 const PositiveIdSchema = z.number().int().positive().max(2147483647);
 
-/** The code must be in `kind`'s catalog (a PUT). Refuses `fr`, `FRA`, `ZZ`, `PR` as a state, `YELL`, `muwo`. */
-export function PlaceCodeSchema(kind: PlaceKind) {
-  return z.string().refine((code) => isPlaceInCatalog(kind, code), 'is not in that catalog');
-}
-
-/** The code has the stored shape for `kind` and nothing more (a DELETE: orphan cleanup stays possible). */
-export function PlaceCodeShapeSchema(kind: PlaceKind) {
-  return z.string().refine((code) => placeCodeShapeOk(kind, code), 'is not a well-formed code for that kind');
-}
-
-/** A `{ kind, code }` pair whose code is in the kind's catalog; the issue is reported on `code`. */
-export const PlaceKindCodeSchema = z
-  .strictObject({ kind: PlaceKindSchema, code: z.string() })
-  .superRefine((v, ctx) => {
-    if (!isPlaceInCatalog(v.kind, v.code)) {
-      ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
-    }
-  });
-export type PlaceKindCode = z.infer<typeof PlaceKindCodeSchema>;
-
 /** A first-visit year in a stored or emitted visit: an integer 1900 to 2100 or `null` (unknown). */
 const PlaceYearSchema = z.number().int().min(PLACE_YEAR_MIN).max(PLACE_YEAR_MAX).nullable();
 
 // ─── Requests ────────────────────────────────────────────────────────────────────────────────
 
-/**
- * `PUT /places/visits/[memberId]/[kind]/[code]`. `year` is REQUIRED (an empty body or a missing key is
- * refused) and is an integer 1900 to 2100 or `null` ("visited, year unknown"). `null` on a row that has
- * a year clears the year and keeps the visit. The current-year ceiling is the route's check.
- */
-export const PlaceVisitPutRequestSchema = z.strictObject({ year: PlaceYearSchema });
-export type PlaceVisitPutRequest = z.infer<typeof PlaceVisitPutRequestSchema>;
-
 /** `PATCH /places/members/[id]`: the key is required and must be a palette key. */
 export const PlaceMemberPatchRequestSchema = z.strictObject({ pinColor: PinColorSchema });
-export type PlaceMemberPatchRequest = z.infer<typeof PlaceMemberPatchRequestSchema>;
 
 // ─── Responses ───────────────────────────────────────────────────────────────────────────────
 
@@ -229,10 +162,9 @@ export const PlaceCountsSchema = z.strictObject({
   states: z.number().int().nonnegative(),
   parks: z.number().int().nonnegative(),
 });
-export type PlaceCounts = z.infer<typeof PlaceCountsSchema>;
 
 /** A household member as the page shows them. No `userId`, on purpose. */
-export const PlaceMemberSchema = z.strictObject({
+const PlaceMemberSchema = z.strictObject({
   id: PositiveIdSchema,
   displayName: z.string().min(1),
   pinColor: PinColorSchema,
@@ -241,7 +173,7 @@ export const PlaceMemberSchema = z.strictObject({
 export type PlaceMember = z.infer<typeof PlaceMemberSchema>;
 
 /** One stored visit whose code is in its catalog. `year` null = visited, year unknown; never 0. */
-export const PlaceVisitSchema = z
+const PlaceVisitSchema = z
   .strictObject({
     memberId: PositiveIdSchema,
     kind: PlaceKindSchema,
@@ -255,29 +187,8 @@ export const PlaceVisitSchema = z
   });
 export type PlaceVisit = z.infer<typeof PlaceVisitSchema>;
 
-/** `GET /places`. */
-export const PlacesResponseSchema = z.strictObject({
-  members: z.array(PlaceMemberSchema),
-  visits: z.array(PlaceVisitSchema),
-});
-export type PlacesResponse = z.infer<typeof PlacesResponseSchema>;
-
-/** `PUT` answers the stored visit and that member's three counts. */
-export const PlaceVisitPutResponseSchema = z.strictObject({
-  visit: PlaceVisitSchema,
-  counts: PlaceCountsSchema,
-});
-export type PlaceVisitPutResponse = z.infer<typeof PlaceVisitPutResponseSchema>;
-
-/** `DELETE` answers 200 with `removed: false` when there was no row, `true` when one was removed. */
-export const PlaceVisitDeleteResponseSchema = z.strictObject({
-  removed: z.boolean(),
-  counts: PlaceCountsSchema,
-});
-export type PlaceVisitDeleteResponse = z.infer<typeof PlaceVisitDeleteResponseSchema>;
-
 /** `PATCH` answers the member id and the colour now stored. */
-export const PlaceMemberPatchResponseSchema = z.strictObject({
+const PlaceMemberPatchResponseSchema = z.strictObject({
   id: PositiveIdSchema,
   pinColor: PinColorSchema,
 });

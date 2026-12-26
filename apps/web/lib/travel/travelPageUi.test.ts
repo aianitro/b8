@@ -5,7 +5,7 @@
 // EVERYTHING IS FABRICATED: members `ZQTV Ann`, `ZQTV Bob`, `ZQTV Cy`, items named `ZQTV ...`, small figures, made-up ids,
 // and no dollar sign before a digit anywhere in this file.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
@@ -24,7 +24,6 @@ import TripItemsList from '@/components/TripItemsList';
 import TripItemAnswer from '@/components/TripItemAnswer';
 import TripItemForm from '@/components/TripItemForm';
 import TripItemHeader from '@/components/TripItemHeader';
-import TripHeader from '@/components/TripHeader';
 import TripFareLine from '@/components/TripFareLine';
 import FareDealsCard from '@/components/FareDealsCard';
 import { PlacesMapSwitch } from '@/components/PlacesTabs';
@@ -331,7 +330,7 @@ describe('TB-S7: the link inventory (Q15)', () => {
   it('points the transaction badge and the sheet picker at /travel/<id>', () => {
     expect(read('components/TransactionTable.tsx')).toContain('href={`/travel/${trip.id}`}');
     expect(read('components/TripPicker.tsx')).toContain('<a href={`/travel/${link.tripId}`}');
-    expect(read('components/TripAddControl.tsx')).toContain('router.push(`/travel/${trip.id}`);');
+    // TV1d: the old Add control is gone (its line is removed); the item form is the one that opens a new item.
     expect(read('components/TripItemForm.tsx')).toContain('router.push(`/travel/${created.id}`);');
   });
   it('points the loyalty links at /travel/miles, never the Travel page', () => {
@@ -344,10 +343,12 @@ describe('TB-S7: the link inventory (Q15)', () => {
     expect(html).toMatch(/<a [^>]*href="\/travel\/2"[^>]*>Open<\/a>/);
     expect(strip(read('components/FareDealsCard.tsx'))).not.toMatch(/\/places/);
   });
-  it('sends the old trip header back and after a delete to /travel?tab=<tab>', () => {
-    const html = renderToStaticMarkup(createElement(TripHeader, { trip: DETAIL }));
-    expect(html).toContain('href="/travel?tab=upcoming"');
-    expect(read('components/TripHeader.tsx')).toContain('router.push(`/travel?tab=${trip.tab}`);');
+  // TV1d: the old trip header is gone; its two lines are removed and the same back link and post-delete push are
+  // asserted on the item head, which replaced it.
+  it('sends the item header back and after a delete to /travel?tab=<tab>', () => {
+    expect(existsSync(join(WEB, 'components/TripHeader.tsx'))).toBe(false);
+    expect(renderToStaticMarkup(createElement(TripItemHeader, { trip: DETAIL, members: MEMBERS, today: '2026-12-25' }))).toContain('href="/travel?tab=upcoming"');
+    expect(read('components/TripItemHeader.tsx')).toContain('router.push(`/travel?tab=${trip.tab}`);');
     const head = renderToStaticMarkup(createElement(TripItemHeader, { trip: { ...DETAIL, tab: 'past' as const, went: true }, members: MEMBERS, today: '2026-12-25' }));
     expect(head).toContain('href="/travel?tab=past"');
   });
@@ -366,6 +367,12 @@ describe('TB-S8: no old-model access from the pages', () => {
     // TV1c: FareWatchSummary and FareWatchDialog are no longer plan-keyed (they take a trip id and request
     // /api/v1/trips/<id>/fare-watch), so the item page may draw them; that they are trip-keyed is asserted just below.
     expect(src).not.toMatch(/placesStore|placePlansStore|PlacesList|PlacesVisitCell|PlacePlan|TripPlaces/);
+  });
+  // TV1d: the old-model files themselves are gone (acceptance #8 checks the same list).
+  it('the old-model store and components no longer exist (TV1d)', () => {
+    for (const f of ['lib/placePlansStore.ts', 'components/PlacePlans.tsx', 'components/PlacePlanForm.tsx', 'components/PlacePlanRow.tsx',
+      'components/PlacesList.tsx', 'components/PlacesVisitCell.tsx', 'components/TripPlaces.tsx', 'components/TripHeader.tsx',
+      'components/TripAddControl.tsx', 'components/TripForm.tsx']) expect(existsSync(join(WEB, f)), f).toBe(false);
   });
   it('draws only a trip-keyed fare control: the fare components name no plan and no plan route (TV1c)', () => {
     for (const f of ['components/FareWatchSummary.tsx', 'components/FareWatchDialog.tsx', 'components/TripFareLine.tsx']) {

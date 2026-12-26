@@ -3,8 +3,16 @@
 // 390 px is the scratch harness's (SPEC.md HARNESS).
 //
 // EVERYTHING IS FABRICATED: `ZQPL2` names, made-up ids, and literal dates; `today` is always injected.
+//
+// TV1d: the plan list, row and form components, the plan store and the plan routes went with the old
+// place model, and `PlacesMap` draws hollow pins from travel facts only. Kept, with their ids: the map's
+// byte-identical render with nothing planned (the PL2-UI2 hashes, unchanged), the hollow-pin markup,
+// the legend rule and the focus rule, each now fed the planned facts equivalent to the plans they used;
+// the page checks of UI1; the field and counting scans of UI3 and UI4 over the one plan component left
+// (`PlacePlanPlace`); the geometry rule of UI7; the page clock rule of UI8. Removed: UI5 (the Planned
+// section) and every line about the removed components, routes and store, each listed in
+// EVIDENCE-TV1d.md.
 
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -12,19 +20,13 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PIN_PALETTE, type PlaceMember, type PlaceVisit, type PlacesResponse } from '@b8/contracts/places';
-import type { PlacePlan, PlansResponse } from '@b8/contracts/placePlans';
+import { describe, expect, it, vi } from 'vitest';
+import { PIN_PALETTE, type PlaceKind, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
+import type { TravelMapFact } from '@b8/contracts/travel';
 import PlacesMap from '@/components/PlacesMap';
-import PlacePlans from '@/components/PlacePlans';
 
 // The client components ask for a router; rendered to a string here, nothing navigates.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
-
-// The page's two loaders, replaced so the page can be rendered with no database (PL2-UI1).
-const stores = vi.hoisted(() => ({ places: null as null | (() => Promise<unknown>), plans: null as null | (() => Promise<unknown>) }));
-vi.mock('@/lib/placesStore', () => ({ loadPlaces: () => stores.places!() }));
-vi.mock('@/lib/placePlansStore', () => ({ loadPlans: () => stores.plans!() }));
 
 const WEB = fileURLToPath(new URL('../', import.meta.url));
 const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
@@ -96,39 +98,37 @@ const PL2_MEMBERS: PlaceMember[] = [
   { id: 4, displayName: 'ZQPL2 Alice', pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0 } },
   { id: 9, displayName: 'ZQPL2 Bob', pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0 } },
 ];
-const plan = (id: number, kind: PlacePlan['kind'], code: string, date: string, memberIds: number[]): PlacePlan => ({ id, kind, code, date, memberIds });
-const TODAY = '2027-03-12';
-const PLANS: PlacePlan[] = [
-  plan(1, 'country', 'AU', '2027-03-02', [4, 9]),
-  plan(2, 'country', 'DE', '2027-02', [9]),
-  plan(3, 'country', 'JP', '2027-03', [9]),
-  plan(4, 'park', 'yose', '2027-03-12', [4]),
+/**
+ * The travel facts equivalent to a set of plans (TV1d): one `planned` fact per plan member and place,
+ * plus one `visited` fact per visit of the fixture, because the facts path suppresses a hollow pin by
+ * the visited facts (as the page builds its visits from the same facts).
+ */
+const planned = (kind: PlaceKind, code: string, memberIds: number[], itemId: number): TravelMapFact[] =>
+  memberIds.map((memberId) => ({ memberId, kind, code, status: 'planned', itemId, label: null }));
+const visitedFacts = (visits: readonly PlaceVisit[]): TravelMapFact[] =>
+  visits.map((v, i) => ({ memberId: v.memberId, kind: v.kind, code: v.code, status: 'visited', itemId: 100 + i, label: null }));
+const PLANNED: TravelMapFact[] = [
+  ...planned('country', 'AU', [4, 9], 1),
+  ...planned('country', 'DE', [9], 2),
+  ...planned('country', 'JP', [9], 3),
+  ...planned('park', 'yose', [4], 4),
 ];
-const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-const hex = (id: number) => (id === 4 ? PIN_PALETTE[0].hex : PIN_PALETTE[1].hex);
-
-beforeEach(() => {
-  stores.places = async () => ({ members: PL2_MEMBERS, visits: [{ memberId: 4, kind: 'country', code: 'FR', year: 2001 }] } satisfies PlacesResponse);
-  stores.plans = async () => ({ today: TODAY, plans: PLANS } satisfies PlansResponse);
-});
 
 describe('place plans UI (PL2-UI1 to UI8)', () => {
   // TV1b (SPEC-TV1b.md Q17, D3, D8): /places became /travel, which draws the map from the travel items and lists no plans;
   // the Planned section, its rows and its failed-load sentence are gone with the plan form (removed assertions listed in
   // the TV1b evidence). What stays of PL2-UI1: the map's page imports no geometry, reads no clock and hands the resolved
   // `who` to the map, the plans route still calls the store, and a focused map draws only that member's hollow pins.
-  it('PL2-UI1: the page loads plans through the store, imports no geometry, reads no clock, hands the resolved who on, and survives a failed plans load', async () => {
+  it('PL2-UI1: the page imports no geometry, reads no clock and hands the resolved who on; a focused map draws only that member\'s hollow pins', async () => {
     const page = read('app/travel/page.tsx');
     expect(page).toContain("import { loadTravelPageMap, type TravelPageMap } from '@/lib/travelStore';");
     expect(page).not.toMatch(/mapWorld|mapUs/);
     expect(strip(page)).not.toMatch(/new Date\(/);
     expect(page).toMatch(/<PlacesMap [^>]*who=\{who\} facts=\{mapData\.map\.facts\} \/>/);
     expect(page).toContain('who={who} tab={view.tab} year={view.year} />');
-    // The route calls the same store function.
-    expect(read('app/api/v1/places/plans/route.ts')).toContain('return ok(await loadPlans());');
     // Rendered: focused on member 9, the map draws only 9's hollow pins.
     const visits: PlaceVisit[] = [{ memberId: 4, kind: 'country', code: 'FR', year: 2001 }];
-    const focused = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: PL2_MEMBERS, visits, who: 9, plans: PLANS }));
+    const focused = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: PL2_MEMBERS, visits, who: 9, facts: [...visitedFacts(visits), ...PLANNED] }));
     expect([...focused.matchAll(/data-plan-pin="" data-member="(\d+)" data-kind="country" data-code="(\w+)"/g)].map((m) => `${m[1]} ${m[2]}`))
       .toEqual(['9 AU', '9 DE', '9 JP']);
   });
@@ -138,11 +138,11 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
       for (const who of [null, 9]) {
         const without = renderToStaticMarkup(createElement(PlacesMap, { view, members: MEMBERS, visits: VISITS, who }));
         expect(createHash('sha256').update(without).digest('hex')).toBe(BEFORE[`${view} ${who}`]);
-        expect(renderToStaticMarkup(createElement(PlacesMap, { view, members: MEMBERS, visits: VISITS, who, plans: [] }))).toBe(without);
+        expect(renderToStaticMarkup(createElement(PlacesMap, { view, members: MEMBERS, visits: VISITS, who, facts: [] }))).toBe(without);
       }
     }
-    const plans = [plan(1, 'country', 'FR', '2030-01-01', [4, 9]), plan(2, 'country', 'DE', '2030-01', [9]), plan(3, 'park', 'yose', '2030-02', [4])];
-    const world = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS, plans }));
+    const facts = [...visitedFacts(VISITS), ...planned('country', 'FR', [4, 9], 1), ...planned('country', 'DE', [9], 2), ...planned('park', 'yose', [4], 3)];
+    const world = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS, facts }));
     // Member 4 and 9 both visited FR: no hollow pin there. DE for 9 is hollow; the park is not on the World map.
     const hollow = [...world.matchAll(/<span data-plan-pin="" data-member="(\d+)" data-kind="(\w+)" data-code="(\w+)" style="border-color:(#[0-9a-f]+)" class="([^"]+)"><\/span>/g)];
     expect(hollow.map((h) => `${h[1]} ${h[2]} ${h[3]}`)).toEqual(['9 country DE']);
@@ -159,99 +159,43 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
     expect(world).not.toMatch(/data-pin=""[^>]*data-plan-pin|data-plan-pin=""[^>]*data-pin=""/);
     expect([...world.matchAll(/data-pin=""/g)]).toHaveLength(3);
     // The US map: the yose hollow pin for member 4 is square.
-    const us = renderToStaticMarkup(createElement(PlacesMap, { view: 'us', members: MEMBERS, visits: VISITS, plans }));
+    const us = renderToStaticMarkup(createElement(PlacesMap, { view: 'us', members: MEMBERS, visits: VISITS, facts }));
     expect(us).toMatch(/data-plan-pin="" data-member="4" data-kind="park" data-code="yose"[^>]*class="[^"]*rounded-\[3px\]/);
     // A planned region is never shaded: DE stays land grey.
     expect(world).toMatch(/<path data-outline="DE"[^>]*data-fill-step="0"/);
   });
 
   it('PL2-UI3: every field in the plan components carries text-base sm:text-sm, the field count is exact, and the scan catches a bad field', () => {
-    expect(COMPONENTS.length).toBeGreaterThanOrEqual(2);
+    // TV1d: the form and row went; the place picker is the one plan component left.
+    expect(COMPONENTS).toEqual(['components/PlacePlanPlace.tsx']);
     const scans = COMPONENTS.map((f) => fieldScan(f, read(f)));
     expect(scans.flatMap((s) => s.problems)).toEqual([]);
-    // kind, place, precision (a select), day, month, year, one member checkbox, and PL2a's typed place name.
-    expect(scans.flatMap((s) => s.fields)).toHaveLength(9);
+    // kind, place, and PL2a's typed place name (precision, day, month, year and the member checkbox were the form's).
+    expect(scans.flatMap((s) => s.fields)).toHaveLength(3);
     expect(fieldScan('x.tsx', 'const a = <input className="text-sm border" />;').problems).toEqual(['x.tsx:1 <input>']);
     expect(fieldScan('x.tsx', 'const FIELD = \'text-sm\'; const a = <select className={FIELD} />;').problems).toEqual(['x.tsx:1 <select>']);
   });
 
-  it('PL2-UI4: the components count and filter nothing, never call confirm, and Remove goes through a rendered confirmation held in state', () => {
+  it('PL2-UI4: the components count and filter nothing and never call confirm', () => {
     expect(COMPONENTS.flatMap((f) => countingProblems(f, read(f)))).toEqual([]);
     expect(countingProblems('x.tsx', 'const n = plans.filter((p) => p.x).length; window.confirm("x");'))
       .toEqual(['x.tsx: .length at 34', 'x.tsx: plans.filter(', 'x.tsx: confirm(']);
     expect(countingProblems('x.tsx', 'const n = rows.reduce((a) => a + 1, 0); if (confirm("y")) {}')).toEqual(['x.tsx: .reduce(', 'x.tsx: confirm(']);
-    const row = strip(read('components/PlacePlanRow.tsx'));
-    expect(row).toContain('const [removing, setRemoving] = useState(false);');
-    expect(row).toMatch(/data-plan-remove="" [^>]*onClick=\{\(\) => setRemoving\(true\)\}/);
-    expect(row).toMatch(/data-plan-remove-confirm="" [^>]*onClick=\{\(\) => send\('DELETE', /);
-    expect(row.match(/send\('DELETE'/g)).toHaveLength(1);
-    expect(row).toContain('{removing ? (');
-    // Yes is one tap to the visited endpoint.
-    expect(row).toMatch(/data-plan-yes="" [^>]*onClick=\{\(\) => send\('POST', `\/api\/v1\/places\/plans\/\$\{plan\.id\}\/visited`\)\}/);
-  });
-
-  it('PL2-UI5: the Planned section lists "Did you go?" only with a past plan, Upcoming in order, formatted dates, one named dot per member, and one sentence when empty', () => {
-    const html = renderToStaticMarkup(createElement(PlacePlans, { today: TODAY, plans: PLANS, members: PL2_MEMBERS, who: null }));
-    expect(html).toContain('data-plan-add=""');
-    expect(text(html)).toContain('Add plan');
-    const past = html.slice(html.indexOf('data-plans-past'), html.indexOf('data-plans-upcoming'));
-    const upcoming = html.slice(html.indexOf('data-plans-upcoming'));
-    expect(text(past)).toContain('Did you go?');
-    expect([...past.matchAll(/data-plan-row="(\d+)" data-plan-group="past"/g)].map((m) => m[1])).toEqual(['1', '2']);
-    expect([...upcoming.matchAll(/data-plan-row="(\d+)" data-plan-group="upcoming"/g)].map((m) => m[1])).toEqual(['3', '4']);
-    expect([...past.matchAll(/data-plan-yes=""/g)]).toHaveLength(2);
-    expect([...past.matchAll(/data-plan-remove=""/g)]).toHaveLength(2);
-    expect(past).not.toContain('data-plan-edit');
-    expect([...upcoming.matchAll(/data-plan-edit=""/g)]).toHaveLength(2);
-    expect(upcoming).not.toContain('data-plan-yes');
-    expect([...html.matchAll(/data-plan-date=""[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(['2 Mar 2027', 'Feb 2027', 'Mar 2027', '12 Mar 2027']);
-    expect([...html.matchAll(/data-plan-place=""[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(['Australia', 'Germany', 'Japan', 'Yosemite']);
-    // Plan 1 has both members' dots, each named and in the member's palette colour.
-    const row1 = html.slice(html.indexOf('data-plan-row="1"'), html.indexOf('data-plan-row="2"'));
-    const dots = [...row1.matchAll(/data-plan-dot="(\d+)" role="img" aria-label="([^"]+)" title="[^"]+" style="background-color:(#[0-9a-f]+)"/g)];
-    expect(dots.map((d) => [d[1], d[2], d[3]])).toEqual([['4', 'ZQPL2 Alice', hex(4)], ['9', 'ZQPL2 Bob', hex(9)]]);
-    // Every button of a rendered row names its place, and every button in the row source has an
-    // accessible name built from the place (the confirm and keep buttons render only after a tap).
-    for (const [id, name] of [['1', 'Australia'], ['3', 'Japan']] as const) {
-      const start = html.indexOf(`data-plan-row="${id}"`);
-      const rowHtml = html.slice(start, html.indexOf('</li>', start));
-      const buttons = [...rowHtml.matchAll(/<button [^>]*>/g)].map((m) => m[0]);
-      expect(buttons.length >= 2).toBe(true);
-      for (const b of buttons) expect(b.match(/aria-label="([^"]*)"/)?.[1] ?? '').toContain(name);
-    }
-    const rowSf = parse('components/PlacePlanRow.tsx', read('components/PlacePlanRow.tsx'));
-    const labels: string[] = [];
-    walk(rowSf, (n) => {
-      if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && n.tagName.getText(rowSf) === 'button') {
-        const label = n.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(rowSf) === 'aria-label');
-        labels.push(label && ts.isJsxAttribute(label) ? label.initializer?.getText(rowSf) ?? '' : '');
-      }
-    });
-    expect(labels).toHaveLength(5);
-    for (const l of labels) expect(l).toMatch(/\$\{place\}/);
-    // No past plan: no "Did you go?".
-    const future = renderToStaticMarkup(createElement(PlacePlans, { today: TODAY, plans: PLANS.slice(2), members: PL2_MEMBERS, who: null }));
-    expect(future).not.toContain('Did you go?');
-    // Nothing planned: the one sentence, no heading of either group, no figure.
-    const empty = renderToStaticMarkup(createElement(PlacePlans, { today: TODAY, plans: [], members: PL2_MEMBERS, who: null }));
-    expect(text(empty)).toContain('Nothing planned yet. Add a plan to see it on the map.');
-    expect(empty).not.toContain('Did you go?');
-    expect(empty).not.toContain('Upcoming');
-    expect(text(empty)).not.toMatch(/\b0\b/);
   });
 
   it('PL2-UI6: the Planned legend shows only when the map draws a hollow pin', () => {
-    const withPin = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS, plans: [plan(1, 'country', 'DE', '2030-01', [9])] }));
+    const base = visitedFacts(VISITS);
+    const withPin = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS, facts: [...base, ...planned('country', 'DE', [9], 1)] }));
     expect(withPin).toMatch(/<p data-plan-legend=""[^>]*>[\s\S]*?Planned<\/p>/);
     expect(withPin).toMatch(/data-plan-legend=""[^>]*><span aria-hidden="true" class="[^"]*border-2[^"]*"/);
     // A plan whose members all visited the place, or a plan this view does not draw: no hollow pin, no legend.
-    for (const plans of [[plan(1, 'country', 'FR', '2030-01', [4, 9])], [plan(2, 'state', 'NY', '2030-01', [4])]]) {
-      const html = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS, plans }));
+    for (const plans of [planned('country', 'FR', [4, 9], 1), planned('state', 'NY', [4], 2)]) {
+      const html = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS, facts: [...base, ...plans] }));
       expect(html).not.toContain('data-plan-legend');
       expect(html).not.toContain('data-plan-pin');
     }
     // Focused on a member with no plan here: no legend either.
-    expect(renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS, who: 4, plans: [plan(1, 'country', 'DE', '2030-01', [9])] })))
+    expect(renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS, who: 4, facts: [...base, ...planned('country', 'DE', [9], 1)] })))
       .not.toContain('data-plan-legend');
   });
 
@@ -267,21 +211,12 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
     };
     for (const d of ['app', 'components', 'lib']) scan(join(WEB, d));
     expect(files.filter((f) => /from '[^']*\/map(World|Us)'/.test(read(f)))).toEqual(['components/PlacesMap.tsx']);
-    for (const f of [...COMPONENTS, 'lib/places/planPins.ts', 'lib/placePlansStore.ts']) expect(read(f)).not.toMatch(/mapWorld|mapUs/);
+    for (const f of [...COMPONENTS, 'lib/places/planPins.ts']) expect(read(f)).not.toMatch(/mapWorld|mapUs/);
   });
 
-  // TV1b: the map's page is /travel, and app/trips/ is gone (its URLs redirect, Q7), so the guard keeps TripForm only.
-  it('PL2-UI8: no clock on the page; TripForm and the trips pages are untouched; the month field is local to a plan component', () => {
+  // TV1d: the trip form and the plan form went (the travel item form is the one form now), so of UI8 only
+  // the page's clock rule stays; the form lines and the untouched-TripForm guard are listed as removed.
+  it('PL2-UI8: no clock on the page', () => {
     expect(strip(read('app/travel/page.tsx'))).not.toMatch(/Date\.now|new Date\(/);
-    const root = join(WEB, '../..');
-    expect(() => execFileSync('git', ['diff', '--quiet', 'HEAD', '--', 'apps/web/components/TripForm.tsx'], { cwd: root })).not.toThrow();
-    const form = read('components/PlacePlanForm.tsx');
-    expect(form).toContain('data-plan-field="month"');
-    expect(form).toContain('data-plan-field="year"');
-    expect(form).not.toMatch(/type="month"/);
-    expect(form).not.toMatch(/from '\.\/TripForm'|from '@\/components\/TripForm'/);
-    // The year starts from the server's today, never a clock.
-    expect(form).toContain('today.slice(0, 4)');
-    expect(strip(form)).not.toMatch(/new Date\(|Date\.now|Date\.UTC/);
   });
 });

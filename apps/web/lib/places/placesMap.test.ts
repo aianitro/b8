@@ -10,6 +10,10 @@
 //
 // The contrast and colour-distance arithmetic in U6 is this file's own, with a self-check, so a
 // mistake in the palette module's comment table cannot vouch for itself.
+//
+// TV1d: PL1-U5 (`pinInitial`) and PL1-U7 (`placeYearProblem`) are removed because the contract functions they tested
+// were removed at G1b. `pinInitial` had no reader but its own test since PL1b made the pins colour-only, and
+// `placeYearProblem` served only the visit routes that went with the old place model.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { geoAlbersUsa, geoEqualEarth } from 'd3-geo';
 import {
-  PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, pinInitial, placeYearProblem, type PlaceVisit,
+  PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceVisit,
 } from '@b8/contracts/places';
 import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/placesCatalog';
 import { mapWorld } from './mapWorld';
@@ -225,15 +229,7 @@ describe('side by side (PL1-U4)', () => {
   });
 });
 
-describe('initials, palette and year (PL1-U5 to U7)', () => {
-  it('PL1-U5: the initial is the first code point, upper-cased, never half a surrogate pair', () => {
-    expect(pinInitial('Daniil')).toBe('D');
-    expect(pinInitial('élodie')).toBe('É');
-    expect(pinInitial('😀 Sunny')).toBe('😀');
-    expect(pinInitial('😀 Sunny').length).toBe(2);
-    expect(pinInitial('ZQPL1 Alice')).toBe('Z');
-  });
-
+describe('palette (PL1-U6; U5 and U7 removed in TV1d)', () => {
   // WCAG 2 relative luminance and contrast; CIE76 in Lab under D65. This file's own arithmetic.
   const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -266,15 +262,5 @@ describe('initials, palette and year (PL1-U5 to U7)', () => {
         expect(dE(PIN_PALETTE[i].hex, PIN_PALETTE[j].hex), `${PIN_PALETTE[i].key}/${PIN_PALETTE[j].key}`).toBeGreaterThanOrEqual(20);
       }
     }
-  });
-
-  it('PL1-U7: the year ceiling is the injected current year and the floor is 1900', () => {
-    expect(placeYearProblem(2030, 2030)).toBeNull();
-    expect(placeYearProblem(2031, 2030)).not.toBeNull();
-    expect(placeYearProblem(1900, 2030)).toBeNull();
-    expect(placeYearProblem(1899, 2030)).not.toBeNull();
-    expect(placeYearProblem(2099, 2099)).toBeNull();
-    expect(placeYearProblem(null, 2030)).toBeNull();
-    expect(placeYearProblem(0, 2030)).not.toBeNull();
   });
 });

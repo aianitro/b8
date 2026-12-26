@@ -7,21 +7,18 @@
 // EVERYTHING IS FABRICATED: `ZQFW1` names, made-up ids, literal dates, the airports ATL, JFK, HND and
 // NRT, the airlines `ZQFW1 Air` and `ZQFW1 Wings`, round prices.
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
-import type { PlaceMember } from '@b8/contracts/places';
-import type { PlacePlan } from '@b8/contracts/placePlans';
 import { formatFarePrice, type FareAlertDeal, type FareCheck, type FareSettingsResponse, type FareWatchDetailResponse } from '@b8/contracts/fares';
 import FareWatchSummary, { fareAgeText } from '@/components/FareWatchSummary';
 import FareWatchDialog, { FARE_DETAIL_FAILED } from '@/components/FareWatchDialog';
 import FareHomeAirports from '@/components/FareHomeAirports';
 import FareDealsCard from '@/components/FareDealsCard';
-import PlacePlans from '@/components/PlacePlans';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -152,20 +149,9 @@ describe('fare watching UI (FW1-UI1 to FW1-UI6)', () => {
   });
 
   it('FW1-UI2d (re-pointed by TV1c Q13): a plan row renders no fare node at all, and the item block draws the fare line only for a watched item', () => {
-    // TV1c: a plan-keyed fare control cannot exist, so PlacePlans and PlacePlanRow take no fare prop and draw no fare node,
-    // whatever the plan. (FW1 asserted here that only upcoming plan rows got the line; that line now lives on the item.)
-    const members: PlaceMember[] = [{ id: 4, displayName: 'ZQFW1 Alice', pinColor: 'blue', counts: { countries: 0, states: 0, parks: 0 } }];
-    const plans: PlacePlan[] = [
-      { id: 1, kind: 'country', code: 'FR', date: '2027-03-02', memberIds: [4] },
-      { id: 7, kind: 'country', code: 'JP', date: '2027-04-05', memberIds: [4] },
-      { id: 8, kind: 'country', code: 'DE', date: '2027-05', memberIds: [4] },
-    ];
-    const base = { today: '2027-03-12', plans, members, who: null };
-    const plain = renderToStaticMarkup(createElement(PlacePlans, base));
-    expect(plain).not.toContain('data-fare');
-    for (const f of ['components/PlacePlans.tsx', 'components/PlacePlanRow.tsx']) {
-      expect(strip(read(f))).not.toMatch(/FareWatchSummary|FareWatchDialog|fares?\b/);
-    }
+    // TV1c: a plan-keyed fare control cannot exist. TV1d: the plan list and row components are gone altogether (their
+    // render and source checks here become a check that the files do not exist); the item block's checks are unchanged.
+    for (const f of ['components/PlacePlans.tsx', 'components/PlacePlanRow.tsx']) expect(existsSync(join(WEB, f)), f).toBe(false);
     // The item block: a watched item gets its line (with the fare and the Deal mark), an unwatched one only Watch fares.
     const watched = summary({ price: 450, ageDays: 2, deal: true, lastFailed: false });
     expect([...watched.matchAll(/data-fare-summary="(\d+)"/g)].map((m) => m[1])).toEqual(['7']);

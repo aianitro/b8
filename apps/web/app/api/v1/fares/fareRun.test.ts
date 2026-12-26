@@ -1019,7 +1019,9 @@ describe('the daily fare step by travel item (TV1c-J1 to J9)', () => {
     expect(GUARD.refused).toBe(before);
     expect(doneLine()).toMatchObject({ sent: 1, failed: 0 });
     // The task's new test files hold no live URL at all (only this file's fabricated push endpoints and fixture bodies).
-    for (const f of ['../trips/tripFareWatch.test.ts', '../trips/tripFareConversion.test.ts', '../../../../lib/travel/tripFareUi.test.ts']) {
+    // TV1d: the fare conversion suite was deleted with the old place model (its database state no longer exists), so
+    // the two files of this task that remain are scanned.
+    for (const f of ['../trips/tripFareWatch.test.ts', '../../../../lib/travel/tripFareUi.test.ts']) {
       expect(readFileSync(new URL(f, import.meta.url), 'utf8')).not.toContain('https://');
     }
   });

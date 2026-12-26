@@ -33,3 +33,17 @@
 - N3 fareWatchUi.test.ts price expectation uses the same formatter as the component; format coverage
   rests on the frozen fares.test.ts table.
 - N4 FIXED (orchestrator): scheduler comment now says travel items.
+
+# TV1d nits (G3 ACCEPT_WITH_NITS, 2026-12-26)
+
+- N1 RESTORE lines assume the referenced trips / fare watches still exist; lines are not atomic. If a
+  restore fails midway: run `migrate:down`/`up 1`... no — run the TV1d Down again (drop+recreate empty is
+  the Up then Down pair) to empty the tables, delete or re-create the missing referenced rows, then retry.
+  The two setval lines must run last after a successful load.
+- N2 Backup lines must not be pasted raw into ssh quotes; the orchestrator's command streams them through
+  `bash -s` from a file (done).
+- N3 PL2b-C8 layering check went from exact imports to subset (recorded in CONTRACT.md adjustment 1).
+- N4 Coverage loss on un-exported member/visit schemas (CONTRACT.md 6, accepted); 3 lint warnings
+  "only used as a type" in places.ts.
+- N5 Up takes AccessExclusive locks inside one transaction; readers queue behind it while it waits. Brief
+  once granted (no rewrite). No lock_timeout added.

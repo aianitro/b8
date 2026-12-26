@@ -1,6 +1,10 @@
-// Places (PL1) — what every places endpoint answers, stated once so the four handlers cannot drift.
+// Places (PL1) — what every places endpoint answers, stated once so the handlers cannot drift.
 // The pattern is the Trips routes' `tripResponses.ts`, kept as its own file because it is typed to
 // the places store's refusals.
+//
+// TV1d: the visit and plan handlers went with the old place model. Two handlers use this file now:
+// the member pin-colour PATCH beside it, and `fares/settings` (the home airports), which borrows the
+// caller and body rules. The path-kind parser only the visit handler used went with it.
 //
 // NOT A ROUTE. Next treats only `route.ts` as an endpoint; this file adds none.
 //
@@ -9,7 +13,7 @@
 // with no valid credential, and 403 `INSUFFICIENT_SCOPE` when a read-scope token tries a write. Every
 // handler calls `callerOf` FIRST, before it reads a body, a parameter or a row, so a refused write
 // changes nothing. Both people are peers (SPEC.md S6): the session decides THAT a request may
-// proceed, never whose visits it sees or may change.
+// proceed, never whose data it sees or may change.
 //
 // ONE 404 BODY. Every NOT_FOUND carries the same fixed sentence, byte for byte.
 
@@ -18,7 +22,7 @@ import type { z } from 'zod';
 import { authorize } from '@/lib/requestAuth';
 import type { ActiveSession } from '@/lib/authSession';
 import type { PlaceFailure, PlaceResult } from '@/lib/placesStore';
-import { PlaceIdSchema, PlaceKindSchema, type PlaceKind } from '@b8/contracts/places';
+import { PlaceIdSchema } from '@b8/contracts/places';
 
 const STATUS: Record<PlaceFailure['code'], number> = { INVALID_INPUT: 400, NOT_FOUND: 404 };
 const MESSAGE: Record<PlaceFailure['code'], string> = {
@@ -50,12 +54,6 @@ export async function callerOf(req: NextRequest): Promise<ActiveSession | Respon
 /** A path id as a positive int4, or null for anything malformed (`abc`, `0`, `-1`, `01`, `1.5`). */
 export function idFrom(raw: string): number | null {
   const parsed = PlaceIdSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
-}
-
-/** A path kind, or null for anything but `country`, `state` and `park`. */
-export function kindFrom(raw: string): PlaceKind | null {
-  const parsed = PlaceKindSchema.safeParse(raw);
   return parsed.success ? parsed.data : null;
 }
 

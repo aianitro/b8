@@ -151,7 +151,7 @@ async function clearWorld(): Promise<void> {
   await q(`DELETE FROM gift_transactions WHERE transaction_id IN (SELECT id FROM transactions WHERE account_id = $1)`, [ACCT]);
   await q(`DELETE FROM gifts WHERE merchant = 'ZQTVPAGEGIFT'`);
   await q(`DELETE FROM transactions WHERE account_id = $1`, [ACCT]);
-  await q(`DELETE FROM place_plans WHERE trip_id IN (SELECT id FROM trips WHERE name LIKE 'ZQTV %')`);
+  // TV1d: the old plan table this cleanup also emptied is dropped; the trips' own rows cascade from the delete below.
   await q(`DELETE FROM trips WHERE name LIKE 'ZQTV %'`);
 }
 

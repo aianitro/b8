@@ -2840,149 +2840,10 @@ CREATE TABLE trip_dismissals (
 -- Serves the ON DELETE CASCADE from transactions; the primary key serves the per-trip read.
 CREATE INDEX trip_dismissals_transaction ON trip_dismissals (transaction_id);
 
--- ─── Places (PL1, migrations/1794100000000_places.sql has the argument) ─────────────────────
--- Which household member has visited which country, US state or US national park. A ROW MEANS VISITED;
--- there is no visited flag. The place is (place_kind, place_code) text with NO foreign key to a catalog:
--- the catalogs live in code (packages/contracts/placesCatalog.ts), so a catalog change needs no
--- migration, and a row naming a code a later catalog drops (an orphan) is invisible to the app but can
--- still be deleted. Nothing derived is stored: no count, no cached position, no hex colour. No visit is
--- ever seeded: the rows are the household's own data and this repository is public.
---   first_year — year of FIRST visit, 1900 to 2100. NULL = visited, year unknown; NEVER 0. The "not later
---                than the current year" ceiling is the route's rule (a CHECK reading the date is not
---                immutable and can break a restore).
---   place_code — country and state: two upper-case letters; park: four lower-case letters (NPS unit
---                code). Shape only, not membership.
--- UNIQUE (member_id, place_kind, place_code) decides concurrent upserts and, leading with member_id, also
--- serves per-member reads, so there is no separate member index. Deleting a member deletes only that
--- member's visits. updated_at has no trigger (as trips): the upsert sets it.
-CREATE TABLE place_visits (
-  id          SERIAL PRIMARY KEY,
-  member_id   INTEGER NOT NULL REFERENCES household_members(id) ON DELETE CASCADE,
-  place_kind  TEXT NOT NULL
-                CONSTRAINT place_visits_kind_check CHECK (place_kind IN ('country', 'state', 'park')),
-  place_code  TEXT NOT NULL,
-  first_year  SMALLINT
-                CONSTRAINT place_visits_year_range CHECK (first_year BETWEEN 1900 AND 2100),
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT place_visits_code_shape CHECK (
-    CASE place_kind
-      WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
-      WHEN 'state'   THEN place_code ~ '^[A-Z]{2}$'
-      WHEN 'park'    THEN place_code ~ '^[a-z]{4}$'
-      ELSE false
-    END),
-  CONSTRAINT place_visits_member_place_key UNIQUE (member_id, place_kind, place_code)
-);
-
--- ─── Planned visits (PL2, migrations/1794200000000_place_plans.sql has the argument) ────────
--- One row is one planned trip to one place on one date, with its members in place_plan_members. The place
--- is named as in place_visits: (place_kind, place_code) text, shape checked, NO foreign key to a catalog
--- (the catalogs live in code; an orphan is invisible to the app but deletable). Nothing existing was
--- altered. Nothing derived is stored: no "done" or status column (past is a read-time rule against
--- CURRENT_DATE, and a resolved plan is deleted, with its visits written to place_visits), no notes, no
--- user column (household data), no count; the one optional link to a trip is trip_id (PL2b, below).
--- No plan is ever seeded: this repository is public.
---   plan_date      — the planned day; a MONTH plan stores the FIRST day of its month, so one column serves
---                    sorting and comparison. 1900-01-01 to 2100-12-31, so EXTRACT(YEAR ...) always fits
---                    place_visits_year_range. "Not in the past" is the route's rule (a CHECK reading the
---                    date is not immutable and can break a restore).
---   plan_precision — 'day' or 'month'; never NULL (a plan always has a date).
--- The unique index place_plans_place_date_key (below the table) decides concurrent creates (SQLSTATE 23505
--- becomes 400); a day plan and a month plan on the same first-of-month date are distinct rows. updated_at
--- has no trigger (as place_visits): the route's UPDATE sets it.
---   place_name     — (PL2a, migrations/1794300000000_place_plan_names.sql has the argument) NULL = a CATALOG plan:
---                    (place_kind, place_code) is the place itself, as every row before PL2a. NOT NULL = a FREE-FORM
---                    plan: the typed name, with (place_kind, place_code) as its PARENT, a country or US state (never
---                    a park). NULL does not mean "unknown name". Marking a free-form plan visited writes a visit for
---                    the parent and discards the name. CHECKs: parent kind, 1 to 60 code points, no edge or double
---                    space, no control character. NFC, Cf/Co/Cn and non-ASCII whitespace are the contract's rule
---                    (normalizePlanName), not the database's.
---   trip_id        — (PL2b, migrations/1794400000000_place_plan_trip.sql has the argument) NULL = the plan is not linked
---                    to a trip, as every row before PL2b. NOT NULL = linked to that one trip (a plan has at most one
---                    trip; a trip has many plans). NULL means "unlinked", not "unknown". Deleting the trip sets it back
---                    to NULL (ON DELETE SET NULL): the plan stays. The trip's name is never copied here; it is joined at
---                    read time. The link is NOT part of the unique key, and "ended trip" is the route's rule (a CHECK
---                    reading CURRENT_DATE is not immutable).
-CREATE TABLE place_plans (
-  id              SERIAL PRIMARY KEY,
-  place_kind      TEXT NOT NULL
-                    CONSTRAINT place_plans_kind_check CHECK (place_kind IN ('country', 'state', 'park')),
-  place_code      TEXT NOT NULL,
-  plan_date       DATE NOT NULL
-                    CONSTRAINT place_plans_date_range CHECK (plan_date BETWEEN DATE '1900-01-01' AND DATE '2100-12-31'),
-  plan_precision  TEXT NOT NULL
-                    CONSTRAINT place_plans_precision_check CHECK (plan_precision IN ('day', 'month')),
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  place_name      TEXT,
-  trip_id         INTEGER
-                    CONSTRAINT place_plans_trip_id_fkey REFERENCES trips(id) ON DELETE SET NULL,
-  CONSTRAINT place_plans_code_shape CHECK (
-    CASE place_kind
-      WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
-      WHEN 'state'   THEN place_code ~ '^[A-Z]{2}$'
-      WHEN 'park'    THEN place_code ~ '^[a-z]{4}$'
-      ELSE false
-    END),
-  CONSTRAINT place_plans_month_first_day CHECK (plan_precision = 'day' OR EXTRACT(DAY FROM plan_date) = 1),
-  CONSTRAINT place_plans_name_parent_kind CHECK (place_name IS NULL OR place_kind IN ('country', 'state')),
-  CONSTRAINT place_plans_name_length CHECK (place_name IS NULL OR char_length(place_name) BETWEEN 1 AND 60),
-  CONSTRAINT place_plans_name_check CHECK (
-    place_name IS NULL
-    OR (place_name = btrim(place_name, ' ')
-        AND place_name !~ '  '
-        AND place_name !~ '[[:cntrl:]]'))
-);
-
--- The one key of a plan: place, date, precision and the lower-cased name, with '' standing for "no name" so two
--- catalog plans on one key still collide (a plain UNIQUE over a nullable column would let both in). No real name
--- is '' (place_plans_name_length). A free-form and a catalog plan on one key coexist; "Kyoto" and "kyoto" do not.
--- An expression index, not a constraint, so ON CONFLICT ON CONSTRAINT cannot name it.
-CREATE UNIQUE INDEX place_plans_place_date_key
-  ON place_plans (place_kind, place_code, plan_date, plan_precision, (COALESCE(lower(place_name), '')));
-
--- Serves the trip page read (the plans linked to one trip) and the SET NULL cascade when a trip is deleted. Partial:
--- most plans are unlinked, and an unlinked row is never looked up by trip.
-CREATE INDEX place_plans_trip_idx ON place_plans (trip_id) WHERE trip_id IS NOT NULL;
-
--- Which members intend to go. The primary key makes a member appear once per plan. Both references
--- cascade: a deleted plan takes its member rows, a deleted household member leaves every plan, and the
--- trigger below then removes a plan left with no member (a plan that keeps another member keeps it). The
--- database does NOT forbid inserting a memberless plan (the route inserts the plan, then its members, in
--- one transaction); "at least one member" on create and edit is the route's and the contract's rule.
-CREATE TABLE place_plan_members (
-  plan_id    INTEGER NOT NULL REFERENCES place_plans(id) ON DELETE CASCADE,
-  member_id  INTEGER NOT NULL REFERENCES household_members(id) ON DELETE CASCADE,
-  CONSTRAINT place_plan_members_pkey PRIMARY KEY (plan_id, member_id)
-);
-
--- Serves the ?who= filter and the member-deletion cascade; the primary key leads with plan_id and cannot.
-CREATE INDEX place_plan_members_member_idx ON place_plan_members (member_id);
-
--- Removes a plan that ends a transaction with no member row. A DEFERRED constraint trigger, so it judges
--- the state at COMMIT: a route that replaces a plan's members (delete the old rows, insert the new) in one
--- transaction keeps the plan, which an immediate AFTER row trigger would have deleted. A row trigger (not a
--- statement trigger with a transition table) so it does not depend on how foreign-key cascades fire
--- statement triggers; a bulk delete is judged on the final state. It locks the plan first, so a concurrent
--- transaction that is adding a member is waited for and then seen. When the plan itself was deleted its row
--- is already gone at commit, FOUND is false and the cascade ends quietly.
-CREATE FUNCTION place_plan_members_drop_memberless() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-  PERFORM 1 FROM place_plans WHERE id = OLD.plan_id FOR UPDATE;
-  IF FOUND AND NOT EXISTS (SELECT 1 FROM place_plan_members WHERE plan_id = OLD.plan_id) THEN
-    DELETE FROM place_plans WHERE id = OLD.plan_id;
-  END IF;
-  RETURN NULL;
-END;
-$$;
-
-CREATE CONSTRAINT TRIGGER place_plan_members_drop_memberless
-  AFTER DELETE ON place_plan_members
-  DEFERRABLE INITIALLY DEFERRED
-  FOR EACH ROW
-  EXECUTE FUNCTION place_plan_members_drop_memberless();
+-- ─── Retired place model (TV1d, migrations/1794800000000_retire_old_places.sql has the argument) ──
+-- place_visits, place_plans, place_plan_members, the function place_plan_members_drop_memberless and its trigger were
+-- dropped by TV1d: every visit and plan became a trips row (a travel item) in TV1a. household_members.pin_color and its
+-- insert rule (migration 1794100000000) are NOT part of that model and stay.
 
 -- ─── Airfare watching (FW1, migrations/1794500000000_fare_watch.sql has the argument) ───────
 -- Six new tables; nothing existing was altered. (TV1c re-keyed the watch from the planned visit to the travel item, the
@@ -3040,17 +2901,6 @@ CREATE TABLE trip_fare_watches (
   trip_id       INTEGER NOT NULL
                   CONSTRAINT trip_fare_watches_trip_id_fkey REFERENCES trips(id) ON DELETE CASCADE,
   CONSTRAINT trip_fare_watches_pkey PRIMARY KEY (trip_id)
-);
-
--- Provenance only (TV1c): which plan each watch came from when TV1c re-keyed the table, so the migration's Down can give a
--- mapped watch its plan id back. Nothing reads it at run time; TV1d may drop it. A fact about the past that cannot be
--- recomputed. plan_id has NO foreign key (the plan may be deleted later). A watch created after TV1c has no row here, and
--- a watch write must therefore be an upsert on trip_id, never a delete followed by an insert.
-CREATE TABLE trip_fare_watch_origins (
-  trip_id  INTEGER PRIMARY KEY
-             CONSTRAINT trip_fare_watch_origins_trip_id_fkey REFERENCES trip_fare_watches(trip_id) ON DELETE CASCADE,
-  plan_id  INTEGER NOT NULL
-             CONSTRAINT trip_fare_watch_origins_plan_key UNIQUE
 );
 
 -- One row per search ATTEMPT, whatever its outcome; append-only.
@@ -3154,7 +3004,7 @@ CREATE TABLE fare_search_usage (
 
 -- The places of an item: a catalog country, US state or national park, or (place_name NOT NULL) a typed name INSIDE a
 -- catalog country or state, in which case (place_kind, place_code) is the PARENT. NULL place_name means "the place is the
--- catalog entry", not "unknown name". Same code shape and name rules as place_plans. No foreign key to a catalog (the
+-- catalog entry", not "unknown name". Code shape: two upper-case letters for a country or state, four lower-case for a park. No foreign key to a catalog (the
 -- catalogs live in code): an orphan is invisible to the app and deletable. An item may have no place (every trip that
 -- existed before TV1a); it then contributes nothing to the map.
 CREATE TABLE trip_places (
@@ -3185,7 +3035,7 @@ CREATE UNIQUE INDEX trip_places_trip_place_key
   ON trip_places (trip_id, place_kind, place_code, (COALESCE(lower(place_name), '')));
 
 -- Who went (or intends to go). Deleting a member removes only that membership; the item survives, even with no member
--- left (the memberless-plan trigger of place_plans does NOT apply to items).
+-- left (no trigger removes a memberless item).
 CREATE TABLE trip_members (
   trip_id    INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
   member_id  INTEGER NOT NULL REFERENCES household_members(id) ON DELETE CASCADE,
@@ -3194,10 +3044,3 @@ CREATE TABLE trip_members (
 
 -- Serves the member-deletion cascade and the per-member map derivation.
 CREATE INDEX trip_members_member_idx ON trip_members (member_id);
-
--- Provenance only: the items the TV1a migration created and from what, so its Down removes exactly those. Nothing reads
--- it at run time; TV1d may drop it.
-CREATE TABLE trip_conversion_origins (
-  trip_id  INTEGER PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE,
-  source   TEXT NOT NULL CONSTRAINT trip_conversion_origins_source_check CHECK (source IN ('visit', 'plan'))
-);

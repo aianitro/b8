@@ -249,18 +249,15 @@ describe('TV1c-R3 create and replace (FW1-I3)', () => {
     expect((await putWatch(id, { destinations: ['HND'], nights: 5 })).status).toBe(200);
     expect(await countsFor(id)).toMatchObject({ w: 1, c: 1, d: 1 });
   });
-  it('a replace is an upsert: the watch row is updated in place, so its provenance row survives (CONTRACT.md TV1c deviation 1)', async () => {
+  // TV1d: the provenance table this case also checked is dropped (SPEC-TV1d.md Q1), so its two lines about it are
+  // removed; the upsert itself (the same row, its created_at kept) is still asserted here, and TV1d-R6 in
+  // `../travel/travelRetire.test.ts` asserts that a re-PUT keeps the checks and deals on a database with no old table.
+  it('a replace is an upsert: the watch row is updated in place (CONTRACT.md TV1c deviation 1)', async () => {
     const id = await dayItem('ZQTV R3', 30);
     await rawWatch(id);
     const created = (await one('SELECT created_at::text AS t FROM trip_fare_watches WHERE trip_id = $1', [id])).t;
-    await q('INSERT INTO trip_fare_watch_origins (trip_id, plan_id) VALUES ($1, 2147483000)', [id]);
-    try {
-      expect((await putWatch(id, { destinations: ['HND'], nights: 9 })).status).toBe(200);
-      expect(Number((await one('SELECT count(*)::int AS n FROM trip_fare_watch_origins WHERE trip_id = $1', [id])).n)).toBe(1);
-      expect((await one('SELECT created_at::text AS t FROM trip_fare_watches WHERE trip_id = $1', [id])).t).toBe(created);
-    } finally {
-      await q('DELETE FROM trip_fare_watch_origins WHERE trip_id = $1', [id]);
-    }
+    expect((await putWatch(id, { destinations: ['HND'], nights: 9 })).status).toBe(200);
+    expect((await one('SELECT created_at::text AS t FROM trip_fare_watches WHERE trip_id = $1', [id])).t).toBe(created);
   });
   it('a month item for the current month and a day item dated tomorrow or today may be watched (FW1-I3, FW1-I4)', async () => {
     const month = await seedItem('ZQTV R3 month', { precision: 'month', start: await sqlMonth('CURRENT_DATE') }, [a]);

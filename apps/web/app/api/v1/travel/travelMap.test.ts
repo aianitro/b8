@@ -2,8 +2,8 @@
 // plan/tasks/TV1-travel-unify/SPEC.md acceptance #11): auth, the empty answer, both facts for one place, no parameter, an
 // exact key set with no name or figure, no ledger read, the fixed order, and the pin colour as a palette key.
 //
-// IT SHARES THE CONVERSION DATABASE with `../trips/travelConversion.test.ts` and blocks E and F, so it seeds its own
-// `ZQTVMAP` members and items, asserts only on them (or on what a rolled-back transaction shows), and removes them again.
+// IT WAS WRITTEN TO SHARE TV1a'S CONVERSION DATABASE (whose suite TV1d removed with the old place model), so it seeds its
+// own `ZQTVMAP` members and items, asserts only on them (or on what a rolled-back transaction shows), and removes them again.
 // Auth comes from `../trips/travelTestKit.ts`, never from `resetAuth` (whose TRUNCATE would cascade through
 // household_members into the fixture).
 //

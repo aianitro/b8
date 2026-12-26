@@ -1,6 +1,9 @@
-// Places (PL1) — the one request helper the /places controls share. Relative paths only: the page
+// Places (PL1) — the one request helper the places controls share. Relative paths only: the page
 // talks to its own origin and to nothing else (SPEC.md D2). Nothing here counts or orders anything;
 // after a write the control calls `router.refresh()` and the counts and pins come back from the server.
+//
+// TV1d: the visit cells that used the visit path are gone with the old place model; the one caller
+// left is the pin-colour picker (`PlacesMembers`, PATCH /api/v1/places/members/[id]).
 
 import type { ApiResponse } from '@b8/contracts/types';
 
@@ -20,6 +23,3 @@ export async function placesRequest<T>(method: 'PUT' | 'DELETE' | 'PATCH', path:
   if (!parsed.success) throw new Error(parsed.error.message);
   return parsed.data;
 }
-
-/** The path of one visit. Codes are letters only, so nothing needs escaping. */
-export const visitPath = (memberId: number, kind: string, code: string) => `/api/v1/places/visits/${memberId}/${kind}/${code}`;

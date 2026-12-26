@@ -4,6 +4,13 @@
 //
 // EVERYTHING IS FABRICATED: `ZQ1C` names and small figures. The currency sign is joined at run time,
 // so no dollar figure is written into this tracked file (acceptance #23).
+//
+// TV1d: the old trip form and its two callers (the old trips page's Add control and the old trip head)
+// went with the old place model; the travel item form (`TripItemForm`, opened from `TripItemHeader` and
+// the Travel page's Add) is the one form. T1C-UI1 tested only the removed form and its callers and is
+// gone; the blank-budget-is-null rule for the live form is asserted on `createItemBody`/`editItemBody`
+// in `lib/travel/travelPage.test.ts`. T1C-UI5's hygiene scan now covers the live form and head in place
+// of the removed three, so its field count still includes a Budget field.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,7 +20,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import type { TripDetail, TripRollupResponse, TripSummary } from '@b8/contracts/trips';
-import TripForm, { budgetForRequest, type TripFormValue } from '@/components/TripForm';
 import TripsList from '@/components/TripsList';
 import TripFigures from '@/components/TripFigures';
 import TripRollup from '@/components/TripRollup';
@@ -29,7 +35,8 @@ const code = (src: string) => src.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]
 
 /** The components this task added or changed, and the trip page that draws the strip. */
 const CHANGED = [
-  'components/TripForm.tsx', 'components/TripAddControl.tsx', 'components/TripHeader.tsx', 'components/TripsList.tsx',
+  // TV1d: the travel item form and head replace the removed trip form, Add control and head.
+  'components/TripItemForm.tsx', 'components/TripItemHeader.tsx', 'components/TripsList.tsx',
   // TV1b: the trip pages moved to /travel and /travel/[id].
   'components/TripRollup.tsx', 'components/TripFigures.tsx', 'app/travel/[id]/page.tsx',
 ];
@@ -55,7 +62,6 @@ const DETAIL = (over: Partial<TripDetail> = {}): TripDetail => ({
   charges: [],
   ...over,
 });
-const FORM = (budget: string): TripFormValue => ({ name: 'ZQ1C Trip', note: '', precision: 'month', start: '2094-04', end: '', budget });
 
 const card = (t: TripSummary) => renderToStaticMarkup(createElement(TripsList, { trips: [t], tab: 'upcoming' }));
 const figure = (html: string, name: string) => {
@@ -70,33 +76,6 @@ const labelOf = (html: string, name: string) => {
 };
 
 describe('trip budget UI', () => {
-  it('T1C-UI1 (form): a Budget field, optional, 16 px on a phone, decimal keypad, pre-filled; both callers send budget, a blank as null', () => {
-    const html = renderToStaticMarkup(createElement(TripForm, { initial: FORM('1200.50'), submitLabel: 'Save trip', onSubmit: async () => {}, onCancel: () => {} }));
-    const field = /<input[^>]*aria-label="Budget"[^>]*>/.exec(html)?.[0] ?? '';
-    expect(field).not.toBe('');
-    expect(field).toMatch(/class="[^"]*(^|\s)text-base sm:text-sm(\s|")/);
-    expect(field).toMatch(/inputMode="decimal"/i);
-    expect(field).toContain('value="1200.50"');
-    expect(textOf(html)).toContain('Budget (optional)');
-    const empty = renderToStaticMarkup(createElement(TripForm, { initial: FORM(''), submitLabel: 'Add trip', onSubmit: async () => {}, onCancel: () => {} }));
-    expect(/<input[^>]*aria-label="Budget"[^>]*>/.exec(empty)?.[0]).toContain('value=""');
-    // A blank (or spaces only) is null, never "" and never "0"; a zero is sent as typed.
-    expect(budgetForRequest('')).toBeNull();
-    expect(budgetForRequest('   ')).toBeNull();
-    expect(budgetForRequest('0')).toBe('0');
-    expect(budgetForRequest('1200.5')).toBe('1200.5');
-    // Both request bodies carry the key, through the one mapping.
-    for (const f of ['components/TripAddControl.tsx', 'components/TripHeader.tsx']) {
-      const src = code(read(f));
-      const at = src.search(/await tripRequest(<TripDetail>)?\('(POST|PATCH)'/);
-      expect(at, f).toBeGreaterThan(0);
-      const call = src.slice(at, src.indexOf(');', at));
-      expect(call, f).toContain('budget: budgetForRequest(v.budget)');
-      expect(src, f).not.toMatch(/budget:\s*v\.budget\b/);
-    }
-    expect(code(read('components/TripForm.tsx'))).toMatch(/return t === '' \? null : t;/);
-  });
-
   it('T1C-UI2 (card with a budget): Budget, Actual and the headline replace Estimate and Difference; over is absolute and red; zero is a figure', () => {
     const left = card(SUMMARY());
     const t = textOf(left);
@@ -185,7 +164,10 @@ describe('trip budget UI', () => {
         if ((ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningElement(n)) && ['input', 'select', 'textarea'].includes(n.tagName.getText(sf))) {
           fields += 1;
           const cls = n.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(sf) === 'className');
-          const value = cls && ts.isJsxAttribute(cls) ? cls.initializer?.getText(sf) ?? '' : '';
+          const raw = cls && ts.isJsxAttribute(cls) ? cls.initializer?.getText(sf) ?? '' : '';
+          // TV1d: a className built from the file's FIELD constant carries the classes through it (the
+          // travel item form styles its fields that way).
+          const value = raw.includes('FIELD') ? `${raw} ${read(f).match(/const FIELD = '([^']*)'/)?.[1] ?? ''}` : raw;
           if (!/(^|[\s"'`])text-base sm:text-sm([\s"'`]|$)/.test(value)) problems.push(`${f} <${n.tagName.getText(sf)}>`);
         }
         ts.forEachChild(n, visit);
@@ -193,7 +175,7 @@ describe('trip budget UI', () => {
       visit(sf);
     }
     expect(problems).toEqual([]);
-    // The Budget field is among them (TripForm had five fields before TR1c).
+    // The Budget field is among them (the travel item form's fields; the old trip form had five before TR1c).
     expect(fields).toBeGreaterThanOrEqual(6);
     const math = CHANGED.flatMap((f) => [/\.reduce\(/, /\+=/, /\bNumber\(/, /\bparseFloat\(/].filter((re) => re.test(code(read(f)))).map((re) => `${f}: ${re.source}`));
     expect(math).toEqual([]);

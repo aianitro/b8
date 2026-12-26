@@ -4,6 +4,11 @@
 //
 // EVERYTHING IS FABRICATED: `ZQ1A` names, small figures, ids made up here, and no dollar sign before
 // a digit anywhere in this file (acceptance #17).
+//
+// TV1d: the old trip form, its Add control and the old trip head went with the old place model. Their
+// live successors (`TripItemForm`, `TripItemAddControl`, `TripItemHeader`, which "keeps its rules")
+// take their places in the scanned list, and T1A-UI6's delete-behind-a-confirmation assertions now read
+// `TripItemHeader`, whose button says "Delete item" where the old one said "Delete trip".
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,7 +19,7 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import type { TripDetail } from '@b8/contracts/trips';
 import { showsTripPicker } from '@/components/TripPicker';
-import TripHeader from '@/components/TripHeader';
+import TripItemHeader from '@/components/TripItemHeader';
 import TripLines from '@/components/TripLines';
 import TripsTabs from '@/components/TripsTabs';
 
@@ -27,8 +32,9 @@ const textOf = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, '
 
 /** Every component this task added, and the two pages. */
 const TRIP_COMPONENTS = [
-  'components/TripForm.tsx', 'components/TripAddControl.tsx', 'components/TripsTabs.tsx', 'components/TripRollup.tsx',
-  'components/TripsList.tsx', 'components/TripHeader.tsx', 'components/TripLines.tsx', 'components/TripCharges.tsx',
+  // TV1d: the travel item form, Add control and head replace the removed trip form, Add control and head.
+  'components/TripItemForm.tsx', 'components/TripItemAddControl.tsx', 'components/TripsTabs.tsx', 'components/TripRollup.tsx',
+  'components/TripsList.tsx', 'components/TripItemHeader.tsx', 'components/TripLines.tsx', 'components/TripCharges.tsx',
   'components/TripCandidates.tsx', 'components/TripPicker.tsx', 'components/TripSuggestions.tsx',
   'components/TripFigures.tsx',
 ];
@@ -50,7 +56,11 @@ function fieldClassProblems(file: string, text: string): string[] {
     const tag = n.tagName.getText(sf);
     if (!['input', 'select', 'textarea'].includes(tag)) return;
     const cls = n.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(sf) === 'className');
-    const value = cls && ts.isJsxAttribute(cls) ? cls.initializer?.getText(sf) ?? '' : '';
+    const raw = cls && ts.isJsxAttribute(cls) ? cls.initializer?.getText(sf) ?? '' : '';
+    // TV1d: a className built from the file's FIELD constant carries the classes through it (the travel
+    // item form, scanned here since the old trip form went, styles its fields that way; the same rule as
+    // `placePlansUi.test.ts`).
+    const value = raw.includes('FIELD') ? `${raw} ${text.match(/const FIELD = '([^']*)'/)?.[1] ?? ''}` : raw;
     if (!/(^|[\s"'`])text-base sm:text-sm([\s"'`]|$)/.test(value)) {
       out.push(`${file}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1} <${tag}>`);
     }
@@ -114,6 +124,7 @@ describe('trips UI', () => {
     expect(fields).toBeGreaterThanOrEqual(10);
     expect(fieldClassProblems('x.tsx', 'const a = <input className="text-sm border" />;')).toEqual(['x.tsx:1 <input>']);
     expect(fieldClassProblems('x.tsx', 'const a = <select className="w-full text-base sm:text-sm" />;')).toEqual([]);
+    expect(fieldClassProblems('x.tsx', 'const FIELD = \'text-sm\'; const a = <select className={FIELD} />;')).toEqual(['x.tsx:1 <select>']);
   });
 
   it('T1A-UI4: the sheet renders the Trip picker by Travel OR an existing link, never by category alone, and keeps its category picker', () => {
@@ -152,8 +163,8 @@ describe('trips UI', () => {
   });
 
   it('T1A-UI6: deleting a trip is behind a confirmation; the first control only asks', () => {
-    const src = read('components/TripHeader.tsx');
-    const sf = parse('TripHeader.tsx', src);
+    const src = read('components/TripItemHeader.tsx');
+    const sf = parse('TripItemHeader.tsx', src);
     // The DELETE request lives in `remove`, and `remove` is wired only inside the confirming branch.
     let confirmingBranch = '';
     let otherBranch = '';
@@ -167,9 +178,9 @@ describe('trips UI', () => {
     expect(otherBranch).not.toContain('remove');
     expect(otherBranch).toContain('setConfirming(true)');
     expect(src.split('onClick={remove}').length - 1).toBe(1);
-    const html = renderToStaticMarkup(createElement(TripHeader, { trip: DETAIL }));
+    const html = renderToStaticMarkup(createElement(TripItemHeader, { trip: DETAIL, members: [], today: '2099-01-01' }));
     expect(textOf(html)).toContain('Delete');
     expect(html).not.toContain('data-confirm="delete-trip"');
-    expect(textOf(html)).not.toContain('Delete trip');
+    expect(textOf(html)).not.toContain('Delete item');
   });
 });

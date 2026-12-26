@@ -2,9 +2,9 @@
 
 // Travel (TV1b, SPEC-TV1b.md Q10, Q11) — the one form for a travel item: Add on /travel, Edit on /travel/<id>.
 //
-// THE FIELDS. A name (required), the period in exact days, a month or a year with the month behaviour of `TripForm`
-// (one Month field, "+ Spans several months" for the end), OR "No date" (an undated item, which the form says will be in
-// Past); a budget (blank is none, as `TripForm`), a note, the places (any number: a catalog country, US state or national
+// THE FIELDS. A name (required), the period in exact days, a month or a year with the month behaviour of the former trip
+// form (one Month field, "+ Spans several months" for the end), OR "No date" (an undated item, which the form says will be
+// in Past); a budget (blank is none, as the former trip form had it), a note, the places (any number: a catalog country, US state or national
 // park, or a typed name inside a catalog country or US state, picked with PL2a's own `PlacePlanPlace`), the household
 // members who went (one toggle each), and "We already went" (D12), shown only where `offersAlreadyWent` allows it.
 //
@@ -43,10 +43,11 @@ const WHITE_SPACE = new RegExp('\\p{White_Space}', 'gu');
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /**
- * A month as two plain controls, a month list and a four-digit year: `TripForm`'s own month field, the same markup and
- * the same rule (the value is `YYYY-MM` once both are filled and `''` until then, so a half-filled month never reaches
- * the request; no native `<input type="month">`, which desktop Safari and Firefox show as a bare text box). It is
- * repeated here rather than exported from `TripForm`, which PL2-UI8 pins as untouched.
+ * A month as two plain controls, a month list and a four-digit year: the former trip form's month field, the same markup
+ * and the same rule (the value is `YYYY-MM` once both are filled and `''` until then, so a half-filled month never reaches
+ * the request; no native `<input type="month">`, which desktop Safari and Firefox show as a bare text box). It was
+ * repeated here rather than shared because PL2-UI8 pinned that form as untouched; the form itself went in TV1d with the
+ * old trips page's head and Add control, so this is now the one copy.
  */
 function MonthField({ label, value, onChange, disabled, required }: {
   label: string; value: string; onChange: (v: string) => void; disabled: boolean; required?: boolean;
