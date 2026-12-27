@@ -4,17 +4,34 @@
 //
 // TV1b: the tabs are the Travel page's Upcoming and Past. With `map` given they also keep the map view and the `who`
 // focus (`travelHref`), so switching tab does not drop the person the map is focused on.
+//
+// TR1j (plan/tasks/TR1j-travel-year-filter/SPEC.md D6, D7): the year is also the lists' filter, and `null` is All years,
+// which the tabs carry as no `year` at all. Given `years`, the Year select is drawn beside the tabs, one option per year
+// plus "All years" first, each option's destination built here by the same `travelHref` as the tabs, so the two can
+// never disagree. Without `years` (the existing callers, and the page when its list failed to load) the markup is the
+// tabs alone, exactly as before. The row wraps rather than overflowing a 390 px screen.
 
 import Link from 'next/link';
 import type { TripTab } from '@b8/contracts/trips';
 import type { PlaceMapView } from '@b8/contracts/places';
 import { travelHref } from '@/lib/travel/travelPage';
+import TravelYearSelect from './TravelYearSelect';
 
 const LABEL: Record<TripTab, string> = { upcoming: 'Upcoming', past: 'Past' };
 
-export default function TripsTabs({ tab, year, map, who = null }: { tab: TripTab; year: number; map?: PlaceMapView; who?: number | null }) {
-  const href = (t: TripTab) => (map === undefined ? `/travel?tab=${t}&year=${year}` : travelHref({ map, tab: t, year, who }));
-  return (
+export default function TripsTabs({ tab, year, map, who = null, years }: {
+  tab: TripTab;
+  /** The chosen year, or `null` for All years. */
+  year: number | null;
+  map?: PlaceMapView;
+  who?: number | null;
+  /** The years the Year select offers (`yearChoices`), newest first; omitted, no select is drawn. */
+  years?: readonly number[];
+}) {
+  const href = (t: TripTab) => (map === undefined
+    ? (year === null ? `/travel?tab=${t}` : `/travel?tab=${t}&year=${year}`)
+    : travelHref({ map, tab: t, year, who }));
+  const tabs = (
     <nav aria-label="Travel items" className="inline-grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1">
       {(['upcoming', 'past'] as const).map((t) => (
         <Link key={t} href={href(t)} data-tab={t} aria-current={t === tab ? 'page' : undefined}
@@ -23,5 +40,15 @@ export default function TripsTabs({ tab, year, map, who = null }: { tab: TripTab
         </Link>
       ))}
     </nav>
+  );
+  if (years === undefined) return tabs;
+  const at = map ?? 'world';
+  const options = [null, ...years].map((y) => ({ year: y, href: travelHref({ map: at, tab, year: y, who }) }));
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {tabs}
+      {/* Keyed by the year so the uncommitted choice of an old page never outlives the navigation it started. */}
+      <TravelYearSelect key={year ?? 'all'} year={year} options={options} />
+    </div>
   );
 }

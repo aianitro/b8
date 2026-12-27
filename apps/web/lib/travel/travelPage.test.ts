@@ -54,18 +54,18 @@ describe('TB-U1: the URL parameters (Q1)', () => {
     }
     expect(resolveTravelWho(undefined, ids)).toBeNull();
   });
-  it('accepts years 2000 to 2100 and defaults the rest to the year after today', () => {
+  it('accepts years 2000 to 2100 and everything else is All (null)', () => {
     expect(DEF).toBe(2027);
     expect(resolveTravelParams({ year: '2000' }, TODAY).year).toBe(2000);
     expect(resolveTravelParams({ year: '2100' }, TODAY).year).toBe(2100);
     for (const year of ['1999', '2101', '20x0', ['2030', '2031'], '', ' 2030']) {
-      expect(resolveTravelParams({ year }, TODAY).year, String(year)).toBe(DEF);
+      expect(resolveTravelParams({ year }, TODAY).year, String(year)).toBeNull();
     }
-    expect(resolveTravelYear(undefined, TODAY)).toBe(DEF);
+    expect(resolveTravelYear(undefined)).toBeNull();
   });
   it('ignores bucket and never throws on anything', () => {
     expect(resolveTravelParams({ bucket: 'states' }, TODAY)).toEqual(resolveTravelParams({}, TODAY));
-    expect(resolveTravelParams(undefined, TODAY)).toEqual({ tab: 'upcoming', map: 'world', year: DEF });
+    expect(resolveTravelParams(undefined, TODAY)).toEqual({ tab: 'upcoming', map: 'world', year: null });
     expect(() => resolveTravelParams({ tab: ['x'], map: ['y'], year: ['z'], who: ['w'] }, TODAY)).not.toThrow();
   });
   it('redirects only a single, exactly spelled legacy tab, keeping every parameter in order', () => {

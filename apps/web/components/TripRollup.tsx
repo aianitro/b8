@@ -11,15 +11,20 @@
 // TV1b (SPEC-TV1b.md Q5): the roll-up sits on the Travel page, whose rows are travel items (trips, converted visits and
 // plans alike), so the count says "item(s)" and the footnote says that an undated item is never counted. The year links
 // go to `/travel`, keeping the tab and nothing else. The figures are unchanged.
+//
+// TR1j (SPEC.md D7): the year is now shared with the lists' filter, so ‹ › also move the filter. Given the page's `map`
+// and `who`, the links are `travelHref` with them kept, so stepping a year does not drop the map view or the focused
+// person; given only `r` and `tab` (the existing callers) they are the TV1b links, byte for byte.
 
 import Link from 'next/link';
 import type { TripRollupResponse, TripTab } from '@b8/contracts/trips';
+import type { PlaceMapView } from '@b8/contracts/places';
 import { TRIP_YEAR_MAX, TRIP_YEAR_MIN } from '@b8/contracts/trips';
 import { formatMoney, isNegative } from '@/lib/domain/trips';
-import { ROLLUP_FOOTNOTE, rollupCountLabel, rollupYearHref } from '@/lib/travel/travelPage';
+import { ROLLUP_FOOTNOTE, rollupCountLabel, rollupYearHref, travelHref } from '@/lib/travel/travelPage';
 
-export default function TripRollup({ r, tab }: { r: TripRollupResponse; tab: TripTab }) {
-  const href = (y: number) => rollupYearHref(tab, y);
+export default function TripRollup({ r, tab, map, who = null }: { r: TripRollupResponse; tab: TripTab; map?: PlaceMapView; who?: number | null }) {
+  const href = (y: number) => (map === undefined ? rollupYearHref(tab, y) : travelHref({ map, tab, year: y, who }));
   const gapText = r.gap === null || r.budget === null
     ? 'No Travel budget set'
     : isNegative(r.gap)

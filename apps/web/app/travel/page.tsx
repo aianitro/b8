@@ -6,12 +6,19 @@ export const dynamic = 'force-dynamic';
 // There is no visited checklist any more (D3): a past visit is a past item, opened and edited like any trip.
 //
 // THE URL (Q1). `tab` upcoming|past, `map` world|us, `who` a member id, `year` 2000 to 2100, each resolved by
-// `lib/travel/travelPage.ts` with a default for anything else; `bucket` is ignored. The old Nights & Miles tab values
+// `lib/travel/travelPage.ts` with a default for anything else; `bucket` is ignored.
+//
+// THE YEAR (TR1j, plan/tasks/TR1j-travel-year-filter/SPEC.md). `year` is one shared year: it filters the open list to the
+// items whose period OVERLAPS it (a Dec-Jan trip is in both years; an undated one in none) and it is the roll-up's year.
+// Absent or invalid, it is All years (`null`): both lists unfiltered and the roll-up neither drawn nor loaded, because a
+// roll-up needs a year and the owner did not ask for one. The list's overlap rule and the roll-up's start-year rule differ
+// on purpose; the roll-up's footnote says how it counts. The Year select offers the years of the list already loaded, so
+// filling it costs no second query. The map ignores `year` entirely. The old Nights & Miles tab values
 // (`?tab=balances|trips|certificates|inbox`, alone) redirect to `/travel/miles` with every parameter kept, BEFORE anything
 // is loaded (307, `redirect` outside every try, so it is never swallowed as a load failure).
 //
-// TODAY IS POSTGRES'S `CURRENT_DATE`, read here as `/trips` read it; no JS clock decides a tab, a default year or a
-// "We already went" offer.
+// TODAY IS POSTGRES'S `CURRENT_DATE`, read here as `/trips` read it; no JS clock decides a tab or a "We already went"
+// offer. Since TR1j it no longer decides a default year: there is none.
 //
 // FOUR LOADS, EACH FAILING ON ITS OWN. The map (`loadTravelPageMap`: the derived travel map, exactly what
 // `GET /api/v1/travel/map` answers, with the members' names from the same snapshot), the tab's list (`listTrips`, the
@@ -43,7 +50,7 @@ import { fareServerFacts } from '@/lib/fareWatch';
 import type { FareSettingsResponse } from '@b8/contracts/fares';
 import type { TripListResponse, TripRollupResponse } from '@b8/contracts/trips';
 import {
-  groupForTab, itemsForWho, legacyMilesTarget, resolveTravelParams, resolveTravelWho, type TravelSearchParams,
+  groupForTab, itemsForWho, itemsForYear, legacyMilesTarget, resolveTravelParams, resolveTravelWho, yearChoices, type TravelSearchParams,
 } from '@/lib/travel/travelPage';
 import { travelMembers, travelVisits } from '@/lib/travel/travelMap';
 import PlacesMap from '@/components/PlacesMap';
@@ -75,12 +82,18 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   const [mapData, list, roll, fares] = await Promise.all([
     loadTravelPageMap().catch((err: unknown): TravelPageMap | null => { logFailure('travel map load failed', err); return null; }),
     listTrips(viewer, view.tab).catch((err: unknown): TripListResponse | null => { logFailure('travel list load failed', err); return null; }),
-    rollup(view.year).catch((err: unknown): TripRollupResponse | null => { logFailure('travel rollup load failed', err); return null; }),
+    // All years draws no roll-up, so it is not loaded either (TR1j D10): no call, rather than a call whose answer is dropped.
+    view.year === null
+      ? null
+      : rollup(view.year).catch((err: unknown): TripRollupResponse | null => { logFailure('travel rollup load failed', err); return null; }),
     loadFareSettings(fareServerFacts()).catch((err: unknown): FareSettingsResponse | null => { logFailure('fare settings load failed', err); return null; }),
   ]);
   const members = mapData === null ? [] : travelMembers(mapData.map, mapData.names);
   const who = resolveTravelWho(params, members.map((m) => m.id));
   const listMembers = mapData === null ? [] : mapData.names;
+  // `who` first, then the year (TR1j D5): the two are independent filters that never reorder, so the order does not
+  // change the rows; it matters only for the select, whose years are the focused person's (D4).
+  const forWho = list === null ? null : itemsForWho(list.trips, who);
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
       <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
@@ -103,13 +116,13 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
         </>
       )}
       <TripItemAddControl members={listMembers} today={today}>
-        <TripsTabs tab={view.tab} year={view.year} map={view.map} who={who} />
+        <TripsTabs tab={view.tab} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />
       </TripItemAddControl>
-      {roll !== null ? <TripRollup r={roll} tab={view.tab} /> : null}
-      {list === null ? (
+      {roll !== null ? <TripRollup r={roll} tab={view.tab} map={view.map} who={who} /> : null}
+      {forWho === null ? (
         <p data-list-error="" className="mb-4 text-red-500 text-sm">The list could not be loaded. Reload the page to try again.</p>
       ) : (
-        <TripItemsList groups={groupForTab(view.tab, itemsForWho(list.trips, who))} tab={view.tab} members={listMembers} />
+        <TripItemsList groups={groupForTab(view.tab, itemsForYear(forWho, view.year))} tab={view.tab} members={listMembers} year={view.year} />
       )}
       {fares !== null ? <div className="mt-8"><FareHomeAirports settings={fares} /></div> : null}
     </div>

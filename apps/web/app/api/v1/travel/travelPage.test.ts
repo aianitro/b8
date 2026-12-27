@@ -306,7 +306,10 @@ describe('TB-P5: the roll-up', () => {
     expect(roll).toMatch(/data-figure="planned"[^>]*>\$45\.00</);
     expect(roll).not.toContain('99');
     expect(textOf(roll)).toContain('An item with no date is never counted.');
-    expect(await travel({ year: '2087', who: String(cy) })).toContain(roll);
+    // TR1j A1: the roll-up's year links now keep `who`; its figures and words must still be the household's.
+    const focused = await travel({ year: '2087', who: String(cy) });
+    const froll = focused.slice(focused.indexOf('data-rollup="2087"'), focused.indexOf('</section>', focused.indexOf('data-rollup="2087"')));
+    expect(froll.replaceAll(`&amp;who=${cy}`, '')).toBe(roll);
   });
   it('changes the figure with the year', async () => {
     await item('Roll Other', { precision: 'year', start: '2088', end: '2088', budget: '12.00' });

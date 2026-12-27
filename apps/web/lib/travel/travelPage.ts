@@ -25,7 +25,6 @@ import {
 import { PLACE_MAP_VIEWS, type PlaceMapView } from '@b8/contracts/places';
 import { tripHasEnded } from '@b8/contracts/placePlans';
 import { tripIsPast } from '@b8/contracts/travel';
-import { defaultRollupYear } from '@/lib/domain/trips';
 import { placesHref, resolveWho } from '@/lib/places/params';
 
 export type TravelSearchParams = Record<string, string | string[] | undefined>;
@@ -34,8 +33,11 @@ export type TravelSearchParams = Record<string, string | string[] | undefined>;
 export interface TravelView {
   tab: TripTab;
   map: PlaceMapView;
-  /** The roll-up year, 2000 to 2100. */
-  year: number;
+  /**
+   * The year the lists are filtered to and the roll-up is drawn for, 2000 to 2100; `null` is All years (TR1j D1): both
+   * lists unfiltered and no roll-up at all. Never a stand-in default year, never `0`.
+   */
+  year: number | null;
 }
 
 /** The four `tab` values Nights & Miles used on `/travel`, which now redirect to `/travel/miles`. */
@@ -47,21 +49,29 @@ function single(params: TravelSearchParams | undefined, key: string): string | u
   return typeof v === 'string' && v !== '' ? v : undefined;
 }
 
-/** The roll-up year of a URL: four digits, 2000 to 2100, else the default (the year after today's). */
-export function resolveTravelYear(raw: string | undefined, today: string): number {
-  if (raw !== undefined && /^[0-9]{4}$/.test(raw)) {
-    const y = Number(raw);
-    if (y >= TRIP_YEAR_MIN && y <= TRIP_YEAR_MAX) return y;
-  }
-  return defaultRollupYear(today);
+/**
+ * The year of a URL: exactly four ASCII digits naming 2000 to 2100, else `null`, which is All years (TR1j D2). Before
+ * TR1j anything else fell back to the year after today's, which made a bare `/travel` load and draw next year's roll-up;
+ * the owner asked for an "All years" state instead, so there is no default year any more and no clock is consulted.
+ * The regular expression is the whole check on purpose: `Number()` and `parseInt` would accept ` 2030`, `+2030`, `2e3`
+ * or `2030.0`, and a value the page rejected must never reach a link.
+ */
+export function resolveTravelYear(raw: string | undefined): number | null {
+  if (raw === undefined || !/^[0-9]{4}$/.test(raw)) return null;
+  const y = Number(raw);
+  return y >= TRIP_YEAR_MIN && y <= TRIP_YEAR_MAX ? y : null;
 }
 
-/** The view a URL asks for (Q1). `bucket` and anything else unknown are ignored; nothing throws. */
-export function resolveTravelParams(params: TravelSearchParams | undefined, today: string): TravelView {
+/**
+ * The view a URL asks for (Q1). `bucket` and anything else unknown are ignored; nothing throws. The second parameter is
+ * kept, unused, since TR1j: the page's literal call `resolveTravelParams(params, today)` is pinned by three existing
+ * source scans, and "today" no longer decides anything here (it used to pick the default roll-up year).
+ */
+export function resolveTravelParams(params: TravelSearchParams | undefined, _today: string): TravelView {
   const tab: TripTab = single(params, 'tab') === 'past' ? 'past' : 'upcoming';
   const asked = single(params, 'map');
   const map = PLACE_MAP_VIEWS.find((v) => v === asked) ?? 'world';
-  return { tab, map, year: resolveTravelYear(single(params, 'year'), today) };
+  return { tab, map, year: resolveTravelYear(single(params, 'year')) };
 }
 
 /** The focused member: a single path-id shaped decimal naming a current member, else `null` (Everyone). */
@@ -89,7 +99,7 @@ export function legacyMilesTarget(params: TravelSearchParams | undefined): strin
  * The Travel page's URL for a view: map, tab, the year when given, `who` last. It IS `placesHref`, which the map switch and
  * the member chips already call, so the tabs, the switch and the chips cannot disagree about the URL.
  */
-export function travelHref(view: { map: PlaceMapView; tab: TripTab; who?: number | null; year?: number }): string {
+export function travelHref(view: { map: PlaceMapView; tab: TripTab; who?: number | null; year?: number | null }): string {
   return placesHref(view);
 }
 
@@ -150,6 +160,63 @@ export function itemsForWho<T extends { memberIds: readonly number[] }>(items: r
   const out: T[] = [];
   for (const t of items) if (who === null || t.memberIds.includes(who)) out.push(t);
   return out;
+}
+
+// ─── The year filter (TR1j) ──────────────────────────────────────────────────────────────────
+
+/** What the year filter reads of an item: its period, as the 'YYYY-MM-DD' text the API answers. */
+export interface YearPeriodKey {
+  periodStart: string | null;
+  periodEnd: string | null;
+}
+
+/**
+ * Whether an item's period touches the calendar year `year` (TR1j D3): it is dated at both ends, it starts on or before
+ * 31 December and it ends on or after 1 January. Both bounds are inclusive, so a trip ending on New Year's Day is in that
+ * year and a Dec-Jan trip is in BOTH years. This is the OVERLAP rule, deliberately not the roll-up's start-year rule
+ * (an item counts in the roll-up of the year it starts); the page shows both and the roll-up's footnote says which is
+ * which. A period with a null end is undated (the contract nulls the two together, so a half-null period is never
+ * expected, and is not guessed at). 'YYYY-MM-DD' text compares as the calendar does, so no `Date` and no clock.
+ */
+export function itemOverlapsYear(item: YearPeriodKey, year: number): boolean {
+  if (item.periodStart === null || item.periodEnd === null) return false;
+  return item.periodStart <= `${year}-12-31` && item.periodEnd >= `${year}-01-01`;
+}
+
+/**
+ * The items of a year, in their given order (TR1j D3, D5): a copy of every item, undated ones included, for All years
+ * (`null`); otherwise only the items `itemOverlapsYear` keeps. Never reorders and never mutates, so `groupForTab`'s order
+ * is untouched whichever way round it and `itemsForWho` are applied.
+ */
+export function itemsForYear<T extends YearPeriodKey>(items: readonly T[], year: number | null): T[] {
+  if (year === null) return [...items];
+  return items.filter((t) => itemOverlapsYear(t, year));
+}
+
+/**
+ * The years the Year select offers (TR1j D4): every calendar year in 2000..2100 that an item's period touches, plus the
+ * chosen year, newest first, each once. The items are the OPEN tab's after the `who` focus, because that is the one list
+ * the page loads and a year only another member travelled in would be a dead choice; a year only the other tab has is
+ * therefore not offered. An undated item adds nothing. The chosen year is always offered, even with nothing in it,
+ * so a bookmarked empty year still shows where you are. Years are read from the first four characters of the
+ * 'YYYY-MM-DD' text and clamped to 2000..2100 before the loop, so a period ending past 2100 cannot run away.
+ */
+export function yearChoices(items: readonly YearPeriodKey[], chosen: number | null): number[] {
+  const years = new Set<number>();
+  if (chosen !== null) years.add(chosen);
+  for (const t of items) {
+    if (t.periodStart === null || t.periodEnd === null) continue;
+    const from = Math.max(TRIP_YEAR_MIN, Number(t.periodStart.slice(0, 4)));
+    const to = Math.min(TRIP_YEAR_MAX, Number(t.periodEnd.slice(0, 4)));
+    if (!Number.isInteger(from) || !Number.isInteger(to)) continue;
+    for (let y = from; y <= to; y++) years.add(y);
+  }
+  return [...years].sort((a, b) => b - a);
+}
+
+/** The one sentence of a chosen year with nothing in the open tab (TR1j D8). The year is a resolved number, never null. */
+export function yearEmptySentence(tab: TripTab, year: number): string {
+  return tab === 'upcoming' ? `No upcoming items in ${year}.` : `No past items in ${year}.`;
 }
 
 /** Whether a row draws its money block (Q3): only with a budget, a planned line or a linked charge. */

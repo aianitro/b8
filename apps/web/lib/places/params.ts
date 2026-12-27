@@ -47,10 +47,13 @@ export function resolveWho(params: PlacesSearchParams | undefined, memberIds: re
  * redirect there). The bucket lists are gone with the visited checklist (D3), so `bucket` is accepted for the old callers
  * and not written into the URL: the Travel page ignores it. The Travel tab and the roll-up year ride along when given,
  * in the order map, tab, year, who.
+ *
+ * TR1j: the year is also the lists' filter, and `null` is All years, which writes no `year` at all (an integer is the
+ * only thing written, so `null`, `NaN` or `undefined` can never become `year=null` in a link).
  */
-export function placesHref(view: { map: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'past'; year?: number }): string {
+export function placesHref(view: { map: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'past'; year?: number | null }): string {
   let href = `/travel?map=${view.map}`;
   if (view.tab !== undefined) href += `&tab=${view.tab}`;
-  if (typeof view.year === 'number') href += `&year=${view.year}`;
+  if (typeof view.year === 'number' && Number.isInteger(view.year)) href += `&year=${view.year}`;
   return typeof view.who === 'number' && Number.isInteger(view.who) && view.who > 0 ? `${href}&who=${view.who}` : href;
 }

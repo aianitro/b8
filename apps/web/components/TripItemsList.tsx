@@ -14,13 +14,17 @@
 // what a listed row says. Colour only, as on the map; the chips under the map pair each colour with a name, and the
 // dot carries the name as its accessible label. Long names and long place lists wrap inside the card (`min-w-0`,
 // `break-words`), so nothing pushes a 390 px page sideways.
+//
+// TR1j (SPEC.md D8): with a year chosen and nothing left in the tab, the list area is the one sentence naming the year
+// ("No past items in 2031."), never the All-years sentences, which would read as if the tab were empty in every year.
+// The page only draws this list when the list LOADED; a failed load is its own red sentence, never "nothing in 2031".
 
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
 import type { TripSummary, TripTab } from '@b8/contracts/trips';
-import { showsMoney, type TravelListGroups } from '@/lib/travel/travelPage';
+import { showsMoney, yearEmptySentence, type TravelListGroups } from '@/lib/travel/travelPage';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
 
@@ -75,13 +79,16 @@ function Row({ t, members }: { t: TripSummary; members: ReadonlyMap<number, List
   );
 }
 
-export default function TripItemsList({ groups, tab, members }: {
+export default function TripItemsList({ groups, tab, members, year = null }: {
   groups: TravelListGroups<TripSummary>;
   tab: TripTab;
   members: readonly ListMember[];
+  /** The year the groups were filtered to, or `null` (and omitted) for All years. Only the empty sentence reads it. */
+  year?: number | null;
 }) {
   const byId = new Map(members.map((m) => [m.id, m]));
   if (groups.dated.length === 0 && groups.undated.length === 0) {
+    if (year !== null) return <p className="text-sm text-gray-400">{yearEmptySentence(tab, year)}</p>;
     return <p className="text-sm text-gray-400">{tab === 'upcoming' ? 'Nothing upcoming. Add a trip to start planning.' : 'Nothing in the past yet.'}</p>;
   }
   return (
