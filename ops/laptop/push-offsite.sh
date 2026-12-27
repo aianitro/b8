@@ -78,15 +78,20 @@ if ! rclone listremotes 2>/dev/null | grep -q "^${REMOTE}:$"; then
 fi
 
 # --include with an explicit --exclude of everything else: rclone's filter rules are first-match, so
-# this cannot be widened by a filename. `--no-traverse` keeps it from listing the whole remote when
-# there are only a handful of new files to consider.
+# this cannot be widened by a filename.
+#
+# DO NOT ADD `--no-traverse`. It reads like the thrifty choice and is the expensive one here: rclone
+# then asks B2 about every LOCAL file with its own HEAD, each a Class B call. Measured 2026-12-27:
+# one per file held, every hour, which came within a few percent of the free daily cap and set off
+# Backblaze's 75% warning. Listing the bucket instead is a single Class C call per thousand objects.
+#
 # The output goes to a file and the status is read straight from rclone. Writing this as a pipe into
 # `grep -c` put grep's status in `$?` instead — and `grep -c` exits 1 when the count is zero, so the
 # ordinary case of "nothing new to upload" would have been logged as a failed upload every hour.
 out=$(mktemp -t b8offsite)
 rclone copy "$LOCAL_DIR" "$REMOTE:$REMOTE_PATH" \
   --filter '+ *.dump.age' --filter '+ *.env.age' --filter '+ *.sql.age' --filter '- *' \
-  --no-traverse --transfers 2 --retries 3 --low-level-retries 5 \
+  --transfers 2 --retries 3 --low-level-retries 5 \
   --stats 0 -v >"$out" 2>&1
 rc=$?
 # `: Copied` rather than `Copied (new)`: rclone also reports `Copied (replaced existing)`, and both
@@ -124,6 +129,8 @@ rm -f "$out"
 # This is the same reasoning as the server's restore rehearsal. An offsite copy nobody has ever read
 # back is a directory of files that merely look like backups.
 remote_list=$(rclone lsf "$REMOTE:$REMOTE_PATH" --filter '+ *.dump.age' --filter '+ *.env.age' --filter '+ *.sql.age' --filter '- *' 2>/dev/null)
+list_rc=$?
+last=$(cat "$MARKER" 2>/dev/null || echo '')
 
 # ─── THE DAILY NAMING PATTERN ONLY, NEVER A BARE `*.age` GLOB ──────────────────────────────────
 #
@@ -144,6 +151,22 @@ newest=$(echo "$remote_list" | grep -E "$DAILY" | sort | tail -1)
 # A local dump still missing offsite after six hours means six hourly attempts have not got it there,
 # which is a real state worth a notification; anything younger is a blip mid-retry.
 base=$(ls -1 "$LOCAL_DIR" 2>/dev/null | grep -E "$DAILY" | sort | tail -1)
+
+# A LISTING THAT FAILED IS NOT AN EMPTY BUCKET. With the laptop offline the list comes back blank, and
+# reading that as "missing" raised this alarm over a dump already uploaded and verified. So when the
+# bucket cannot be read, the marker answers instead: it names the last file fetched back from there.
+# A dump the marker does not vouch for still alarms. A laptop that stays offline is pull-backups.sh's
+# to report: it raises its own alarm when nothing new has arrived for two days.
+if [ "$list_rc" -ne 0 ]; then
+  log "could not list $REMOTE:$REMOTE_PATH (rclone exit $list_rc)"
+  if [ -n "$base" ] && [ "$last" != "$REMOTE:$REMOTE_PATH $base" ] \
+     && [ -z "$(find "$LOCAL_DIR/$base" -mmin -360 2>/dev/null)" ]; then
+    log "ALARM: $base is over six hours old and cannot be confirmed offsite"
+    notify "Backups are not confirmed in the offsite copy"
+  fi
+  exit 0
+fi
+
 if [ -n "$base" ]; then
   if ! echo "$remote_list" | grep -qxF "$base"; then
     if [ -z "$(find "$LOCAL_DIR/$base" -mmin -360 2>/dev/null)" ]; then
@@ -163,7 +186,6 @@ fi
 # a different provider the newest object has the SAME name, so the marker matched and the brand-new
 # offsite copy would have been accepted without ever being read back. A verification record has to
 # say what it verified AND where, or it silently vouches for somewhere else.
-last=$(cat "$MARKER" 2>/dev/null || echo '')
 if [ "$last" = "$REMOTE:$REMOTE_PATH $newest" ]; then exit 0; fi
 
 if [ ! -f "$AGE_KEY" ]; then
