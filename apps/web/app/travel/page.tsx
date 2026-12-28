@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 // group at the bottom of Past, the year roll-up beside the Travel budget, an Add control, the button to Nights & Miles, and beside it the fare watch icon.
 // There is no visited checklist any more (D3): a past visit is a past item, opened and edited like any trip.
 //
-// THE URL (Q1). `tab` upcoming|past|all, `map` world|us, `who` a member id, `year` 2000 to 2100, each resolved by
+// THE URL (Q1). `tab` upcoming|ongoing|past|all, `map` world|us, `who` a member id, `year` 2000 to 2100, each resolved by
 // `lib/travel/travelPage.ts` with a default for anything else; `bucket` is ignored.
 //
 // THE YEAR (TR1j, plan/tasks/TR1j-travel-year-filter/SPEC.md). `year` is one shared year: it filters the open list to the
@@ -51,7 +51,7 @@ import { fareServerFacts } from '@/lib/fareWatch';
 import type { FareSettingsResponse } from '@b8/contracts/fares';
 import type { TripListResponse, TripRollupResponse } from '@b8/contracts/trips';
 import {
-  groupForTab, itemsForWho, itemsForYear, legacyMilesTarget, resolveTravelParams, resolveTravelWho, yearChoices, type TravelSearchParams,
+  groupForTab, itemsForTab, itemsForWho, itemsForYear, legacyMilesTarget, listViewFor, resolveTravelParams, resolveTravelWho, yearChoices, type TravelSearchParams,
 } from '@/lib/travel/travelPage';
 import { travelMembers, travelVisits } from '@/lib/travel/travelMap';
 import PlacesMap from '@/components/PlacesMap';
@@ -82,10 +82,9 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   const view = resolveTravelParams(params, today);
   const [mapData, list, roll, fares] = await Promise.all([
     loadTravelPageMap().catch((err: unknown): TravelPageMap | null => { logFailure('travel map load failed', err); return null; }),
-    (view.tab === 'all'
-      // All: both lists, Upcoming first; `groupForTab('all')` splits them again by each item's own tab.
-      ? Promise.all([listTrips(viewer, 'upcoming'), listTrips(viewer, 'past')]).then(([u, p]): TripListResponse => ({ ...u, trips: [...u.trips, ...p.trips] }))
-      : listTrips(viewer, view.tab)).catch((err: unknown): TripListResponse | null => { logFailure('travel list load failed', err); return null; }),
+    // Both lists, Upcoming first, whatever the tab (owner 2026-12-28): the Year select offers every year, a year other
+    // than the current one lists everything in it, and Ongoing is cut from Upcoming. `itemsForTab` picks the tab's rows.
+    Promise.all([listTrips(viewer, 'upcoming'), listTrips(viewer, 'past')]).then(([u, p]): TripListResponse => ({ ...u, trips: [...u.trips, ...p.trips] })).catch((err: unknown): TripListResponse | null => { logFailure('travel list load failed', err); return null; }),
     // All years draws no roll-up, so it is not loaded either (TR1j D10): no call, rather than a call whose answer is dropped.
     view.year === null
       ? null
@@ -98,6 +97,10 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   // `who` first, then the year (TR1j D5): the two are independent filters that never reorder, so the order does not
   // change the rows; it matters only for the select, whose years are the focused person's (D4).
   const forWho = list === null ? null : itemsForWho(list.trips, who);
+  const forYear = forWho === null ? null : itemsForYear(forWho, view.year);
+  // The switch per year (owner 2026-12-28): drawn for the current year and All years, with Ongoing only when something
+  // is under way; any other year has no switch and lists all of it. `view.tab` stays in every link so the tab comes back.
+  const listView = listViewFor(view.tab, view.year, forYear ?? [], today);
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
       {/* The header, laid out as /transactions' (owner 2026-12-27): the title on the left, and on its line, in the
@@ -127,13 +130,13 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
         </>
       )}
       <TripItemAddControl members={listMembers} today={today}>
-        <TripsTabs tab={view.tab} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />
+        <TripsTabs tab={listView.tabs === null ? view.tab : listView.tab} tabs={listView.tabs} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />
       </TripItemAddControl>
       {roll !== null ? <TripRollup r={roll} tab={view.tab} map={view.map} who={who} /> : null}
-      {forWho === null ? (
+      {forYear === null ? (
         <p data-list-error="" className="mb-4 text-red-500 text-sm">The list could not be loaded. Reload the page to try again.</p>
       ) : (
-        <TripItemsList groups={groupForTab(view.tab, itemsForYear(forWho, view.year))} tab={view.tab} members={listMembers} year={view.year} />
+        <TripItemsList groups={groupForTab(listView.tab, itemsForTab(listView.tab, forYear, today))} tab={listView.tab} members={listMembers} year={view.year} />
       )}
     </div>
   );

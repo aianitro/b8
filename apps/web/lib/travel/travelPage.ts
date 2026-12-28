@@ -27,8 +27,12 @@ import { tripHasEnded } from '@b8/contracts/placePlans';
 import { tripIsPast } from '@b8/contracts/travel';
 import { placesHref, resolveWho } from '@/lib/places/params';
 
-/** The Travel page's list tab: one of the item tabs, or `all` (both lists, Upcoming first then Past). */
-export type TravelTab = TripTab | 'all';
+/**
+ * The Travel page's list tab: one of the item tabs, `all` (both lists, Upcoming first then Past), or `ongoing` (owner
+ * 2026-12-28: the Upcoming items whose dates include today, see `itemIsOngoing`). `ongoing` is a page-level view only:
+ * the contract's TripTab and the API never see it.
+ */
+export type TravelTab = TripTab | 'all' | 'ongoing';
 
 export type TravelSearchParams = Record<string, string | string[] | undefined>;
 
@@ -72,7 +76,7 @@ export function resolveTravelYear(raw: string | undefined): number | null {
  */
 export function resolveTravelParams(params: TravelSearchParams | undefined, _today: string): TravelView {
   const asked0 = single(params, 'tab');
-  const tab: TravelTab = asked0 === 'past' || asked0 === 'all' ? asked0 : 'upcoming';
+  const tab: TravelTab = asked0 === 'past' || asked0 === 'all' || asked0 === 'ongoing' ? asked0 : 'upcoming';
   const asked = single(params, 'map');
   const map = PLACE_MAP_VIEWS.find((v) => v === asked) ?? 'world';
   return { tab, map, year: resolveTravelYear(single(params, 'year')) };
@@ -148,7 +152,7 @@ export interface TravelListGroups<T> {
  * re-ordered by `comparePastItems` and split into the dated rows and the undated group. Never drops a row.
  */
 export function groupForTab<T extends PastOrderKey & { tab?: TripTab }>(tab: TravelTab, items: readonly T[]): TravelListGroups<T> {
-  if (tab === 'upcoming') return { dated: [...items], undated: [] };
+  if (tab === 'upcoming' || tab === 'ongoing') return { dated: [...items], undated: [] };
   if (tab === 'all') {
     // All: the Upcoming rows in their API order, then the Past rows in the Past order, undated last.
     const past = groupForTab('past', items.filter((t) => t.tab === 'past'));
@@ -204,9 +208,9 @@ export function itemsForYear<T extends YearPeriodKey>(items: readonly T[], year:
 
 /**
  * The years the Year select offers (TR1j D4): every calendar year in 2000..2100 that an item's period touches, plus the
- * chosen year, newest first, each once. The items are the OPEN tab's after the `who` focus, because that is the one list
- * the page loads and a year only another member travelled in would be a dead choice; a year only the other tab has is
- * therefore not offered. An undated item adds nothing. The chosen year is always offered, even with nothing in it,
+ * chosen year, newest first, each once. The items are both tabs' after the `who` focus (owner 2026-12-28: a past or
+ * future year has no switch, so every year must be reachable from any tab); a year only another member travelled in
+ * would be a dead choice and is not offered. An undated item adds nothing. The chosen year is always offered, even with nothing in it,
  * so a bookmarked empty year still shows where you are. Years are read from the first four characters of the
  * 'YYYY-MM-DD' text and clamped to 2000..2100 before the loop, so a period ending past 2100 cannot run away.
  */
@@ -226,7 +230,55 @@ export function yearChoices(items: readonly YearPeriodKey[], chosen: number | nu
 /** The one sentence of a chosen year with nothing in the open tab (TR1j D8). The year is a resolved number, never null. */
 export function yearEmptySentence(tab: TravelTab, year: number): string {
   if (tab === 'all') return `Nothing in ${year}.`;
+  if (tab === 'ongoing') return `Nothing ongoing in ${year}.`;
   return tab === 'upcoming' ? `No upcoming items in ${year}.` : `No past items in ${year}.`;
+}
+
+// ─── The switch per year, and Ongoing (owner 2026-12-28) ─────────────────────────────────────
+
+/** What `itemIsOngoing` reads of an item. */
+export interface OngoingKey {
+  periodStart: string | null;
+  periodEnd: string | null;
+  precision: string | null;
+  tab?: TripTab;
+}
+
+/**
+ * Whether an item is under way on `today` ('YYYY-MM-DD', Postgres's CURRENT_DATE): it is on Upcoming (not marked went,
+ * no pending "Did you go?"), dated by day or month, and its period includes today, both ends inclusive. A year-only item
+ * is never ongoing, or it would be ongoing all year.
+ */
+export function itemIsOngoing(item: OngoingKey, today: string): boolean {
+  if (item.tab !== undefined && item.tab !== 'upcoming') return false;
+  if (item.precision === null || item.precision === 'year' || item.periodStart === null || item.periodEnd === null) return false;
+  return item.periodStart <= today && today <= item.periodEnd;
+}
+
+/** What the page draws for a URL's tab: the list's tab, and which tabs the switch offers (`null`: no switch at all). */
+export interface TravelListView {
+  tab: TravelTab;
+  tabs: TravelTab[] | null;
+}
+
+/**
+ * The list view of a year (owner 2026-12-28). The current year and All years draw the switch: Upcoming, Ongoing (only
+ * when one of `items` is ongoing), Past and All; asked for Ongoing with nothing ongoing, the list is Upcoming. Any other
+ * year draws no switch and lists everything in it (`all`): a past year is all past, a future one all upcoming. `items`
+ * are the year's items after the `who` focus; `today` is CURRENT_DATE, so the current year is read from it, not a clock.
+ */
+export function listViewFor<T extends OngoingKey>(asked: TravelTab, year: number | null, items: readonly T[], today: string): TravelListView {
+  if (year !== null && year !== Number(today.slice(0, 4))) return { tab: 'all', tabs: null };
+  const ongoing = items.some((t) => itemIsOngoing(t, today));
+  const tabs: TravelTab[] = ongoing ? ['upcoming', 'ongoing', 'past', 'all'] : ['upcoming', 'past', 'all'];
+  return { tab: asked === 'ongoing' && !ongoing ? 'upcoming' : asked, tabs };
+}
+
+/** The items of a list tab, order kept: Upcoming or Past by the item's own tab, Ongoing by `itemIsOngoing`, All every one. */
+export function itemsForTab<T extends OngoingKey>(tab: TravelTab, items: readonly T[], today: string): T[] {
+  if (tab === 'all') return [...items];
+  if (tab === 'ongoing') return items.filter((t) => itemIsOngoing(t, today));
+  return items.filter((t) => t.tab === tab);
 }
 
 /** Whether a row draws its money block (Q3): only with a budget, a planned line or a linked charge. */

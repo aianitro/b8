@@ -101,11 +101,12 @@ describe('trips UI', () => {
   });
 
   it('T1A-UI2: /trips reads its tab from searchParams with Upcoming the default, renders both tabs, and takes today from Postgres', () => {
-    // TV1b: the list is /travel's; its tab is resolved by lib/travel/travelPage.ts, Upcoming unless exactly `past` or `all`.
+    // TV1b: the list is /travel's; its tab is resolved by lib/travel/travelPage.ts, Upcoming unless exactly `past`, `all`
+    // or (owner 2026-12-28) `ongoing`.
     const page = read('app/travel/page.tsx');
     expect(page).toMatch(/await searchParams/);
     expect(page).toContain('const view = resolveTravelParams(params, today);');
-    expect(read('lib/travel/travelPage.ts')).toContain(`const tab: TravelTab = asked0 === 'past' || asked0 === 'all' ? asked0 : 'upcoming';`);
+    expect(read('lib/travel/travelPage.ts')).toContain(`const tab: TravelTab = asked0 === 'past' || asked0 === 'all' || asked0 === 'ongoing' ? asked0 : 'upcoming';`);
     expect(page).toContain('CURRENT_DATE');
     const code = page.replace(/\/\/[^\n]*/g, '');
     expect(code).not.toMatch(/new Date|Date\.now/);

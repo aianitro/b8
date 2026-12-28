@@ -51,7 +51,7 @@ export function resolveWho(params: PlacesSearchParams | undefined, memberIds: re
  * TR1j: the year is also the lists' filter, and `null` is All years, which writes no `year` at all (an integer is the
  * only thing written, so `null`, `NaN` or `undefined` can never become `year=null` in a link).
  */
-export function placesHref(view: { map: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'past' | 'all'; year?: number | null }): string {
+export function placesHref(view: { map: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'ongoing' | 'past' | 'all'; year?: number | null }): string {
   let href = `/travel?map=${view.map}`;
   if (view.tab !== undefined) href += `&tab=${view.tab}`;
   if (typeof view.year === 'number' && Number.isInteger(view.year)) href += `&year=${view.year}`;

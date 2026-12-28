@@ -13,16 +13,21 @@
 //
 // Owner 2026-12-27: a third tab, All (both lists), and a slimmer control: 2 px track, short text-xs pills on desktop.
 // Owner 2026-12-28: the Year select comes first, the three tabs after it.
+// Owner 2026-12-28, later: `tabs` says which tabs to draw (`listViewFor`): Ongoing joins them only when something is
+// under way, and `null` (a year other than the current one) draws the Year select alone, no switch.
 
 import Link from 'next/link';
 import type { PlaceMapView } from '@b8/contracts/places';
 import { travelHref, type TravelTab } from '@/lib/travel/travelPage';
 import TravelYearSelect from './TravelYearSelect';
 
-const LABEL: Record<TravelTab, string> = { upcoming: 'Upcoming', past: 'Past', all: 'All' };
+const LABEL: Record<TravelTab, string> = { upcoming: 'Upcoming', ongoing: 'Ongoing', past: 'Past', all: 'All' };
+const DEFAULT_TABS: readonly TravelTab[] = ['upcoming', 'past', 'all'];
 
-export default function TripsTabs({ tab, year, map, who = null, years }: {
+export default function TripsTabs({ tab, tabs: shown = DEFAULT_TABS, year, map, who = null, years }: {
   tab: TravelTab;
+  /** The tabs to draw, in order; `null` draws no switch (the Year select alone). Omitted: Upcoming, Past, All. */
+  tabs?: readonly TravelTab[] | null;
   /** The chosen year, or `null` for All years. */
   year: number | null;
   map?: PlaceMapView;
@@ -33,9 +38,9 @@ export default function TripsTabs({ tab, year, map, who = null, years }: {
   const href = (t: TravelTab) => (map === undefined
     ? (year === null ? `/travel?tab=${t}` : `/travel?tab=${t}&year=${year}`)
     : travelHref({ map, tab: t, year, who }));
-  const tabs = (
+  const tabs = shown === null ? null : (
     <nav aria-label="Travel items" className="inline-flex rounded-lg bg-gray-100 p-0.5">
-      {(['upcoming', 'past', 'all'] as const).map((t) => (
+      {shown.map((t) => (
         <Link key={t} href={href(t)} data-tab={t} aria-current={t === tab ? 'page' : undefined}
           className={`flex min-h-11 sm:min-h-7 items-center justify-center rounded-md px-3 sm:px-2.5 text-sm sm:text-xs font-medium transition-colors ${t === tab ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}>
           {LABEL[t]}
@@ -44,6 +49,7 @@ export default function TripsTabs({ tab, year, map, who = null, years }: {
     </nav>
   );
   if (years === undefined) return tabs;
+  // Without a switch the select's links still carry the URL's tab, so the current year opens on it again.
   const at = map ?? 'world';
   const options = [null, ...years].map((y) => ({ year: y, href: travelHref({ map: at, tab, year: y, who }) }));
   return (
