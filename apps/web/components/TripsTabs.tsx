@@ -12,6 +12,7 @@
 // tabs alone, exactly as before. The row wraps rather than overflowing a 390 px screen.
 //
 // Owner 2026-12-27: a third tab, All (both lists), and a slimmer control: 2 px track, short text-xs pills on desktop.
+// Owner 2026-12-28: the Year select comes first, the three tabs after it.
 
 import Link from 'next/link';
 import type { PlaceMapView } from '@b8/contracts/places';
@@ -47,9 +48,9 @@ export default function TripsTabs({ tab, year, map, who = null, years }: {
   const options = [null, ...years].map((y) => ({ year: y, href: travelHref({ map: at, tab, year: y, who }) }));
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      {tabs}
       {/* Keyed by the year so the uncommitted choice of an old page never outlives the navigation it started. */}
       <TravelYearSelect key={year ?? 'all'} year={year} options={options} />
+      {tabs}
     </div>
   );
 }
