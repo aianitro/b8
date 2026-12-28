@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 // Travel (TV1b) — /travel: the one Travel page (plan/tasks/TV1-travel-unify/SPEC-TV1b.md, owner decisions D1, D3, D8, D13).
 // On top the Places map, fed by the travel items; below it the tabs Upcoming and Past listing those items, a "Date unknown"
-// group at the bottom of Past, the year roll-up beside the Travel budget, an Add control, and the button to Nights & Miles.
+// group at the bottom of Past, the year roll-up beside the Travel budget, an Add control, the button to Nights & Miles, and beside it the fare watch icon.
 // There is no visited checklist any more (D3): a past visit is a past item, opened and edited like any trip.
 //
 // THE URL (Q1). `tab` upcoming|past, `map` world|us, `who` a member id, `year` 2000 to 2100, each resolved by
@@ -60,7 +60,7 @@ import TripsTabs from '@/components/TripsTabs';
 import TripRollup from '@/components/TripRollup';
 import TripItemsList from '@/components/TripItemsList';
 import TripItemAddControl from '@/components/TripItemAddControl';
-import FareHomeAirports from '@/components/FareHomeAirports';
+import FareHomeAirports, { FareWatchButton } from '@/components/FareHomeAirports';
 
 type PageProps = { searchParams?: Promise<TravelSearchParams> };
 
@@ -96,15 +96,22 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   const forWho = list === null ? null : itemsForWho(list.trips, who);
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold text-gray-900">Travel</h1>
-          <p className="text-xs text-gray-400 mt-1">Where you have been and where you are going, with what each trip costs.</p>
-        </div>
+      {/* The header: a grid so the fare watch icon is the top-right corner at every width (owner 2026-12-27). On a phone
+          the icon shares the title's row and Nights & Miles takes its own row under the subtitle; from sm up both sit
+          on the right of the title, Nights & Miles first. */}
+      <div className="mb-4 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <h1 className="col-start-1 row-start-1 text-2xl font-semibold text-gray-900">Travel</h1>
+        <p className="col-span-2 col-start-1 row-start-2 mt-1 text-xs text-gray-400 sm:col-span-1">Where you have been and where you are going, with what each trip costs.</p>
         <Link href="/travel/miles" data-miles-link=""
-          className="flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-700 sm:min-h-0 sm:py-2">
+          className="col-span-2 col-start-1 row-start-3 mt-3 flex min-h-11 items-center gap-1 justify-self-start rounded-lg border border-slate-200 px-3 text-sm text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-700 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:min-h-0 sm:py-2">
           Nights &amp; Miles ›
         </Link>
+        {/* The fare watch (home airports, this month's searches) behind an icon in the corner (owner 2026-12-27). */}
+        {fares !== null ? (
+          <div className="col-start-2 row-start-1 sm:col-start-3 sm:row-span-2">
+            <FareWatchButton><FareHomeAirports settings={fares} /></FareWatchButton>
+          </div>
+        ) : null}
       </div>
       {mapData === null ? (
         <p data-map-error="" className="mb-4 text-red-500 text-sm">Travel could not be loaded. Reload the page to try again.</p>
@@ -124,7 +131,6 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
       ) : (
         <TripItemsList groups={groupForTab(view.tab, itemsForYear(forWho, view.year))} tab={view.tab} members={listMembers} year={view.year} />
       )}
-      {fares !== null ? <div className="mt-8"><FareHomeAirports settings={fares} /></div> : null}
     </div>
   );
 }
