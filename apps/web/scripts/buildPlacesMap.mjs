@@ -227,6 +227,30 @@ function lonLatBox(geometry) {
 const EXTENT_SLACK = 1;
 
 /**
+ * Overseas pieces that the 1:110m atlas draws INSIDE a catalog country's feature, as [lon, lat] boxes
+ * to leave out of that country's extent. Without this, 1:110m France includes French Guiana, its box
+ * spans the Atlantic, and the 1:50m French Guiana stays in France's outline: anyone with France
+ * ticked got French Guiana filled too (owner 2026-12-28). Left out of the extent, the 1:50m piece
+ * lies outside it and is drawn as unkeyed otherLand, like Réunion and the Antilles.
+ */
+const EXTENT_EXCLUDE = {
+  FR: [[-55, 1, -51, 6.5]], // French Guiana
+};
+
+/** A 1:110m feature's geometry without the polygons that lie wholly inside one of `boxes`. */
+function withoutBoxes(geometry, boxes) {
+  if (!boxes) return geometry;
+  const inside = (poly) => {
+    const b = lonLatBox({ type: 'Polygon', coordinates: poly });
+    return b && boxes.some(([x0, y0, x1, y1]) => b[0] >= x0 && b[1] >= y0 && b[2] <= x1 && b[3] <= y1);
+  };
+  const polys = polygonsOf(geometry);
+  const kept = polys.filter((p) => !inside(p));
+  if (kept.length === polys.length) fail(`EXTENT_EXCLUDE box matched no 1:110m polygon`);
+  return { type: 'MultiPolygon', coordinates: kept };
+}
+
+/**
  * A 1:50m country split into the polygons that touch its 1:110m extent (padded by `EXTENT_SLACK`) and
  * those that lie wholly outside it. A `null` extent (antimeridian) keeps everything.
  */
@@ -323,7 +347,10 @@ function worldMap() {
   // country's box being about where it was: a swapped latitude and longitude must still land outside
   // France's. A country 1:110m does not draw keeps every piece. See `splitByExtent`.
   const extent110 = new Map();
-  for (const f of feature(topo110, topo110.objects.countries).features) if (f.id !== undefined && !extent110.has(f.id)) extent110.set(f.id, lonLatBox(f.geometry));
+  const excludeById = new Map(Object.entries(EXTENT_EXCLUDE).map(([code, boxes]) => [ISO_NUMERIC[code], boxes]));
+  for (const f of feature(topo110, topo110.objects.countries).features) {
+    if (f.id !== undefined && !extent110.has(f.id)) extent110.set(f.id, lonLatBox(withoutBoxes(f.geometry, excludeById.get(f.id))));
+  }
   const detached = [];
   for (const [id, f] of byId) {
     const box = extent110.get(id);

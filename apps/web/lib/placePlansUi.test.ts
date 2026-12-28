@@ -93,9 +93,10 @@ const BEFORE: Record<string, string> = {
   // hashes the render without the layer and the path data against the tree before PL3.
   // World re-pinned again for PL3a (2026-12-26): nine new country outlines; PL3-W1 strips exactly those
   // nine elements and still matches the tree before PL3.
-  'world null': '5fe010c921279eb603b5d6f0b02abeb127cf8fd047b97ea0ce1991d11d5af506',
+  'world null': '405e92d1286f671d84744518e01fe791904cdea8c99f21d687d479a6c1f6ad72',
+  // World null and 9 re-pinned 2026-12-28: French Guiana left France's outline for otherLand (EXTENT_EXCLUDE).
   // Re-pinned 2026-12-26: a focused map draws no filled country/state pin (its fill marks them).
-  'world 9': 'cbf6f9629dc6d980e5c90b087e453dc3abcb52ca7fc7621ad8d448915cae4a0d',
+  'world 9': '4651fb40b0d6c1ef499c44c227a69ba3b3b7eef25eeda514cc4ba8170e4385a9',
   'us null': 'e68a9875231cc05b3e5f93a4ac283c6e8fc16006c0fc1c5781f8d3b2c63c1b70',
   'us 9': 'd85bca28c15a08bb6819a0437e25e1c6629185714eb7bbfc67fffdcca03e2383',
 };
