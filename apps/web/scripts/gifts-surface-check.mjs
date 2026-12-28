@@ -2434,7 +2434,7 @@ try {
     }
     check('H28', bodies['/travel/miles?tab=trips'].includes('>Bookings<'), '/travel/miles?tab=trips lacks the Bookings tab label');
     const travel = bodies['/travel'];
-    check('H28', /<a[^>]*href="\/travel\/miles"[^>]*>Nights &amp; Miles/.test(travel), '/travel lacks the Nights & Miles button to /travel/miles');
+    check('H28', /<a[^>]*href="\/travel\/miles"[^>]*>(?:(?!<\/a>)[\s\S])*Nights &amp; Miles/.test(travel), '/travel lacks the Nights & Miles button to /travel/miles');
     check('H28', new RegExp(`data-pin="" data-member="${member}" data-kind="country" data-code="JP"`).test(travel), '/travel lacks the filled pin of the seeded item');
     pass('H28', `${stays.length} URLs answer 200 with no Location; /travel/miles?tab=trips shows Bookings; /travel links Nights & Miles and draws the seeded item's filled pin`);
   }

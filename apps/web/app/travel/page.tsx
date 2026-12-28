@@ -40,6 +40,7 @@ export const dynamic = 'force-dynamic';
 // tooltips and the chips are its client islands, unchanged from /places.
 
 import Link from 'next/link';
+import { Award } from 'lucide-react';
 import { redirect } from 'next/navigation';
 import db from '@/lib/db';
 import { pageViewer } from '@/lib/giftViewer';
@@ -96,22 +97,22 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   const forWho = list === null ? null : itemsForWho(list.trips, who);
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
-      {/* The header: a grid so the fare watch icon is the top-right corner at every width (owner 2026-12-27). On a phone
-          the icon shares the title's row and Nights & Miles takes its own row under the subtitle; from sm up both sit
-          on the right of the title, Nights & Miles first. */}
-      <div className="mb-4 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-        <h1 className="col-start-1 row-start-1 text-2xl font-semibold text-gray-900">Travel</h1>
-        <p className="col-span-2 col-start-1 row-start-2 mt-1 text-xs text-gray-400 sm:col-span-1">Where you have been and where you are going, with what each trip costs.</p>
-        <Link href="/travel/miles" data-miles-link=""
-          className="col-span-2 col-start-1 row-start-3 mt-3 flex min-h-11 items-center gap-1 justify-self-start rounded-lg border border-slate-200 px-3 text-sm text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-700 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:min-h-0 sm:py-2">
-          Nights &amp; Miles ›
-        </Link>
-        {/* The fare watch (home airports, this month's searches) behind an icon in the corner (owner 2026-12-27). */}
-        {fares !== null ? (
-          <div className="col-start-2 row-start-1 sm:col-start-3 sm:row-span-2">
-            <FareWatchButton><FareHomeAirports settings={fares} /></FareWatchButton>
-          </div>
-        ) : null}
+      {/* The header, laid out as /transactions' (owner 2026-12-27): the title on the left, and on its line, in the
+          top-right corner, Nights & Miles (icon, its word from sm up) then the fare watch icon. */}
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold text-gray-900">Travel</h1>
+          <p className="text-xs text-gray-400 mt-1">Where you have been and where you are going, with what each trip costs.</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link href="/travel/miles" data-miles-link="" aria-label="Nights & Miles" title="Nights & Miles"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 text-sm text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-700 sm:h-9 sm:min-h-0 sm:min-w-0">
+            <Award size={18} aria-hidden="true" className="shrink-0" />
+            <span className="hidden sm:inline">Nights &amp; Miles</span>
+          </Link>
+          {/* The fare watch (home airports, this month's searches) behind an icon in the corner (owner 2026-12-27). */}
+          {fares !== null ? <FareWatchButton><FareHomeAirports settings={fares} /></FareWatchButton> : null}
+        </div>
       </div>
       {mapData === null ? (
         <p data-map-error="" className="mb-4 text-red-500 text-sm">Travel could not be loaded. Reload the page to try again.</p>
