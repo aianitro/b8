@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 // group at the bottom of Past, the year roll-up beside the Travel budget, an Add control, the button to Nights & Miles, and beside it the fare watch icon.
 // There is no visited checklist any more (D3): a past visit is a past item, opened and edited like any trip.
 //
-// THE URL (Q1). `tab` upcoming|past, `map` world|us, `who` a member id, `year` 2000 to 2100, each resolved by
+// THE URL (Q1). `tab` upcoming|past|all, `map` world|us, `who` a member id, `year` 2000 to 2100, each resolved by
 // `lib/travel/travelPage.ts` with a default for anything else; `bucket` is ignored.
 //
 // THE YEAR (TR1j, plan/tasks/TR1j-travel-year-filter/SPEC.md). `year` is one shared year: it filters the open list to the
@@ -82,7 +82,10 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   const view = resolveTravelParams(params, today);
   const [mapData, list, roll, fares] = await Promise.all([
     loadTravelPageMap().catch((err: unknown): TravelPageMap | null => { logFailure('travel map load failed', err); return null; }),
-    listTrips(viewer, view.tab).catch((err: unknown): TripListResponse | null => { logFailure('travel list load failed', err); return null; }),
+    (view.tab === 'all'
+      // All: both lists, Upcoming first; `groupForTab('all')` splits them again by each item's own tab.
+      ? Promise.all([listTrips(viewer, 'upcoming'), listTrips(viewer, 'past')]).then(([u, p]): TripListResponse => ({ ...u, trips: [...u.trips, ...p.trips] }))
+      : listTrips(viewer, view.tab)).catch((err: unknown): TripListResponse | null => { logFailure('travel list load failed', err); return null; }),
     // All years draws no roll-up, so it is not loaded either (TR1j D10): no call, rather than a call whose answer is dropped.
     view.year === null
       ? null

@@ -101,18 +101,18 @@ describe('trips UI', () => {
   });
 
   it('T1A-UI2: /trips reads its tab from searchParams with Upcoming the default, renders both tabs, and takes today from Postgres', () => {
-    // TV1b: the list is /travel's; its tab is resolved by lib/travel/travelPage.ts, Upcoming unless exactly `past`.
+    // TV1b: the list is /travel's; its tab is resolved by lib/travel/travelPage.ts, Upcoming unless exactly `past` or `all`.
     const page = read('app/travel/page.tsx');
     expect(page).toMatch(/await searchParams/);
     expect(page).toContain('const view = resolveTravelParams(params, today);');
-    expect(read('lib/travel/travelPage.ts')).toContain(`const tab: TripTab = single(params, 'tab') === 'past' ? 'past' : 'upcoming';`);
+    expect(read('lib/travel/travelPage.ts')).toContain(`const tab: TravelTab = asked0 === 'past' || asked0 === 'all' ? asked0 : 'upcoming';`);
     expect(page).toContain('CURRENT_DATE');
     const code = page.replace(/\/\/[^\n]*/g, '');
     expect(code).not.toMatch(/new Date|Date\.now/);
     const tabs = renderToStaticMarkup(createElement(TripsTabs, { tab: 'upcoming', year: 2099 }));
     expect(tabs).toContain('href="/travel?tab=upcoming&amp;year=2099"');
     expect(tabs).toContain('href="/travel?tab=past&amp;year=2099"');
-    expect(textOf(tabs)).toBe('Upcoming Past');
+    expect(textOf(tabs)).toBe('Upcoming Past All');
     expect(tabs).toMatch(/data-tab="upcoming" aria-current="page"/);
   });
 

@@ -17,13 +17,13 @@
 // person; given only `r` and `tab` (the existing callers) they are the TV1b links, byte for byte.
 
 import Link from 'next/link';
-import type { TripRollupResponse, TripTab } from '@b8/contracts/trips';
+import type { TripRollupResponse } from '@b8/contracts/trips';
 import type { PlaceMapView } from '@b8/contracts/places';
 import { TRIP_YEAR_MAX, TRIP_YEAR_MIN } from '@b8/contracts/trips';
 import { formatMoney, isNegative } from '@/lib/domain/trips';
-import { ROLLUP_FOOTNOTE, rollupCountLabel, rollupYearHref, travelHref } from '@/lib/travel/travelPage';
+import { ROLLUP_FOOTNOTE, rollupCountLabel, rollupYearHref, travelHref, type TravelTab } from '@/lib/travel/travelPage';
 
-export default function TripRollup({ r, tab, map, who = null }: { r: TripRollupResponse; tab: TripTab; map?: PlaceMapView; who?: number | null }) {
+export default function TripRollup({ r, tab, map, who = null }: { r: TripRollupResponse; tab: TravelTab; map?: PlaceMapView; who?: number | null }) {
   const href = (y: number) => (map === undefined ? rollupYearHref(tab, y) : travelHref({ map, tab, year: y, who }));
   const gapText = r.gap === null || r.budget === null
     ? 'No Travel budget set'

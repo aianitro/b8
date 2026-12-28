@@ -23,8 +23,8 @@ import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
-import type { TripSummary, TripTab } from '@b8/contracts/trips';
-import { showsMoney, yearEmptySentence, type TravelListGroups } from '@/lib/travel/travelPage';
+import type { TripSummary } from '@b8/contracts/trips';
+import { showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
 
@@ -81,7 +81,7 @@ function Row({ t, members }: { t: TripSummary; members: ReadonlyMap<number, List
 
 export default function TripItemsList({ groups, tab, members, year = null }: {
   groups: TravelListGroups<TripSummary>;
-  tab: TripTab;
+  tab: TravelTab;
   members: readonly ListMember[];
   /** The year the groups were filtered to, or `null` (and omitted) for All years. Only the empty sentence reads it. */
   year?: number | null;
@@ -89,7 +89,7 @@ export default function TripItemsList({ groups, tab, members, year = null }: {
   const byId = new Map(members.map((m) => [m.id, m]));
   if (groups.dated.length === 0 && groups.undated.length === 0) {
     if (year !== null) return <p className="text-sm text-gray-400">{yearEmptySentence(tab, year)}</p>;
-    return <p className="text-sm text-gray-400">{tab === 'upcoming' ? 'Nothing upcoming. Add a trip to start planning.' : 'Nothing in the past yet.'}</p>;
+    return <p className="text-sm text-gray-400">{tab === 'upcoming' ? 'Nothing upcoming. Add a trip to start planning.' : tab === 'past' ? 'Nothing in the past yet.' : 'Nothing yet. Add a trip to start planning.'}</p>;
   }
   return (
     <div data-items={tab}>

@@ -24,7 +24,7 @@ const tab = (current: boolean) =>
 export function PlacesMapSwitch({ map, bucket, who = null, tab: openTab, year }: {
   map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null;
   /** TV1b: the Travel page's open tab and roll-up year, kept by the switch. TR1j: `null` is All years, written as no `year`. */
-  tab?: 'upcoming' | 'past'; year?: number | null;
+  tab?: 'upcoming' | 'past' | 'all'; year?: number | null;
 }) {
   return (
     <nav aria-label="Map" className="mb-3 inline-grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1">

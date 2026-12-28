@@ -32,7 +32,7 @@ export default function TravelYearSelect({ year, options }: { year: number | nul
         const href = e.currentTarget.selectedOptions[0]?.dataset.href;
         if (href !== undefined && href.startsWith('/travel?')) router.push(href, { scroll: false });
       }}
-      className="min-h-11 sm:min-h-10 shrink-0 rounded-lg border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10">
+      className="min-h-11 sm:min-h-8 shrink-0 rounded-lg border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10">
       {options.map((o) => (
         <option key={o.year ?? 'all'} value={o.year === null ? '' : String(o.year)} data-href={o.href}>
           {o.year === null ? 'All years' : o.year}

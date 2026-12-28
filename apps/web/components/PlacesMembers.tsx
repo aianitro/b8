@@ -35,7 +35,7 @@ interface ChipView {
   map: PlaceMapView;
   bucket: PlaceBucketKey;
   /** TV1b: the Travel page's open tab and roll-up year, kept by the chip's link. TR1j: `null` is All years, written as no `year`. */
-  tab?: 'upcoming' | 'past';
+  tab?: 'upcoming' | 'past' | 'all';
   year?: number | null;
   /** The focused member's id, already resolved by the page, or `null` for Everyone. */
   who: number | null;
@@ -98,7 +98,7 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
 }
 
 export default function PlacesMembers({ members, map = 'world', bucket = 'countries', who = null, tab, year }: {
-  members: PlaceMember[]; map?: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'past'; year?: number | null;
+  members: PlaceMember[]; map?: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'past' | 'all'; year?: number | null;
 }) {
   const [error, setError] = useState<string | null>(null);
   if (members.length === 0) {

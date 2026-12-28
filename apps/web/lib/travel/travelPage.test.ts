@@ -403,3 +403,18 @@ describe('the row money rule and the fare words', () => {
     for (const days of [-1, 0, 1, 2, 9, 400]) expect(fareAgeWords(days)).toBe(fareAgeText(days));
   });
 });
+
+describe('the All tab (owner 2026-12-27)', () => {
+  it('resolves tab=all and keeps anything else on Upcoming', async () => {
+    const { resolveTravelParams } = await import('./travelPage');
+    expect(resolveTravelParams({ tab: 'all' }, '2026-12-27').tab).toBe('all');
+    expect(resolveTravelParams({ tab: 'ALL' }, '2026-12-27').tab).toBe('upcoming');
+  });
+  it('groups Upcoming first in API order, then Past in the Past order, undated last', async () => {
+    const { groupForTab } = await import('./travelPage');
+    const it_ = (id: number, tab: 'upcoming' | 'past', s: string | null) => ({ id, tab, periodStart: s, periodEnd: s });
+    const g = groupForTab('all', [it_(1, 'upcoming', '2027-03-01'), it_(2, 'upcoming', '2027-05-01'), it_(3, 'past', '2020-01-01'), it_(4, 'past', null), it_(5, 'past', '2024-01-01')]);
+    expect(g.dated.map((t) => t.id)).toEqual([1, 2, 5, 3]);
+    expect(g.undated.map((t) => t.id)).toEqual([4]);
+  });
+});

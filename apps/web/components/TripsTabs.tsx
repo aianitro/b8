@@ -10,17 +10,18 @@
 // plus "All years" first, each option's destination built here by the same `travelHref` as the tabs, so the two can
 // never disagree. Without `years` (the existing callers, and the page when its list failed to load) the markup is the
 // tabs alone, exactly as before. The row wraps rather than overflowing a 390 px screen.
+//
+// Owner 2026-12-27: a third tab, All (both lists), and a slimmer control: 2 px track, short text-xs pills on desktop.
 
 import Link from 'next/link';
-import type { TripTab } from '@b8/contracts/trips';
 import type { PlaceMapView } from '@b8/contracts/places';
-import { travelHref } from '@/lib/travel/travelPage';
+import { travelHref, type TravelTab } from '@/lib/travel/travelPage';
 import TravelYearSelect from './TravelYearSelect';
 
-const LABEL: Record<TripTab, string> = { upcoming: 'Upcoming', past: 'Past' };
+const LABEL: Record<TravelTab, string> = { upcoming: 'Upcoming', past: 'Past', all: 'All' };
 
 export default function TripsTabs({ tab, year, map, who = null, years }: {
-  tab: TripTab;
+  tab: TravelTab;
   /** The chosen year, or `null` for All years. */
   year: number | null;
   map?: PlaceMapView;
@@ -28,14 +29,14 @@ export default function TripsTabs({ tab, year, map, who = null, years }: {
   /** The years the Year select offers (`yearChoices`), newest first; omitted, no select is drawn. */
   years?: readonly number[];
 }) {
-  const href = (t: TripTab) => (map === undefined
+  const href = (t: TravelTab) => (map === undefined
     ? (year === null ? `/travel?tab=${t}` : `/travel?tab=${t}&year=${year}`)
     : travelHref({ map, tab: t, year, who }));
   const tabs = (
-    <nav aria-label="Travel items" className="inline-grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1">
-      {(['upcoming', 'past'] as const).map((t) => (
+    <nav aria-label="Travel items" className="inline-flex rounded-lg bg-gray-100 p-0.5">
+      {(['upcoming', 'past', 'all'] as const).map((t) => (
         <Link key={t} href={href(t)} data-tab={t} aria-current={t === tab ? 'page' : undefined}
-          className={`flex min-h-11 sm:min-h-8 items-center justify-center rounded-md px-3 text-sm font-medium ${t === tab ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}>
+          className={`flex min-h-11 sm:min-h-7 items-center justify-center rounded-md px-3 sm:px-2.5 text-sm sm:text-xs font-medium transition-colors ${t === tab ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}>
           {LABEL[t]}
         </Link>
       ))}

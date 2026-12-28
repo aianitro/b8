@@ -27,11 +27,14 @@ import { tripHasEnded } from '@b8/contracts/placePlans';
 import { tripIsPast } from '@b8/contracts/travel';
 import { placesHref, resolveWho } from '@/lib/places/params';
 
+/** The Travel page's list tab: one of the item tabs, or `all` (both lists, Upcoming first then Past). */
+export type TravelTab = TripTab | 'all';
+
 export type TravelSearchParams = Record<string, string | string[] | undefined>;
 
 /** What `/travel`'s URL asks for, every value already resolved to a known one. */
 export interface TravelView {
-  tab: TripTab;
+  tab: TravelTab;
   map: PlaceMapView;
   /**
    * The year the lists are filtered to and the roll-up is drawn for, 2000 to 2100; `null` is All years (TR1j D1): both
@@ -68,7 +71,8 @@ export function resolveTravelYear(raw: string | undefined): number | null {
  * source scans, and "today" no longer decides anything here (it used to pick the default roll-up year).
  */
 export function resolveTravelParams(params: TravelSearchParams | undefined, _today: string): TravelView {
-  const tab: TripTab = single(params, 'tab') === 'past' ? 'past' : 'upcoming';
+  const asked0 = single(params, 'tab');
+  const tab: TravelTab = asked0 === 'past' || asked0 === 'all' ? asked0 : 'upcoming';
   const asked = single(params, 'map');
   const map = PLACE_MAP_VIEWS.find((v) => v === asked) ?? 'world';
   return { tab, map, year: resolveTravelYear(single(params, 'year')) };
@@ -99,7 +103,7 @@ export function legacyMilesTarget(params: TravelSearchParams | undefined): strin
  * The Travel page's URL for a view: map, tab, the year when given, `who` last. It IS `placesHref`, which the map switch and
  * the member chips already call, so the tabs, the switch and the chips cannot disagree about the URL.
  */
-export function travelHref(view: { map: PlaceMapView; tab: TripTab; who?: number | null; year?: number | null }): string {
+export function travelHref(view: { map: PlaceMapView; tab: TravelTab; who?: number | null; year?: number | null }): string {
   return placesHref(view);
 }
 
@@ -143,8 +147,13 @@ export interface TravelListGroups<T> {
  * go?" items, whose dates are past, lead it) and has no undated group: an undated item is never upcoming. Past is
  * re-ordered by `comparePastItems` and split into the dated rows and the undated group. Never drops a row.
  */
-export function groupForTab<T extends PastOrderKey>(tab: TripTab, items: readonly T[]): TravelListGroups<T> {
+export function groupForTab<T extends PastOrderKey & { tab?: TripTab }>(tab: TravelTab, items: readonly T[]): TravelListGroups<T> {
   if (tab === 'upcoming') return { dated: [...items], undated: [] };
+  if (tab === 'all') {
+    // All: the Upcoming rows in their API order, then the Past rows in the Past order, undated last.
+    const past = groupForTab('past', items.filter((t) => t.tab === 'past'));
+    return { dated: [...items.filter((t) => t.tab !== 'past'), ...past.dated], undated: past.undated };
+  }
   const sorted = [...items].sort(comparePastItems);
   const dated: T[] = [];
   const undated: T[] = [];
@@ -215,7 +224,8 @@ export function yearChoices(items: readonly YearPeriodKey[], chosen: number | nu
 }
 
 /** The one sentence of a chosen year with nothing in the open tab (TR1j D8). The year is a resolved number, never null. */
-export function yearEmptySentence(tab: TripTab, year: number): string {
+export function yearEmptySentence(tab: TravelTab, year: number): string {
+  if (tab === 'all') return `Nothing in ${year}.`;
   return tab === 'upcoming' ? `No upcoming items in ${year}.` : `No past items in ${year}.`;
 }
 
@@ -235,7 +245,7 @@ export const ROLLUP_FOOTNOTE =
   'An item counts in the year it starts, with its budget when it has one, otherwise its planned items. An item with no date is never counted.';
 
 /** A roll-up year link: the tab is kept and nothing else is added. */
-export function rollupYearHref(tab: TripTab, year: number): string {
+export function rollupYearHref(tab: TravelTab, year: number): string {
   return `/travel?tab=${tab}&year=${year}`;
 }
 

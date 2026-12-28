@@ -121,8 +121,8 @@ describe('TY-W1: the Year select beside the tabs', () => {
     expect(tag).toContain('data-year-filter=""');
     expect(optionsOf(at2031).map((o) => o.text)).toEqual(['All years', '2032', '2031', '2030']);
   });
-  it('keeps the chosen year in both tab links', () => {
-    expect(hrefsOf(at2031)).toEqual(['/travel?map=us&tab=upcoming&year=2031&who=3', '/travel?map=us&tab=past&year=2031&who=3']);
+  it('keeps the chosen year in all three tab links', () => {
+    expect(hrefsOf(at2031)).toEqual(['/travel?map=us&tab=upcoming&year=2031&who=3', '/travel?map=us&tab=past&year=2031&who=3', '/travel?map=us&tab=all&year=2031&who=3']);
   });
   it('selects the URL\'s year, and only it', () => {
     expect(optionsOf(at2031).filter((o) => o.selected).map((o) => o.text)).toEqual(['2031']);
@@ -136,7 +136,7 @@ describe('TY-W1: the Year select beside the tabs', () => {
     const all = renderToStaticMarkup(createElement(TripsTabs, { tab: 'upcoming', year: null, map: 'world', who: null, years: [2031] }));
     expect(optionsOf(all).filter((o) => o.selected).map((o) => o.text)).toEqual(['All years']);
     const tabLinks = hrefsOf(all);
-    expect(tabLinks).toEqual(['/travel?map=world&tab=upcoming', '/travel?map=world&tab=past']);
+    expect(tabLinks).toEqual(['/travel?map=world&tab=upcoming', '/travel?map=world&tab=past', '/travel?map=world&tab=all']);
     for (const h of tabLinks) expect(h).not.toContain('year=');
   });
 });
