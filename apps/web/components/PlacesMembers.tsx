@@ -4,6 +4,8 @@
 // A6): each chip is the member's pin (colour only, as on the map), their name, and their three
 // counts in short form, "2 · 1 · 0", with the full sentence ("2 of 195 countries · 1 of 51 states ·
 // 0 of 63 parks") for assistive technology. Three chips wrap to at most two lines at 390 px.
+// PWA1 (owner 2026-12-29): below `sm` the name is screen-reader only and the swatch carries the
+// member's initial in the palette's ink colour; from `sm` the chip is as before.
 // (PL1a: the 44 px swatch target makes each chip wider on a phone, so three chips with longer names
 // can take a line each at 390 px; the map stays on the first screen.)
 //
@@ -41,6 +43,11 @@ interface ChipView {
   who: number | null;
 }
 
+/** PWA1: the first letter of the member's name, drawn inside the swatch on a phone in place of the name. */
+function initialOf(name: string): string {
+  return (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase();
+}
+
 function MemberChip({ member, members, view, onError }: { member: PlaceMember; members: PlaceMember[]; view: ChipView; onError: (message: string | null) => void }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
@@ -65,8 +72,10 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
     <li data-member-chip={member.id} data-focused={focused ? 'true' : undefined}
       className={`flex min-h-11 min-w-0 items-center rounded-full border pr-2.5 hover:bg-gray-50 sm:min-h-0 sm:py-1 sm:pl-1 ${focused ? 'border-gray-900 ring-1 ring-gray-900' : 'border-gray-200'}`}>
       <span data-swatch-hit={member.id} className="relative flex h-11 w-11 shrink-0 items-center justify-center sm:h-6 sm:w-6">
-        <span aria-hidden="true" data-swatch={member.id} style={{ backgroundColor: colour.hex }}
-          className={`block h-5 w-5 shrink-0 rounded-full ring-2 ring-white ${busy ? 'opacity-50' : ''}`} />
+        <span aria-hidden="true" data-swatch={member.id} style={{ backgroundColor: colour.hex, color: colour.ink }}
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold leading-none ring-2 ring-white sm:h-5 sm:w-5 ${busy ? 'opacity-50' : ''}`}>
+          <span className="sm:hidden">{initialOf(member.displayName)}</span>
+        </span>
         <select
           data-colour-select={member.id}
           aria-label={`Pin colour for ${member.displayName}`}
@@ -86,7 +95,7 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
       <Link data-chip-link={member.id} aria-current={focused ? 'true' : undefined}
         className="flex min-h-11 min-w-0 items-center gap-1.5 self-stretch sm:min-h-0 sm:pl-1.5"
         href={placesHref({ map: view.map, bucket: view.bucket, tab: view.tab, year: view.year, who: focused ? null : member.id })}>
-        <span className="min-w-0 max-w-[8rem] truncate text-sm font-medium text-gray-900">{member.displayName}</span>
+        <span className="sr-only min-w-0 max-w-[8rem] truncate text-sm font-medium text-gray-900 sm:not-sr-only">{member.displayName}</span>
         <span aria-hidden="true" className="whitespace-nowrap text-xs tabular-nums text-gray-500">
           {member.counts.countries} · {member.counts.states} · {member.counts.parks}
         </span>
@@ -109,7 +118,7 @@ export default function PlacesMembers({ members, map = 'world', bucket = 'countr
       <ul aria-label="Household members, with countries, states and parks visited" className="flex flex-wrap gap-2">
         {members.map((m) => <MemberChip key={m.id} member={m} members={members} view={{ map, bucket, who, tab, year }} onError={setError} />)}
       </ul>
-      <p className="mt-1 text-xs text-gray-400">Counts are countries · states · parks. Tap a name to show only their places, and the dot to change its colour.</p>
+      <p className="mt-1 text-xs text-gray-400">Counts are countries · states · parks. Tap a person to show only their places, and the dot to change its colour.</p>
       {error ? <p className="mt-1 text-red-500 text-sm">{error}</p> : null}
     </div>
   );
