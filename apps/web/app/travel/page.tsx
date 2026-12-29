@@ -108,7 +108,6 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
       <div className="mb-4 flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold text-gray-900">Travel</h1>
-          <p className="text-xs text-gray-400 mt-1">Where you have been and where you are going, with what each trip costs.</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Link href="/travel/miles" data-miles-link="" aria-label="Nights & Miles" title="Nights & Miles"
