@@ -53,7 +53,20 @@
 //     rolls back). An absent key leaves the stored list untouched.
 //   - Past or Upcoming, the period fields, the order inside a tab and the roll-up's undated rule
 //     are `./domain/travelItems.ts` and `./domain/tripBudget.ts`; this file only reads and writes.
-
+//
+// ─── CITIES (PL4, plan/tasks/PL4-travel-cities/SPEC.md R2, R6 to R13) ─────────────────────────────
+//
+// A city is a `trip_places` row with `place_kind = 'city'`, read in its own scalar subquery (`CITIES_OF`) and returned in
+// `cities`, never in `places`; `PLACES_OF` leaves city rows out. The two lists are REPLACED INDEPENDENTLY: replacing
+// `places` deletes only non-city rows, replacing `cities` only city rows, so neither can take the other with it.
+//
+// WHERE A CITY'S POSITION COMES FROM is decided BEFORE the write transaction (`resolveCities`), because an unlisted town
+// may need the geocoder and no row lock may be held while a request is in flight (R7). In order: a `listKey` is the
+// bundled city it names (an unknown key is 400); a typed city already stored on this item with a position keeps that row
+// as it is (a re-save calls nobody and moves nothing, PL4-I20); a typed city the bundled list holds is that record (R6,
+// no call); anything else goes to `lookupUnlistedCities` (cache, gate, at most three calls). A lookup that fails or finds
+// nothing is NOT an error: the city saves `unresolved` with NULL coordinates and the request answers as usual (R11).
+// Coordinates are never read from the request: the contract refuses any such key.
 import type { PoolClient } from 'pg';
 import db from './db';
 import { createLogger } from './logger';
@@ -72,8 +85,13 @@ import { budgetDifferenceOf, plannedForYear } from './domain/tripBudget';
 import { itemSuggestionWindow } from './domain/tripWindow';
 import { closeStaleTripFareDeals } from './fareWatchStore';
 import {
-  itemMemberIdsOf, itemPeriodOf, itemPickerOrder, itemPlacesOf, itemTab, sortItemsForTab, type StoredItemPlace,
+  itemCitiesOf, itemMemberIdsOf, itemPeriodOf, itemPickerOrder, itemPlacesOf, itemTab, sortItemsForTab,
+  type StoredItemCity, type StoredItemPlace,
 } from './domain/travelItems';
+import { cityIdentity, type CityParentKind, type CitySource, type TripCityRequest } from '@b8/contracts/travelCities';
+import { cityByKey, matchListedCity } from './places/cityList';
+import { lookupUnlistedCities } from './places/geocode';
+import { geocodeCache } from './geocodeCacheStore';
 
 /** Anything that runs a query: the pool, or one client inside a transaction. */
 type Queryable = { query: typeof db.query };
@@ -150,6 +168,8 @@ interface TripRow {
   needs_confirm: boolean;
   /** Every stored `trip_places` row of the trip, orphans included (`itemPlacesOf` drops them). */
   places: StoredItemPlace[];
+  /** PL4: the trip's city rows, orphans included (`itemCitiesOf` drops them). */
+  cities: StoredItemCity[];
   member_ids: number[];
   budget: string | null;
   estimate: string;
@@ -173,6 +193,7 @@ function coreOf(r: TripRow, today: string) {
     went: r.went,
     needsConfirm: r.needs_confirm,
     places: itemPlacesOf(r.places),
+    cities: itemCitiesOf(r.cities),
     memberIds: itemMemberIdsOf(r.member_ids),
     tab: itemTab({ periodEnd: period.periodEnd, went: r.went, needsConfirm: r.needs_confirm }, today),
     estimate: r.estimate,
@@ -190,7 +211,16 @@ function coreOf(r: TripRow, today: string) {
  * their order is not relied on (`itemPlacesOf` and `itemMemberIdsOf` order them by the contract).
  */
 const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('kind', p.place_kind, 'code', p.place_code, 'name', p.place_name)), '[]'::json)
-             FROM trip_places p WHERE p.trip_id = ${idExpr})`;
+             FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind <> 'city')`;
+/**
+ * PL4: the city rows of trip `idExpr` as one JSON array (`[]` for none), in the database's byte order (`COLLATE "C"`),
+ * which `itemCitiesOf` re-applies with the contract's own comparator. The coordinates are read for the map's sake and
+ * dropped by `itemCitiesOf` before any item response.
+ */
+const CITIES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('name', p.place_name, 'parentKind', p.parent_kind, 'code', p.place_code,
+                    'lat', p.lat, 'lon', p.lon, 'source', p.geo_source)
+                    ORDER BY p.parent_kind COLLATE "C", p.place_code COLLATE "C", p.place_name COLLATE "C"), '[]'::json)
+             FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind = 'city')`;
 const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = ${idExpr})`;
 
 /**
@@ -201,7 +231,7 @@ const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id),
 async function tripRows(viewer: GiftViewer, id: number | null, q: Queryable = db): Promise<TripRow[]> {
   const r = await q.query<TripRow>(`
     SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text, tr.went, tr.needs_confirm,
-           ${PLACES_OF('tr.id')} AS places, ${MEMBERS_OF('tr.id')} AS member_ids,
+           ${PLACES_OF('tr.id')} AS places, ${CITIES_OF('tr.id')} AS cities, ${MEMBERS_OF('tr.id')} AS member_ids,
            tr.budget::text AS budget,
            ${money('COALESCE(l.estimate, 0)')} AS estimate, COALESCE(l.n, 0)::int AS line_count,
            ${money('COALESCE(c.actual, 0)')} AS actual, COALESCE(c.n, 0)::int AS charge_count
@@ -280,6 +310,8 @@ function fromPgError(err: unknown): TripFailure {
 }
 
 const DUPLICATE_PLACE_MESSAGE = 'places: must not name a place twice.';
+const DUPLICATE_CITY_MESSAGE = 'cities: must not name a city twice.';
+const UNKNOWN_CITY_KEY_MESSAGE = 'cities: is not a bundled-city key.';
 const MEMBERS_MISSING_MESSAGE = 'memberIds: every member must be a member of this household.';
 const PERIOD_INCOMPLETE_MESSAGE = 'precision: an undated item needs precision, start and end together.';
 const CONFIRM_NEEDS_DATE_MESSAGE = 'needsConfirm: answer "Did you go?" before removing the date.';
@@ -289,12 +321,98 @@ const CONFIRM_NEEDS_DATE_MESSAGE = 'needsConfirm: answer "Did you go?" before re
  * transaction, so a refused insert takes the delete back with it.
  */
 async function replacePlaces(q: Queryable, tripId: number, places: readonly TripItemPlaceRequest[]): Promise<void> {
-  await q.query('DELETE FROM trip_places WHERE trip_id = $1', [tripId]);
+  // PL4: city rows are the `cities` list's, so replacing `places` (even with `[]`) leaves them alone.
+  await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND place_kind <> 'city'`, [tripId]);
   if (places.length === 0) return;
   await q.query(
     `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name)
      SELECT $1, x.kind, x.code, x.name FROM jsonb_to_recordset($2::jsonb) AS x(kind text, code text, name text)`,
     [tripId, JSON.stringify(places.map((p) => ({ kind: p.kind, code: p.code, name: p.name ?? null })))]);
+}
+
+// ─── Cities (PL4) ────────────────────────────────────────────────────────────────────────────────
+
+/** A city ready to store: its name and parent, and its position with where that came from (NULL together = unresolved). */
+interface ResolvedCity {
+  name: string;
+  parentKind: CityParentKind;
+  code: string;
+  lat: number | null;
+  lon: number | null;
+  source: CitySource;
+  key: string | null;
+}
+
+/** The stored city rows of `tripId`, positions included (to keep a resolved one as it is on a re-save). */
+async function storedCities(tripId: number): Promise<(StoredItemCity & { key: string | null })[]> {
+  const r = await db.query<StoredItemCity & { key: string | null }>(
+    `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, lat, lon, geo_source AS source, city_key AS key
+       FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId]);
+  return r.rows;
+}
+
+/**
+ * Where each requested city is, decided before any write transaction (see the header). `stored` is the item's current
+ * cities (empty on create). A refusal (an unknown key, or one city named twice once keys are resolved) is decided before
+ * any outbound call. The answer is in request order.
+ */
+async function resolveCities(requests: readonly TripCityRequest[], stored: readonly (StoredItemCity & { key: string | null })[]): Promise<TripResult<ResolvedCity[]>> {
+  type Pending = { resolved: ResolvedCity } | { unlisted: { parentKind: CityParentKind; code: string; name: string } };
+  const keep = new Map(stored.filter((c) => c.lat !== null && c.lon !== null).map((c) => [cityIdentity(c), c]));
+  const pending: Pending[] = [];
+  const seen = new Set<string>();
+  for (const req of requests) {
+    let entry: Pending;
+    if ('listKey' in req) {
+      const listed = cityByKey(req.listKey);
+      if (listed === undefined) return invalid(UNKNOWN_CITY_KEY_MESSAGE);
+      entry = { resolved: { name: listed.name, parentKind: listed.parentKind, code: listed.code, lat: listed.lat, lon: listed.lon, source: 'list', key: listed.key } };
+    } else {
+      const held = keep.get(cityIdentity(req));
+      const listed = held === undefined ? matchListedCity(req.parentKind, req.code, req.name) : undefined;
+      if (held !== undefined) {
+        // The stored row as it is: its own spelling, position, source and key. A list key that a later regeneration of the
+        // list no longer holds still stays with the row (R3: a stored city keeps its own copy).
+        entry = { resolved: { name: held.name, parentKind: held.parentKind, code: held.code, lat: Number(held.lat), lon: Number(held.lon), source: held.source, key: held.key } };
+      } else if (listed !== undefined) {
+        // R6: the list's own record, coordinates and key; the typed spelling is replaced by the list's name.
+        entry = { resolved: { name: listed.name, parentKind: listed.parentKind, code: listed.code, lat: listed.lat, lon: listed.lon, source: 'list', key: listed.key } };
+      } else {
+        entry = { unlisted: { parentKind: req.parentKind, code: req.code, name: req.name } };
+      }
+    }
+    const identity = cityIdentity('resolved' in entry ? entry.resolved : entry.unlisted);
+    if (seen.has(identity)) return invalid(DUPLICATE_CITY_MESSAGE);
+    seen.add(identity);
+    pending.push(entry);
+  }
+  const unlisted = pending.flatMap((p) => ('unlisted' in p ? [p.unlisted] : []));
+  const found = unlisted.length === 0 ? [] : await lookupUnlistedCities(unlisted, { cache: geocodeCache });
+  let next = 0;
+  const out: ResolvedCity[] = pending.map((p) => {
+    if ('resolved' in p) return p.resolved;
+    const look = found[next++];
+    return look !== undefined && look.source === 'geocoded'
+      ? { ...p.unlisted, lat: look.lat, lon: look.lon, source: 'geocoded', key: null }
+      : { ...p.unlisted, lat: null, lon: null, source: 'unresolved', key: null };
+  });
+  return { ok: true, value: out };
+}
+
+/**
+ * Replaces the cities of `tripId` (wholesale; `[]` clears them), inside the caller's transaction. Only city rows are
+ * deleted, so the item's places stay (R2). No money column is named here.
+ */
+async function replaceCities(q: Queryable, tripId: number, cities: readonly ResolvedCity[]): Promise<void> {
+  await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId]);
+  if (cities.length === 0) return;
+  await q.query(
+    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, parent_kind, lat, lon, geo_source, city_key)
+     SELECT $1, 'city', x.code, x.name, x.parent_kind, x.lat, x.lon, x.source, x.key
+       FROM jsonb_to_recordset($2::jsonb) AS x(code text, name text, parent_kind text, lat double precision, lon double precision, source text, key text)`,
+    [tripId, JSON.stringify(cities.map((c) => ({
+      code: c.code, name: c.name, parent_kind: c.parentKind, lat: c.lat, lon: c.lon, source: c.source, key: c.key,
+    })))]);
 }
 
 /**
@@ -326,6 +444,13 @@ const budgetForColumn = (budget: string | null): string | null => (budget === nu
  * `needs_confirm` is never set here (only the TV1a migration sets it).
  */
 export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): Promise<TripResult<TripDetail>> {
+  // PL4: positions first, outside any transaction (R7).
+  let cities: ResolvedCity[] | null = null;
+  if (body.cities !== undefined) {
+    const resolved = await resolveCities(body.cities, []);
+    if (!resolved.ok) return resolved;
+    cities = resolved.value;
+  }
   let id: number;
   try {
     id = await inTransaction(async (client) => {
@@ -335,6 +460,7 @@ export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): P
         [body.name, body.note ?? null, body.precision ?? null, body.start ?? null, body.end ?? null,
           budgetForColumn(body.budget ?? null), body.went ?? false])).rows[0].id;
       if (body.places !== undefined) await replacePlaces(client, created, body.places);
+      if (cities !== null) await replaceCities(client, created, cities);
       if (body.memberIds !== undefined) await replaceMembers(client, created, body.memberIds);
       return created;
     });
@@ -351,9 +477,18 @@ export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): P
  * contract checks the request alone). The row is locked so two edits cannot interleave.
  */
 export async function patchTrip(viewer: GiftViewer, id: number, body: TripPatchRequest): Promise<TripResult<TripDetail>> {
+  // PL4: positions first, outside any transaction (R7). An unknown item is answered before anything is looked up.
+  let cities: ResolvedCity[] | null = null;
+  if (body.cities !== undefined) {
+    const exists = await db.query('SELECT 1 FROM trips WHERE id = $1', [id]);
+    if (exists.rowCount === 0) return notFound();
+    const resolved = await resolveCities(body.cities, await storedCities(id));
+    if (!resolved.ok) return resolved;
+    cities = resolved.value;
+  }
   let outcome: TripResult<null>;
   try {
-    outcome = await inTransaction((client) => patchTripIn(client, id, body));
+    outcome = await inTransaction((client) => patchTripIn(client, id, body, cities));
   } catch (err) {
     return fromPgError(err);
   }
@@ -383,7 +518,7 @@ function mergedPeriod(
   return { ok: true, value: { precision, start, end } };
 }
 
-async function patchTripIn(client: PoolClient, id: number, body: TripPatchRequest): Promise<TripResult<null>> {
+async function patchTripIn(client: PoolClient, id: number, body: TripPatchRequest, cities: readonly ResolvedCity[] | null): Promise<TripResult<null>> {
   const cur = (await client.query<{
     name: string; note: string | null; precision: TripPrecision | null; start_text: string | null; end_text: string | null;
     budget: string | null; went: boolean; needs_confirm: boolean;
@@ -416,6 +551,7 @@ async function patchTripIn(client: PoolClient, id: number, body: TripPatchReques
                       went = $8, needs_confirm = $9, updated_at = NOW() WHERE id = $1`,
     [id, name, note, precision, start, end, budget, went, needsConfirm]);
   if (body.places !== undefined) await replacePlaces(client, id, body.places);
+  if (cities !== null) await replaceCities(client, id, cities);
   if (body.memberIds !== undefined) await replaceMembers(client, id, body.memberIds);
   // TV1c (SPEC-TV1c.md Q11): an edit that can change the item's fare searches — its period, its flags, its members
   // (the passenger count) or its places — closes, in this same transaction, every open fare deal of the item whose

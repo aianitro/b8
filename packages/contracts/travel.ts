@@ -3,7 +3,7 @@
 // of which household member has visited or plans to visit which place. The one endpoint, stated once (under /api/v1; the
 // envelope is `apiResponseSchema(...)` from envelope.ts, and `TravelMapResponseSchema` is the schema of its `data`):
 //
-//   GET /travel/map     —     → TravelMapResponseSchema     { members, facts }
+//   GET /travel/map     —     → TravelMapResponseSchema     { members, facts, cityFacts }
 //
 // It takes no parameter: a query string changes nothing (the page filters by person itself). Errors are the platform's 401
 // and, for a read-scope token, nothing extra: a GET is allowed. WHO RECEIVES IT: both b8 users, as peers; places and
@@ -25,18 +25,33 @@
 // COUNTS are the number of distinct catalog places VISITED, per kind; a member with none has 0, 0, 0 (a real count, never
 // absent). There is no "first-visit year" any more: the label is the item's own period.
 //
+// CITIES (PL4, plan/tasks/PL4-travel-cities/SPEC.md R14, stated once). A city (travelCities.ts) is a name inside a catalog
+// country or US state. For each member, each city identity (`cityIdentity`) and each status, a RESOLVED city (it has
+// coordinates) yields one CITY FACT in `cityFacts`, with its coordinates (latitude first), its item and its period label, by
+// the same rules as places: the earliest dated item wins, an undated item only when no dated one exists (label null). It ALSO
+// yields its PARENT's regular fact, so the state or country is counted and shaded; that fact carries `pinless: true` when EVERY
+// place supporting that (member, kind, code, status) is a resolved city, so the map draws no second pin on the parent, and the
+// `pinless` key is ABSENT otherwise (never `false`, so a map without cities is byte-identical to before). An UNRESOLVED city
+// yields only its parent's regular fact, not pinless, exactly as a typed place does. A parent code outside the catalog yields
+// nothing. `counts.cities` is the number of distinct city identities VISITED, resolved or not, a real 0 when none. A typed
+// place ("Kyoto" inside a country, TV1a) is not a city: it is not in `cityFacts` and not in `counts.cities`.
+// `GET /travel/map` still takes no parameter; the person filter, the year and the tab are the page's.
+//
 // ORDER. `members` ascend by id. `facts` are ordered by member id, then kind (country, state, park), then code in byte
-// order, then status (visited before planned).
+// order, then status (visited before planned). `cityFacts` are ordered by member id, then `compareTripCities` of (parent kind,
+// parent code, name), then status (visited before planned).
 //
 // STRICT OBJECTS throughout: an extra key is exactly the key that must be refused.
 //
-// Layering: `zod`, `./places`, `./placePlans` and `./trips` only. No `next/*`, no `pg`, no `lib/**`.
+// Layering: `zod`, `./places`, `./placePlans`, `./trips` and `./travelCities` only. No `next/*`, no `pg`, no `lib/**`.
 
 import { z } from 'zod';
 import { PLACE_KINDS, PinColorSchema, PlaceCountsSchema, PlaceKindSchema, isPlaceInCatalog } from './places';
 import type { PinColor, PlaceKind } from './places';
 import { planPlaceLabel, tripHasEnded } from './placePlans';
 import type { TripItemPlaceKey } from './trips';
+import { CityParentKindSchema, cityIdentity, compareTripCities } from './travelCities';
+import type { CityParentKind } from './travelCities';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────────────────
 
@@ -96,6 +111,11 @@ export const TravelMapFactSchema = z
     itemId: PositiveIdSchema,
     /** The item's period label; null when the item is undated. */
     label: z.string().min(1).nullable(),
+    /**
+     * PL4: present (and `true`) only when every place supporting this (member, kind, code, status) is a resolved city, so the
+     * map draws no pin of its own for the parent. ABSENT otherwise, never `false` and never `undefined`.
+     */
+    pinless: z.literal(true).optional(),
   })
   .superRefine((v, ctx) => {
     if (!isPlaceInCatalog(v.kind, v.code)) {
@@ -103,6 +123,37 @@ export const TravelMapFactSchema = z
     }
   });
 export type TravelMapFact = z.infer<typeof TravelMapFactSchema>;
+
+/**
+ * PL4: one RESOLVED city this member has visited or plans to visit. `lat` and `lon` are decimal degrees, latitude first, never
+ * absent (an unresolved city has no city fact). `parentKind` and `code` are the parent's; `label` is the item's period label,
+ * null when undated, as on a place fact.
+ */
+export const TravelMapCityFactSchema = z
+  .strictObject({
+    memberId: PositiveIdSchema,
+    name: z.string().min(1),
+    parentKind: CityParentKindSchema,
+    code: z.string().min(1),
+    lat: z.number().min(-90).max(90),
+    lon: z.number().min(-180).max(180),
+    status: TravelFactStatusSchema,
+    itemId: PositiveIdSchema,
+    label: z.string().min(1).nullable(),
+  })
+  .superRefine((v, ctx) => {
+    if ((v.parentKind === 'country' && v.code === 'US') || !isPlaceInCatalog(v.parentKind, v.code)) {
+      ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
+    }
+  });
+export type TravelMapCityFact = z.infer<typeof TravelMapCityFactSchema>;
+
+function compareCityFacts(a: TravelMapCityFact, b: TravelMapCityFact): number {
+  if (a.memberId !== b.memberId) return a.memberId - b.memberId;
+  const byCity = compareTripCities(a, b);
+  if (byCity !== 0) return byCity;
+  return TRAVEL_FACT_STATUSES.indexOf(a.status) - TRAVEL_FACT_STATUSES.indexOf(b.status);
+}
 
 function compareFacts(a: TravelMapFact, b: TravelMapFact): number {
   if (a.memberId !== b.memberId) return a.memberId - b.memberId;
@@ -113,11 +164,15 @@ function compareFacts(a: TravelMapFact, b: TravelMapFact): number {
   return TRAVEL_FACT_STATUSES.indexOf(a.status) - TRAVEL_FACT_STATUSES.indexOf(b.status);
 }
 
-/** `GET /travel/map`: `members` ascending by id, `facts` in the fixed order, every fact's member listed, no fact twice. */
+/**
+ * `GET /travel/map`: `members` ascending by id, `facts` and `cityFacts` in their fixed orders, every fact's member listed, no
+ * fact twice. `cityFacts` is required (an empty array when no member has a resolved city).
+ */
 export const TravelMapResponseSchema = z
   .strictObject({
     members: z.array(TravelMapMemberSchema),
     facts: z.array(TravelMapFactSchema),
+    cityFacts: z.array(TravelMapCityFactSchema),
   })
   .superRefine((v, ctx) => {
     for (let i = 1; i < v.members.length; i += 1) {
@@ -142,6 +197,22 @@ export const TravelMapResponseSchema = z
         return;
       }
     }
+    const seenCities = new Set<string>();
+    for (let i = 0; i < v.cityFacts.length; i += 1) {
+      const cur = v.cityFacts[i];
+      const prev = i === 0 ? undefined : v.cityFacts[i - 1];
+      if (cur === undefined) continue;
+      if (!known.has(cur.memberId)) {
+        ctx.addIssue({ code: 'custom', message: 'names a member that is not listed', path: ['cityFacts', i, 'memberId'] });
+        return;
+      }
+      const identity = `${cur.memberId}\u0000${cityIdentity(cur)}\u0000${cur.status}`;
+      if ((prev !== undefined && compareCityFacts(prev, cur) >= 0) || seenCities.has(identity)) {
+        ctx.addIssue({ code: 'custom', message: 'must be in the fixed order and distinct', path: ['cityFacts', i] });
+        return;
+      }
+      seenCities.add(identity);
+    }
   });
 export type TravelMapResponse = z.infer<typeof TravelMapResponseSchema>;
 
@@ -158,7 +229,18 @@ export interface TravelMapItem {
   went: boolean;
   needsConfirm: boolean;
   places: readonly TripItemPlaceKey[];
+  /** PL4: the item's cities. `lat` and `lon` are both null (unresolved) or both numbers (resolved), never one of each. */
+  cities: readonly TravelMapItemCity[];
   memberIds: readonly number[];
+}
+
+/** One city of an item as the derivation reads it: its parent, its name and its coordinates (null together = unresolved). */
+export interface TravelMapItemCity {
+  parentKind: CityParentKind;
+  code: string;
+  name: string;
+  lat: number | null;
+  lon: number | null;
 }
 
 export interface TravelMapMemberInput {
@@ -192,23 +274,62 @@ export function deriveTravelMap(input: {
 }): TravelMapResponse {
   const members = [...input.members].sort((a, b) => a.id - b.id);
   const memberIds = new Set(members.map((m) => m.id));
-  const best = new Map<string, { memberId: number; kind: PlaceKind; code: string; status: TravelFactStatus } & Candidate>();
+  // `plain` stays true as soon as ANY supporting place of the (member, kind, code, status) is not a resolved city: a catalog
+  // or typed place, or an unresolved city. Only an all-resolved-city support leaves it false, which is `pinless`.
+  const best = new Map<
+    string,
+    { memberId: number; kind: PlaceKind; code: string; status: TravelFactStatus; plain: boolean } & Candidate
+  >();
+  const bestCities = new Map<string, { memberId: number; city: TravelMapItemCity & { lat: number; lon: number }; status: TravelFactStatus } & Candidate>();
+  const visitedCities = new Map<number, Set<string>>();
 
   for (const item of input.items) {
     const status: TravelFactStatus = tripIsPast(item, input.today) ? 'visited' : 'planned';
     // A typed place pins and counts as its parent, so it is the same (kind, code) as the parent itself.
-    const places = new Map<string, { kind: PlaceKind; code: string }>();
+    const places = new Map<string, { kind: PlaceKind; code: string; plain: boolean }>();
     for (const p of item.places) {
       if (!isPlaceInCatalog(p.kind, p.code)) continue;
-      places.set(`${p.kind}:${p.code}`, { kind: p.kind, code: p.code });
+      places.set(`${p.kind}:${p.code}`, { kind: p.kind, code: p.code, plain: true });
+    }
+    // A city supports its parent too; a resolved one does so without a pin of its own on the parent, an unresolved one as a
+    // typed place does. A city whose parent is outside the catalog yields nothing.
+    const cities = new Map<string, TravelMapItemCity>();
+    for (const c of item.cities) {
+      // The United States is not a city parent (a US city needs a state), so such a row is treated as an orphan.
+      if (!isPlaceInCatalog(c.parentKind, c.code) || (c.parentKind === 'country' && c.code === 'US')) continue;
+      const resolved = c.lat !== null && c.lon !== null;
+      const parentKey = `${c.parentKind}:${c.code}`;
+      const held = places.get(parentKey);
+      if (held === undefined) places.set(parentKey, { kind: c.parentKind, code: c.code, plain: !resolved });
+      else if (!resolved) held.plain = true;
+      const identity = cityIdentity(c);
+      const seen = cities.get(identity);
+      // Two entries of one identity on one item cannot be stored; if handed both, the resolved one is the one that is drawn.
+      if (seen === undefined || (seen.lat === null && resolved)) cities.set(identity, c);
     }
     for (const memberId of item.memberIds) {
       if (!memberIds.has(memberId)) continue;
       for (const place of places.values()) {
         const key = `${memberId}:${place.kind}:${place.code}:${status}`;
         const held = best.get(key);
+        if (held === undefined) {
+          best.set(key, { memberId, kind: place.kind, code: place.code, status, plain: place.plain, item });
+        } else {
+          if (place.plain) held.plain = true;
+          if (itemBefore(item, held.item)) held.item = item;
+        }
+      }
+      for (const [identity, city] of cities) {
+        if (status === 'visited') {
+          const set = visitedCities.get(memberId) ?? new Set<string>();
+          set.add(identity);
+          visitedCities.set(memberId, set);
+        }
+        if (city.lat === null || city.lon === null) continue;
+        const key = `${memberId}\u0000${identity}\u0000${status}`;
+        const held = bestCities.get(key);
         if (held === undefined || itemBefore(item, held.item)) {
-          best.set(key, { memberId, kind: place.kind, code: place.code, status, item });
+          bestCities.set(key, { memberId, city: { ...city, lat: city.lat, lon: city.lon }, status, item });
         }
       }
     }
@@ -221,11 +342,26 @@ export function deriveTravelMap(input: {
     status: c.status,
     itemId: c.item.id,
     label: c.item.periodStart === null ? null : c.item.periodLabel,
+    // The key is absent, never false, when the parent has a support that draws its own pin.
+    ...(c.plain ? {} : { pinless: true as const }),
   }));
   facts.sort(compareFacts);
 
+  const cityFacts: TravelMapCityFact[] = [...bestCities.values()].map((c) => ({
+    memberId: c.memberId,
+    name: c.city.name,
+    parentKind: c.city.parentKind,
+    code: c.city.code,
+    lat: c.city.lat,
+    lon: c.city.lon,
+    status: c.status,
+    itemId: c.item.id,
+    label: c.item.periodStart === null ? null : c.item.periodLabel,
+  }));
+  cityFacts.sort(compareCityFacts);
+
   const outMembers: TravelMapMember[] = members.map((m) => {
-    const counts = { countries: 0, states: 0, parks: 0 };
+    const counts = { countries: 0, states: 0, parks: 0, cities: visitedCities.get(m.id)?.size ?? 0 };
     for (const f of facts) {
       if (f.memberId !== m.id || f.status !== 'visited') continue;
       if (f.kind === 'country') counts.countries += 1;
@@ -235,5 +371,5 @@ export function deriveTravelMap(input: {
     return { id: m.id, pinColor: m.pinColor, counts };
   });
 
-  return { members: outMembers, facts };
+  return { members: outMembers, facts, cityFacts };
 }

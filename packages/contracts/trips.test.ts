@@ -79,6 +79,8 @@ const core = {
   went: false,
   needsConfirm: false,
   places: [] as unknown[],
+  // PL4: the sibling of places that every trip payload now carries.
+  cities: [] as unknown[],
   memberIds: [] as unknown[],
 };
 const summary = { ...core, lineCount: 1 };
@@ -721,7 +723,7 @@ describe('TV1-C2 trip schemas', () => {
 
   it('a response of a dated item parses with the new keys; every new key is required', () => {
     expect(TripSummarySchema.safeParse(summary).success).toBe(true);
-    for (const key of ['went', 'needsConfirm', 'places', 'memberIds']) {
+    for (const key of ['went', 'needsConfirm', 'places', 'cities', 'memberIds']) {
       const s: Record<string, unknown> = { ...summary };
       delete s[key];
       expect(TripSummarySchema.safeParse(s).success).toBe(false);

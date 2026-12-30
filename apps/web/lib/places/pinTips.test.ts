@@ -15,7 +15,7 @@ import { mapUs } from './mapUs';
 import { layoutPlanPins } from './planPins';
 import { travelHollowPins, travelPinTips, travelVisits } from '@/lib/travel/travelMap';
 
-const counts = { countries: 0, states: 0, parks: 0 };
+const counts = { countries: 0, states: 0, parks: 0, cities: 0 };
 const MEMBERS: PlaceMember[] = [
   { id: 4, displayName: 'ZQ Alice', pinColor: 'blue', counts },
   { id: 9, displayName: 'ZQ Bob', pinColor: 'orange', counts },

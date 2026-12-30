@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Places (PL1, PL3) — THE MAP GENERATOR. Writes `lib/places/mapWorld.ts` and `lib/places/mapUs.ts`,
 // the already-projected outline paths the travel map draws, and `lib/places/mapWorldCities.ts` and
-// `lib/places/mapUsCities.ts`, the projected and thinned city labels (PL3), from geometry that ships
+// `lib/places/mapUsCities.ts`, the projected and thinned city labels (PL3), and, since PL4,
+// `lib/places/cityList.ts`, the bundled cities a travel item may name, from geometry that ships
 // in four devDependencies of @b8/web (SPEC.md S10) and one committed extract:
 //
 //   world-atlas      countries-50m.json    (ISC; Natural Earth 1:50m admin-0, public domain): the
@@ -12,7 +13,7 @@
 //   scripts/data/naturalEarthCities.json   a reduced extract of Natural Earth's populated places
 //                    (public domain); its provenance and the command that rebuilds it are in SOURCES.md
 //
-//   node apps/web/scripts/buildPlacesMap.mjs            write all four files
+//   node apps/web/scripts/buildPlacesMap.mjs            write all five files
 //   node apps/web/scripts/buildPlacesMap.mjs --check    regenerate in memory and compare byte for byte
 //   node apps/web/scripts/buildPlacesMap.mjs --verify   check every catalog point against the outlines
 //   node apps/web/scripts/buildPlacesMap.mjs --extract-cities <raw .geojson>
@@ -79,6 +80,26 @@
 // earliest allowed level at which its label clears every label already placed, at the phone's scale
 // (`lib/places/cityLayer.ts`); one that fits no level is dropped. The thresholds come from
 // `lib/places/zoomRules.ts`, the same ones the client uses to show the levels.
+//
+// ─── THE CITY LIST (PL4, plan/tasks/PL4-travel-cities/SPEC.md R3, R4) ───────────────────────────
+//
+// `lib/places/cityList.ts` is every record of the same extract that a travel item may name as a City,
+// with the key, name, parent, coordinates and population the server needs; it is read on the server
+// only (the search route and the item store), never by a client component. A record is kept only
+// when its parent is in the catalog: a non-US record whose ISO code is one of the 195 catalog
+// countries (so Kosovo, Puerto Rico and the like are left out), and a US record whose STATE can be
+// derived from its point, because the extract has no state field. The state is derived against the
+// same us-atlas states-10m outlines the US map is drawn from: the state whose polygon contains the
+// point, or, for a point just off every outline (a harbour city whose Natural Earth point sits on
+// the water), the state whose edge is nearest, when that edge is within STATE_SNAP_KM. A US record
+// with neither is left out, and how many were is printed on every run (SPEC.md asks for the count,
+// and PL4-L4 bounds the share). The names are normalised as the contract's `normalizePlanName` does
+// (NFC, runs of white space to one space, trimmed): the extract writes "St.  Paul" with two spaces,
+// and a stored name must pass the database's name CHECK. The key is SPEC.md R3's, computed from the
+// extract's decimal text exactly as the contract's `cityListKey` does (a test compares the two on
+// every record); two records with one key fail the run. The coordinates are the extract's own, not
+// re-rounded. The module's functions (search, lookup by key, the typed-name match) are emitted from
+// the fixed text CITY_LIST_CODE below, so the whole file is generated and `--check` covers it.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -104,6 +125,7 @@ const US_OUT = join(WEB, 'lib/places/mapUs.ts');
 const WORLD_CITIES_OUT = join(WEB, 'lib/places/mapWorldCities.ts');
 const US_CITIES_OUT = join(WEB, 'lib/places/mapUsCities.ts');
 const CITIES_EXTRACT = join(WEB, 'scripts/data/naturalEarthCities.json');
+const CITY_LIST_OUT = join(WEB, 'lib/places/cityList.ts');
 
 /** The map is drawn in a 960-unit-wide box; the page scales the SVG to its container. */
 const WIDTH = 960;
@@ -405,7 +427,7 @@ function usMap() {
     if (!d) fail(`the outline of ${code} came out empty`);
     outlines[code] = d;
   }
-  return { projection, params: { scale: projection.scale(), translate: projection.translate() }, width: WIDTH, height, outlines };
+  return { projection, params: { scale: projection.scale(), translate: projection.translate() }, width: WIDTH, height, outlines, states };
 }
 
 /** The hand-written runtime projection must agree with d3's for every catalog point. */
@@ -488,7 +510,9 @@ function build() {
   const usCities = cityLevels('us', extract, us);
   const worldCitiesText = cityModuleText('mapWorldCities', 'world', 'every city of the extract, Equal Earth projection with the mapWorld.ts parameters', worldCities);
   const usCitiesText = cityModuleText('mapUsCities', 'us', "the extract's US cities that d3 Albers USA puts on the map, with the mapUs.ts parameters", usCities);
-  return { world, us, worldText, usText, worst, worldCities, usCities, worldCitiesText, usCitiesText };
+  const cityList = cityListRecords(extract, us);
+  const cityListText = cityListModuleText(cityList);
+  return { world, us, worldText, usText, worst, worldCities, usCities, worldCitiesText, usCitiesText, cityList, cityListText };
 }
 
 // ─── Cities (PL3) ─────────────────────────────────────────────────────────────────────────────
@@ -594,6 +618,197 @@ function cityModuleText(constName, view, what, cities) {
   ].join('\n');
 }
 
+// ─── The city list (PL4) ──────────────────────────────────────────────────────────────────────
+
+/**
+ * How far, in km, a US record's point may lie outside every state outline and still be given the
+ * nearest state. Natural Earth puts a harbour city's point on its waterfront, which a 1:10m outline
+ * can miss by a few km; 15 km is well under the distance between two states' cities and catches them.
+ */
+const STATE_SNAP_KM = 15;
+
+/**
+ * The name as the contract's `normalizePlanName` writes it: NFC, white-space runs to one space, trimmed.
+ * Invisible format characters (Unicode Cf) are removed first: the extract writes both Granadas with a
+ * trailing left-to-right mark, which the contract refuses in a typed name and which no one could type
+ * to match. Any other control or unassigned character fails the run.
+ */
+function normaliseCityName(raw) {
+  const visible = raw.replace(new RegExp('\\p{Cf}', 'gu'), '');
+  if (new RegExp('\\p{C}', 'u').test(visible)) return null;
+  const name = visible.normalize('NFC').replace(new RegExp('\\p{White_Space}+', 'gu'), ' ').replace(/^ | $/g, '');
+  return name === '' || Array.from(name).length > 60 ? null : name;
+}
+
+/**
+ * Degrees times 100 rounded half away from zero, from the DECIMAL TEXT of the number, negative zero
+ * as 0: the same arithmetic as the contract's `cityListKey` (PL4-L1 compares them on every record).
+ */
+function keyHundredths(degrees) {
+  const magnitude = Math.abs(degrees);
+  const text = String(magnitude);
+  let scaled;
+  if (text.includes('e')) {
+    scaled = Math.round(magnitude * 100);
+  } else {
+    const [whole = '0', fraction = ''] = text.split('.');
+    const padded = `${fraction}000`;
+    scaled = Number(whole) * 100 + Number(padded.slice(0, 2));
+    if (padded.charAt(2) >= '5') scaled += 1;
+  }
+  return degrees < 0 && scaled !== 0 ? -scaled : scaled;
+}
+
+/** The records of the city list, with the US state derivation's counts (see the header). */
+function cityListRecords(extract, us) {
+  const countries = new Set(PLACE_COUNTRIES.map((c) => c.code));
+  const records = [];
+  let usKept = 0;
+  let usDropped = 0;
+  let usSnapped = 0;
+  for (const r of extract) {
+    const name = normaliseCityName(r.name);
+    if (name === null) fail(`the extract's name "${r.name}" does not normalise to a city name`);
+    let parentKind;
+    let code;
+    if (r.iso === 'US') {
+      const inside = us.states.filter(([, f]) => contains(f.geometry, r.lon, r.lat));
+      if (inside.length > 1) fail(`${name} lies inside ${inside.length} state outlines`);
+      if (inside.length === 1) {
+        code = inside[0][0];
+      } else {
+        let best = null;
+        for (const [stateCode, f] of us.states) {
+          const km = kmToEdge(f.geometry, r.lon, r.lat);
+          if (km <= STATE_SNAP_KM && (best === null || km < best.km)) best = { code: stateCode, km };
+        }
+        if (best === null) { usDropped += 1; continue; }
+        code = best.code;
+        usSnapped += 1;
+      }
+      parentKind = 'state';
+      usKept += 1;
+    } else if (countries.has(r.iso)) {
+      parentKind = 'country';
+      code = r.iso;
+    } else {
+      continue; // a parent the catalog does not have: not offered
+    }
+    const key = `${parentKind === 'country' ? 'c' : 's'}:${code}:${keyHundredths(r.lat)}:${keyHundredths(r.lon)}`;
+    records.push({ key, name, lat: r.lat, lon: r.lon, pop: r.pop });
+  }
+  records.sort((a, b) => byCode(a.key, b.key));
+  for (let i = 1; i < records.length; i++) {
+    if (records[i].key === records[i - 1].key) fail(`two city list records share the key ${records[i].key}`);
+  }
+  return { records, usKept, usDropped, usSnapped };
+}
+
+/**
+ * The fixed functions of `lib/places/cityList.ts`, emitted after the data. Kept here, not in a second
+ * hand-written module, so the city list is one generated server-only file the `--check` covers.
+ */
+const CITY_LIST_CODE = `
+/** One bundled city: the list key (SPEC.md R3), the normalised name, the parent, the extract's coordinates, the population. */
+export interface BundledCity {
+  key: string;
+  name: string;
+  parentKind: CityParentKind;
+  code: string;
+  lat: number;
+  lon: number;
+  pop: number;
+}
+
+/**
+ * A name folded for comparison (SPEC.md R5, R10): NFKD, combining marks removed, lower case, runs of white space to one
+ * space, trimmed. "Zürich" and "zurich " fold alike. The search, the typed-name match and the geocoder's name check all use
+ * this one function.
+ */
+export function foldCityName(raw: string): string {
+  return raw
+    .normalize('NFKD')
+    .replace(new RegExp('\\\\p{M}', 'gu'), '')
+    .toLowerCase()
+    .replace(new RegExp('\\\\p{White_Space}+', 'gu'), ' ')
+    .replace(/^ | $/g, '');
+}
+
+/** Every bundled city, in key order. */
+export const CITY_LIST: readonly BundledCity[] = ROWS.map(([key, name, lat, lon, pop]) => ({
+  key, name, parentKind: key.charAt(0) === 'c' ? 'country' : 'state', code: key.slice(2, 4), lat, lon, pop,
+}));
+
+const BY_KEY = new Map(CITY_LIST.map((c) => [c.key, c]));
+const FOLDED = CITY_LIST.map((c) => foldCityName(c.name));
+
+/** The bundled city of a list key, or undefined for a key the list does not hold. */
+export function cityByKey(key: string): BundledCity | undefined {
+  return BY_KEY.get(key);
+}
+
+/**
+ * The bundled city a typed (parent, name) names (SPEC.md R6): the same parent and the same folded name. When several
+ * records match, the highest population, then the lowest key. Undefined when none does.
+ */
+export function matchListedCity(parentKind: CityParentKind, code: string, name: string): BundledCity | undefined {
+  const folded = foldCityName(name);
+  let best: BundledCity | undefined;
+  CITY_LIST.forEach((c, i) => {
+    if (c.parentKind !== parentKind || c.code !== code || FOLDED[i] !== folded) return;
+    if (best === undefined || c.pop > best.pop || (c.pop === best.pop && c.key < best.key)) best = c;
+  });
+  return best;
+}
+
+/**
+ * The search (SPEC.md R5): the folded query as plain text (no pattern, so "(", "%" and "\\\\" are literal), names that
+ * START with it before names that merely contain it, then population descending, then key ascending, at most
+ * CITY_SEARCH_MAX_RESULTS. No coordinates and no population leave this function.
+ */
+export function searchCities(query: string): CitySearchResult[] {
+  const q = foldCityName(query);
+  if (q === '') return [];
+  const hits: { c: BundledCity; rank: number }[] = [];
+  CITY_LIST.forEach((c, i) => {
+    const at = FOLDED[i].indexOf(q);
+    if (at >= 0) hits.push({ c, rank: at === 0 ? 0 : 1 });
+  });
+  hits.sort((a, b) => a.rank - b.rank || b.c.pop - a.c.pop || (a.c.key < b.c.key ? -1 : a.c.key > b.c.key ? 1 : 0));
+  const out: CitySearchResult[] = [];
+  for (const { c } of hits) {
+    if (out.length === CITY_SEARCH_MAX_RESULTS) break;
+    const label = cityLabel(c);
+    if (label === null) continue;
+    out.push({ key: c.key, name: c.name, parentKind: c.parentKind, code: c.code, label });
+  }
+  return out;
+}
+`;
+
+function cityListModuleText(list) {
+  return [
+    '// GENERATED by apps/web/scripts/buildPlacesMap.mjs from apps/web/scripts/data/naturalEarthCities.json',
+    '// (Natural Earth populated places, public domain; see lib/places/SOURCES.md) and the us-atlas state outlines.',
+    '// DO NOT EDIT BY HAND: `node apps/web/scripts/buildPlacesMap.mjs --check` regenerates this file and fails on any',
+    '// difference. PL4 (plan/tasks/PL4-travel-cities/SPEC.md R3 to R6): the cities a travel item may name from the list.',
+    '// SERVER ONLY: the search route and the item store read it; no client component may import it (acceptance #18).',
+    `// ${list.records.length} records. US records: ${list.usKept} kept (${list.usSnapped} on the nearest state within ${STATE_SNAP_KM} km),`,
+    `// ${list.usDropped} left out with no derivable state. Each row is [key, name, lat, lon, population], in key order.`,
+    '',
+    "import { CITY_SEARCH_MAX_RESULTS, cityLabel, type CityParentKind, type CitySearchResult } from '@b8/contracts/travelCities';",
+    '',
+    '/** How many US records of the extract were kept and left out (PL4-L4 bounds the share left out). */',
+    `export const CITY_LIST_US_KEPT = ${list.usKept};`,
+    `export const CITY_LIST_US_DROPPED = ${list.usDropped};`,
+    '',
+    'const ROWS: readonly (readonly [key: string, name: string, lat: number, lon: number, pop: number])[] = [',
+    ...list.records.map((r) => `  [${JSON.stringify(r.key)}, ${JSON.stringify(r.name)}, ${r.lat}, ${r.lon}, ${r.pop}],`),
+    '];',
+    CITY_LIST_CODE,
+  ].join('\n');
+}
+
 /** --verify: every catalog point against the finest outlines the packages carry. */
 function verify() {
   const w10 = require('world-atlas/countries-10m.json');
@@ -669,18 +884,21 @@ if (mode === '--extract-cities') {
   process.exit(0);
 }
 
-const { world, us, worldText, usText, worst, worldCities, usCities, worldCitiesText, usCitiesText } = build();
+const { world, us, worldText, usText, worst, worldCities, usCities, worldCitiesText, usCitiesText, cityList, cityListText } = build();
+// SPEC.md asks for this count on every run: the US records left out of the city list for want of a state.
+console.log(`buildPlacesMap: city list ${cityList.records.length} records; US records ${cityList.usKept} kept, ${cityList.usDropped} dropped with no derivable state (${cityList.usSnapped} placed on the nearest state within ${STATE_SNAP_KM} km)`);
 const outputs = [
   ['lib/places/mapWorld.ts', WORLD_OUT, worldText],
   ['lib/places/mapUs.ts', US_OUT, usText],
   ['lib/places/mapWorldCities.ts', WORLD_CITIES_OUT, worldCitiesText],
   ['lib/places/mapUsCities.ts', US_CITIES_OUT, usCitiesText],
+  ['lib/places/cityList.ts', CITY_LIST_OUT, cityListText],
 ];
 const cityCounts = (cities) => [1, 2, 3, 4].map((u) => cities.filter((c) => c.level <= u).length).join('/');
 if (mode === '--check') {
   const stale = outputs.filter(([, file, text]) => { try { return readFileSync(file, 'utf8') !== text; } catch { return true; } }).map(([name]) => name);
   if (stale.length) fail(`${stale.join(' and ')} differ from a fresh generation; rerun without --check and review the diff`);
-  console.log(`buildPlacesMap: mapWorld.ts, mapUs.ts, mapWorldCities.ts and mapUsCities.ts match a fresh generation (world ${Object.keys(world.outlines).length} outlines, US ${Object.keys(us.outlines).length}; cities by level world ${cityCounts(worldCities)}, US ${cityCounts(usCities)}; projection agreement ${worst.toExponential(1)})`);
+  console.log(`buildPlacesMap: mapWorld.ts, mapUs.ts, mapWorldCities.ts, mapUsCities.ts and cityList.ts match a fresh generation (world ${Object.keys(world.outlines).length} outlines, US ${Object.keys(us.outlines).length}; cities by level world ${cityCounts(worldCities)}, US ${cityCounts(usCities)}; projection agreement ${worst.toExponential(1)})`);
 } else {
   for (const [, file, text] of outputs) writeFileSync(file, text);
   console.log(`buildPlacesMap: wrote ${outputs.map(([name, , text]) => `${name} (${Buffer.byteLength(text)} bytes)`).join(', ')}; world ${Object.keys(world.outlines).length} outlines, US ${Object.keys(us.outlines).length}; cities by level world ${cityCounts(worldCities)}, US ${cityCounts(usCities)}`);

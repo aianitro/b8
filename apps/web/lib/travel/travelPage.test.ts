@@ -193,7 +193,7 @@ describe('TB-U5: the roll-up words (Q5)', () => {
 
 const NAMES = [{ id: 1, displayName: 'ZQTV Ann' }, { id: 2, displayName: 'ZQTV Bob' }, { id: 3, displayName: 'ZQTV Cy' }];
 const item = (id: number, over: Partial<TravelMapItem>): TravelMapItem => ({
-  id, periodStart: '2019-01-01', periodEnd: '2019-12-31', periodLabel: '2019', went: false, needsConfirm: false, places: [], memberIds: [], ...over,
+  id, periodStart: '2019-01-01', periodEnd: '2019-12-31', periodLabel: '2019', went: false, needsConfirm: false, places: [], cities: [], memberIds: [], ...over,
 });
 const MAP_ITEMS: TravelMapItem[] = [
   // France visited by Ann and Bob (2 of 3); Italy visited by all three; Japan visited by Ann with the typed Kyoto too.
@@ -255,11 +255,11 @@ describe('TB-U6: the map adaptation (Q17)', () => {
     expect(PIN_PALETTE.find((c) => c.key === MEMBERS[2].pinColor)?.key).toBe('green');
   });
   it('shows the answer\'s counts verbatim on the chips, a member with none as 0 · 0 · 0', () => {
-    const lone = travelMembers({ members: [{ id: 9, pinColor: 'pink', counts: { countries: 0, states: 0, parks: 0 } }], facts: [] }, [{ id: 9, displayName: 'ZQTV Cy' }]);
+    const lone = travelMembers({ members: [{ id: 9, pinColor: 'pink', counts: { countries: 0, states: 0, parks: 0, cities: 0 } }], facts: [], cityFacts: [] }, [{ id: 9, displayName: 'ZQTV Cy' }]);
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members: lone }));
-    expect(html).toContain('>0 · 0 · 0<');
+    expect(html).toContain('>0 · 0 · 0 · 0<');
     const all = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS }));
-    for (const m of MAP.members) expect(all).toContain(`>${m.counts.countries} · ${m.counts.states} · ${m.counts.parks}<`);
+    for (const m of MAP.members) expect(all).toContain(`>${m.counts.countries} · ${m.counts.states} · ${m.counts.parks} · ${m.counts.cities}<`);
   });
   it('leaves out a member the names read does not hold', () => {
     expect(travelMembers(MAP, NAMES.slice(0, 2)).map((m) => m.id)).toEqual([1, 2]);
@@ -285,7 +285,7 @@ describe('TB-U6: the map adaptation (Q17)', () => {
 const STORED: TripDetail = {
   id: 7, name: 'ZQTV Coast', note: null, precision: 'month', start: '2099-04', end: '2099-04',
   periodStart: '2099-04-01', periodEnd: '2099-04-30', periodLabel: 'April 2099', spansTwoYears: false, tab: 'upcoming',
-  went: false, needsConfirm: false, places: [{ kind: 'country', code: 'JP' }], memberIds: [1, 2],
+  went: false, needsConfirm: false, places: [{ kind: 'country', code: 'JP' }], cities: [], memberIds: [1, 2],
   estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: '20.00', budgetDifference: '20.00',
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };

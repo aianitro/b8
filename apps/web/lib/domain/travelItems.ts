@@ -21,6 +21,7 @@
 import { TRIP_UNDATED_LABEL, compareTripItemPlaces, type TripItemPlace, type TripPrecision, type TripTab } from '@b8/contracts/trips';
 import { tripIsPast } from '@b8/contracts/travel';
 import { isPlaceInCatalog, type PlaceKind } from '@b8/contracts/places';
+import { compareTripCities, type CityParentKind, type CitySource, type TripCity } from '@b8/contracts/travelCities';
 import { periodEndOf, periodLabel, periodStartOf, sortForTab, spansTwoYears, type TripOrderKey } from './trips';
 
 // ─── The period ─────────────────────────────────────────────────────────────────────────────────
@@ -130,4 +131,47 @@ export function itemPlacesOf(rows: readonly StoredItemPlace[]): TripItemPlace[] 
 /** The payload's `memberIds`: ascending and distinct, whatever order the rows arrived in. */
 export function itemMemberIdsOf(ids: readonly number[]): number[] {
   return [...new Set(ids.map(Number))].sort((a, b) => a - b);
+}
+
+// ─── Cities as stored (PL4) ─────────────────────────────────────────────────────────────────────
+
+/**
+ * One city row of `trip_places` as read (`place_kind = 'city'`): its name, its parent (the code is the parent's), its
+ * coordinates (both NULL for an unresolved city, never 0) and where they came from.
+ */
+export interface StoredItemCity {
+  name: string;
+  parentKind: CityParentKind;
+  code: string;
+  lat: number | null;
+  lon: number | null;
+  source: CitySource;
+}
+
+/** Whether a parent can hold a city today: in its catalog, and never the United States as a country (a US city needs a state). */
+function cityParentInCatalog(c: { parentKind: CityParentKind; code: string }): boolean {
+  return !(c.parentKind === 'country' && c.code === 'US') && isPlaceInCatalog(c.parentKind, c.code);
+}
+
+/**
+ * The payload's `cities` from the stored rows: an orphan parent is left out (as `itemPlacesOf` leaves out an orphan place),
+ * the coordinates are dropped (an item response never carries them, SPEC.md R15), and the result is in
+ * `compareTripCities` order, the contract's comparator itself, which equals the database's `COLLATE "C"` order.
+ */
+export function itemCitiesOf(rows: readonly StoredItemCity[]): TripCity[] {
+  return rows
+    .filter(cityParentInCatalog)
+    .map((r): TripCity => ({ name: r.name, parentKind: r.parentKind, code: r.code, source: r.source }))
+    .sort(compareTripCities);
+}
+
+/** The map's view of the stored rows: parent, name and coordinates (null together when unresolved), orphans left out. */
+export function itemMapCitiesOf(rows: readonly StoredItemCity[]): { parentKind: CityParentKind; code: string; name: string; lat: number | null; lon: number | null }[] {
+  return rows
+    .filter(cityParentInCatalog)
+    .map((r) => {
+      const resolved = r.lat !== null && r.lon !== null;
+      return { parentKind: r.parentKind, code: r.code, name: r.name, lat: resolved ? Number(r.lat) : null, lon: resolved ? Number(r.lon) : null };
+    })
+    .sort(compareTripCities);
 }

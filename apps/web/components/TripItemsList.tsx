@@ -1,6 +1,6 @@
 // Travel (TV1b, SPEC-TV1b.md Q3, Q4, Q10) — one tab's travel items on /travel: a card per item, the name linking to
 // /travel/<id>, the period in words ("Date unknown" for an undated item), the item's places by their labels ("Japan",
-// "Kyoto, Japan"), one colour dot per member who went, and the money block of `TripsList`, by `TripsList`'s own rules.
+// "Kyoto, Japan"), then its cities ("Zqtown, Illinois" with the parent's flag, PL4), one colour dot per member who went, and the money block of `TripsList`, by `TripsList`'s own rules.
 //
 // THE MONEY BLOCK ONLY WHEN THERE IS MONEY. An item with no budget, no planned line and no linked charge (most converted
 // visits) shows no figures at all: no "—", no "No planned items yet.". A dash there would read as a missing figure, and
@@ -24,7 +24,8 @@ import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
 import type { TripSummary } from '@b8/contracts/trips';
-import { showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
+import { cityText, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
+import type { TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
 
@@ -34,8 +35,11 @@ export interface ListMember {
   pinColor: PinColor;
 }
 
-/** The item's places as one comma-joined line of labels; an orphan (no label) is left out. */
-export function placesLine(t: Pick<TripSummary, 'places'>): string {
+/**
+ * The item's places, then its cities (PL4), as one comma-joined line of labels; an orphan (no label) is left out. A
+ * summary always carries `cities`; the key is optional here only so a caller holding places alone still reads the same.
+ */
+export function placesLine(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): string {
   const out: string[] = [];
   for (const p of t.places) {
     const label = travelPlaceLabel(p);
@@ -43,6 +47,7 @@ export function placesLine(t: Pick<TripSummary, 'places'>): string {
     const flag = placeFlag(p);
     out.push(flag === null ? label : `${flag} ${label}`);
   }
+  for (const c of t.cities ?? []) out.push(cityText(c));
   return out.join(', ');
 }
 

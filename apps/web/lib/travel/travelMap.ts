@@ -12,6 +12,9 @@
 //   - With a `who` focus only that member's pins are drawn; `mapFill` does the same for the filled ones.
 //   - A typed place ("Kyoto" inside Japan) already pins at its parent: the facts carry only the parent's kind and code,
 //     and an orphan code yields no fact at all (`deriveTravelMap`). Nothing here can draw either.
+//   - A PINLESS fact (PL4: the parent of a resolved city, supported by nothing else) still counts in the fill ramp, so
+//     the state or country is shaded, but draws no pin of its own: the city has its own pin at its own point
+//     (`lib/places/cityPins.ts`). `pinnedVisits` and `travelHollowPins` leave it out; `travelVisits` keeps it.
 //   - The chip counts are the answer's `counts`, verbatim; nothing is recounted here.
 //   - A tooltip line reads `Visited <label>` or `Planned <label>`, `<label>` being the item's period label as the
 //     answer carries it, or just `Visited` / `Planned` when the label is null (an undated item): never a 0, never
@@ -54,15 +57,30 @@ export function travelVisits(facts: readonly TravelMapFact[]): PlaceVisit[] {
 }
 
 /**
+ * PL4: the visits that get a pin, from the visits the fill shows: those of a pinless `visited` fact are left out. With no
+ * pinless fact (a map without cities) this is `visits` itself, element for element.
+ */
+export function pinnedVisits(visits: readonly PlaceVisit[], facts: readonly TravelMapFact[]): PlaceVisit[] {
+  const pinless = new Set<string>();
+  for (const f of facts) if (f.status === 'visited' && f.pinless === true) pinless.add(`${f.kind} ${f.code} ${f.memberId}`);
+  if (pinless.size === 0) return [...visits];
+  const out: PlaceVisit[] = [];
+  for (const v of visits) if (!pinless.has(`${v.kind} ${v.code} ${v.memberId}`)) out.push(v);
+  return out;
+}
+
+/**
  * The hollow pins: one per `planned` fact whose member has no `visited` fact for the same place, only `who`'s when focused.
+ * PL4: a pinless `planned` fact draws no hollow pin (its city's own pin is the hollow one), and a pinless `visited` fact,
+ * which draws no filled pin, does not hide a hollow one either.
  * Ordered by kind, code in byte order, then member id, as the PL2 plan-based rule ordered them (removed in TV1d).
  */
 export function travelHollowPins(facts: readonly TravelMapFact[], who: number | null): HollowPin[] {
   const visited = new Set<string>();
-  for (const f of facts) if (f.status === 'visited') visited.add(`${f.kind} ${f.code} ${f.memberId}`);
+  for (const f of facts) if (f.status === 'visited' && f.pinless !== true) visited.add(`${f.kind} ${f.code} ${f.memberId}`);
   const out: HollowPin[] = [];
   for (const f of facts) {
-    if (f.status !== 'planned') continue;
+    if (f.status !== 'planned' || f.pinless === true) continue;
     if (who !== null && f.memberId !== who) continue;
     if (visited.has(`${f.kind} ${f.code} ${f.memberId}`)) continue;
     out.push({ kind: f.kind, code: f.code, memberId: f.memberId });

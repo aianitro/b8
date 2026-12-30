@@ -384,9 +384,9 @@ describe('TB-P7: the map', () => {
   it('shows the answer\'s counts on the chips as literal text', async () => {
     const html = await travel();
     const chip = (id: number) => html.slice(html.indexOf(`data-member-chip="${id}"`), html.indexOf('</li>', html.indexOf(`data-member-chip="${id}"`)));
-    expect(chip(ann)).toContain('>3 · 0 · 0<');
-    expect(chip(bob)).toContain('>3 · 0 · 0<');
-    expect(chip(cy)).toContain('>2 · 1 · 0<');
+    expect(chip(ann)).toContain('>3 · 0 · 0 · 0<');
+    expect(chip(bob)).toContain('>3 · 0 · 0 · 0<');
+    expect(chip(cy)).toContain('>2 · 1 · 0 · 0<');
   });
   it('lists the three-place, three-member item once', async () => {
     expect(count(await travel({ tab: 'past' }), 'ZQTV Many<')).toBe(1);
@@ -509,12 +509,12 @@ describe('TB-P10: edits through the routes the UI uses', () => {
   it('deletes an item: its row, its pins and its chip counts go', async () => {
     const t = await item('Delete', { precision: 'year', start: '2012', end: '2012', places: [['country', 'NZ']], members: [ann] });
     const chip = (html: string) => html.slice(html.indexOf(`data-member-chip="${ann}"`), html.indexOf('</li>', html.indexOf(`data-member-chip="${ann}"`)));
-    expect(chip(await travel())).toContain('>1 · 0 · 0<');
+    expect(chip(await travel())).toContain('>1 · 0 · 0 · 0<');
     expect((await remove(t)).status).toBe(200);
     const html = await travel({ tab: 'past' });
     expect(rowIds(html)).not.toContain(t);
     expect(html).not.toContain('data-code="NZ"');
-    expect(chip(html)).toContain('>0 · 0 · 0<');
+    expect(chip(html)).toContain('>0 · 0 · 0 · 0<');
   });
   it('refuses a duplicate place with a sentence and leaves the item unchanged', async () => {
     const t = await item('Dup', { start: '2099-08-20', places: [['country', 'JP']] });

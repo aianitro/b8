@@ -47,7 +47,7 @@ describe('the period of an item', () => {
   it('an undated summary built from it passes the contract (null together, label never null)', () => {
     const period = itemPeriodOf(null, null, null);
     const summary = {
-      id: 1, name: 'ZQTV Item', note: null, ...period, went: false, needsConfirm: false, places: [], memberIds: [],
+      id: 1, name: 'ZQTV Item', note: null, ...period, went: false, needsConfirm: false, places: [], cities: [], memberIds: [],
       tab: itemTab({ periodEnd: period.periodEnd, went: false, needsConfirm: false }, '2027-03-10'),
       estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, lineCount: 0,
     };

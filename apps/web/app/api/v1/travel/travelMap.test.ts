@@ -113,7 +113,7 @@ describe('TV1-M2 nothing to show', () => {
       await client.query('BEGIN');
       await client.query('DELETE FROM trips');
       await client.query('DELETE FROM household_members');
-      expect(TravelMapResponseSchema.parse(await travelMapFrom(client))).toEqual({ members: [], facts: [] });
+      expect(TravelMapResponseSchema.parse(await travelMapFrom(client))).toEqual({ members: [], facts: [], cityFacts: [] });
     } finally {
       await client.query('ROLLBACK');
       client.release();
@@ -122,9 +122,9 @@ describe('TV1-M2 nothing to show', () => {
 
   it('a member with no item has counts of zero, present and not absent, and no fact', async () => {
     expect(await membersOf()).toEqual([
-      { id: a, pinColor: 'teal', counts: { countries: 0, states: 0, parks: 0 } },
-      { id: b, pinColor: 'gold', counts: { countries: 0, states: 0, parks: 0 } },
-      { id: c, pinColor: 'pink', counts: { countries: 0, states: 0, parks: 0 } },
+      { id: a, pinColor: 'teal', counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
+      { id: b, pinColor: 'gold', counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
+      { id: c, pinColor: 'pink', counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
     ]);
     expect(await factsOf()).toEqual([]);
   });
@@ -138,7 +138,7 @@ describe('TV1-M3 visited and planned', () => {
       { memberId: a, kind: 'country', code: 'PT', status: 'visited', itemId: old, label: '2001' },
       { memberId: a, kind: 'country', code: 'PT', status: 'planned', itemId: next, label: 'May 1, 2099' },
     ]);
-    expect((await membersOf())[0].counts).toEqual({ countries: 1, states: 0, parks: 0 });
+    expect((await membersOf())[0].counts).toEqual({ countries: 1, states: 0, parks: 0, cities: 0 });
   });
 
   it('a member not on the item has no fact; an item with no member, or no place, gives none', async () => {
@@ -161,25 +161,25 @@ describe('TV1-M3 visited and planned', () => {
     await item('Went', { start: '2099-01-01', went: true, places: [['park', 'zion']], members: [a] });
     await item('Pending', { start: '2001-01-01', needsConfirm: true, places: [['park', 'arch']], members: [a] });
     expect((await factsOf()).map((f) => `${f.code}:${f.status}`)).toEqual(['arch:planned', 'zion:visited']);
-    expect((await membersOf())[0].counts).toEqual({ countries: 0, states: 0, parks: 1 });
+    expect((await membersOf())[0].counts).toEqual({ countries: 0, states: 0, parks: 1, cities: 0 });
   });
 
   it('a typed place pins and counts as its parent, once', async () => {
     await item('Kyoto', { precision: 'year', start: '2001', places: [['country', 'JP', 'Kyoto'], ['country', 'JP']], members: [c] });
     await item('Osaka', { precision: 'year', start: '2002', places: [['country', 'JP', 'Osaka']], members: [c] });
     expect((await factsOf()).map((f) => `${f.kind}:${f.code}:${f.status}`)).toEqual(['country:JP:visited']);
-    expect((await membersOf())[2].counts).toEqual({ countries: 1, states: 0, parks: 0 });
+    expect((await membersOf())[2].counts).toEqual({ countries: 1, states: 0, parks: 0, cities: 0 });
   });
 
   it('an orphan code on an item gives no fact and no count', async () => {
     await item('Orphan', { precision: 'year', start: '2001', places: [['country', 'ZZ']], members: [a] });
     expect(await factsOf()).toEqual([]);
-    expect((await membersOf())[0].counts).toEqual({ countries: 0, states: 0, parks: 0 });
+    expect((await membersOf())[0].counts).toEqual({ countries: 0, states: 0, parks: 0, cities: 0 });
   });
 
   it('the same country on three past items counts once', async () => {
     for (const y of ['2001', '2002', '2003']) await item(`Repeat ${y}`, { precision: 'year', start: y, places: [['country', 'IE']], members: [b] });
-    expect((await membersOf())[1].counts).toEqual({ countries: 1, states: 0, parks: 0 });
+    expect((await membersOf())[1].counts).toEqual({ countries: 1, states: 0, parks: 0, cities: 0 });
   });
 });
 
@@ -197,10 +197,10 @@ describe('TV1-M5 nothing but ids, codes and labels', () => {
     await item('Keys', { places: [['country', 'PT']], members: [a] });
     const r = await get(auth.read);
     const data = r.body.data as TravelMapResponse;
-    expect(Object.keys(data).sort()).toEqual(['facts', 'members']);
+    expect(Object.keys(data).sort()).toEqual(['cityFacts', 'facts', 'members']);
     for (const m of data.members) {
       expect(Object.keys(m).sort()).toEqual(['counts', 'id', 'pinColor']);
-      expect(Object.keys(m.counts).sort()).toEqual(['countries', 'parks', 'states']);
+      expect(Object.keys(m.counts).sort()).toEqual(['cities', 'countries', 'parks', 'states']);
     }
     for (const f of data.facts) expect(Object.keys(f).sort()).toEqual(['code', 'itemId', 'kind', 'label', 'memberId', 'status']);
   });

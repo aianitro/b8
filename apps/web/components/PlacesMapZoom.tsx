@@ -42,8 +42,11 @@ const BUTTON_STEP = 2;
 const TAP_REACH = 24;
 const TIP_GAP = 6;
 const HIDE_DELAY = 300;
-/** A drawn pin: the browser's teardrop or the installed app's dot (CSS shows one of the two). */
-const PIN = '[data-pin-glyph],[data-plan-pin-glyph],[data-pin],[data-plan-pin]';
+/**
+ * A drawn pin: the browser's teardrop or the installed app's dot (CSS shows one of the two), or, since PL4, a city's
+ * diamond, whose row is keyed and tipped like any other.
+ */
+const PIN = '[data-pin-glyph],[data-plan-pin-glyph],[data-pin],[data-plan-pin],[data-city-pin]';
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 

@@ -7,6 +7,9 @@
 // a gift or a figure whatever a future edit does to the derivation: it is never handed one. The answer is the same for
 // both people, as places and members are household data.
 //
+// CITIES (PL4). A city row is read with its coordinates (the map draws its own pin there) and handed to the derivation
+// beside the places; a city row is never in `places`. The map answer is the only place coordinates leave the server.
+//
 // DERIVED ON EVERY READ, NEVER STORED. Past or upcoming depends on the calendar day, so the map is recomputed from the
 // items by the contract's own `deriveTravelMap`, the pure rule both the server and any later page share. "Today" is the
 // database's `CURRENT_DATE`, read in the SAME snapshot as the rows (one REPEATABLE READ, READ ONLY transaction), so an
@@ -20,7 +23,7 @@ import db from './db';
 import { deriveTravelMap, type TravelMapItem, type TravelMapResponse } from '@b8/contracts/travel';
 import type { PinColor } from '@b8/contracts/places';
 import type { TripPrecision } from '@b8/contracts/trips';
-import { itemMemberIdsOf, itemPeriodOf, itemPlacesOf, type StoredItemPlace } from './domain/travelItems';
+import { itemMapCitiesOf, itemMemberIdsOf, itemPeriodOf, itemPlacesOf, type StoredItemCity, type StoredItemPlace } from './domain/travelItems';
 
 /** Anything that runs a query: the pool's client inside the snapshot, or a test's own client. */
 type Queryable = { query: PoolClient['query'] };
@@ -33,6 +36,7 @@ interface ItemRow {
   went: boolean;
   needs_confirm: boolean;
   places: StoredItemPlace[];
+  cities: StoredItemCity[];
   member_ids: number[];
 }
 
@@ -48,7 +52,10 @@ export async function travelMapFrom(q: Queryable): Promise<TravelMapResponse> {
   const items = await q.query<ItemRow>(`
     SELECT tr.id, tr.precision, tr.start_text, tr.end_text, tr.went, tr.needs_confirm,
            (SELECT COALESCE(json_agg(json_build_object('kind', p.place_kind, 'code', p.place_code, 'name', p.place_name)), '[]'::json)
-              FROM trip_places p WHERE p.trip_id = tr.id) AS places,
+              FROM trip_places p WHERE p.trip_id = tr.id AND p.place_kind <> 'city') AS places,
+           (SELECT COALESCE(json_agg(json_build_object('name', p.place_name, 'parentKind', p.parent_kind, 'code', p.place_code,
+                                                       'lat', p.lat, 'lon', p.lon, 'source', p.geo_source)), '[]'::json)
+              FROM trip_places p WHERE p.trip_id = tr.id AND p.place_kind = 'city') AS cities,
            (SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = tr.id) AS member_ids
       FROM trips tr
      WHERE EXISTS (SELECT 1 FROM trip_places p WHERE p.trip_id = tr.id)
@@ -65,6 +72,7 @@ export async function travelMapFrom(q: Queryable): Promise<TravelMapResponse> {
       went: r.went,
       needsConfirm: r.needs_confirm,
       places: itemPlacesOf(r.places),
+      cities: itemMapCitiesOf(r.cities),
       memberIds: itemMemberIdsOf(r.member_ids),
     };
   });

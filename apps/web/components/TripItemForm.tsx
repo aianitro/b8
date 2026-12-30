@@ -19,6 +19,12 @@
 // its own sentence, shown inline, the item unchanged). The form refuses to add the same place twice before sending, so
 // the common slip never costs a round trip.
 //
+// CITIES (PL4, plan/tasks/PL4-travel-cities/SPEC.md R1). Above the place picker a two-way switch chooses what to add: a
+// "Country, state or park" (PL2a's own picker, its two modes and labels untouched) or a "City" (`CityPlacePicker`: a search
+// over the bundled list, or a typed town with its country and, for the United States, its state). The cities are their own
+// chips after the places, with the parent's flag and label, and their own list in the request (`cities`), sent only when
+// it changed, exactly as `places` is. A city already on the item is refused here before any request.
+//
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every button `min-h-11` on a phone.
 
 import { useState, useTransition } from 'react';
@@ -33,10 +39,16 @@ import {
   type TravelItemFormValue,
 } from '@/lib/travel/travelPage';
 import PlacePlanPlace, { type PlanPlaceMode } from './PlacePlanPlace';
+import CityPlacePicker from './CityPlacePicker';
 import { placeFlag } from '@/lib/places/flag';
+import { CITY_UNRESOLVED_TEXT, cityText, sameCities, type FormCity } from '@/lib/travel/travelPage';
 
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
 const LABEL = 'text-xs font-medium text-gray-500';
+const TOGGLE = 'min-h-11 px-3 py-1.5 text-sm rounded-lg transition-colors disabled:opacity-50 sm:min-h-0';
+/** What the Places part adds: a catalog or typed place (PL2a's picker), or a city (PL4). */
+type AddWhat = 'place' | 'city';
+const ADD_WHAT_LABEL: Record<AddWhat, string> = { place: 'Country, state or park', city: 'City' };
 const PRECISION_LABEL: Record<TripPrecision, string> = { day: 'Exact days', month: 'Month', year: 'Year' };
 /** Any Unicode whitespace, so a typed place of only invisible spaces counts as blank. */
 const WHITE_SPACE = new RegExp('\\p{White_Space}', 'gu');
@@ -114,6 +126,7 @@ export default function TripItemForm({ item, members, today, onDone }: {
   const [code, setCode] = useState('');
   const [typedName, setTypedName] = useState('');
   const [placeError, setPlaceError] = useState<string | null>(null);
+  const [what, setWhat] = useState<AddWhat>('place');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, startRefresh] = useTransition();
@@ -149,6 +162,16 @@ export default function TripItemForm({ item, members, today, onDone }: {
     set({ places: [...v.places, place] });
     setCode('');
     setTypedName('');
+  }
+
+  function addCity(city: FormCity): boolean {
+    setPlaceError(null);
+    if (v.cities.some((c) => sameCities([c], [city]))) {
+      setPlaceError('That city is already on this item.');
+      return false;
+    }
+    set({ cities: [...v.cities, city] });
+    return true;
   }
 
   function toggleMember(id: number, on: boolean) {
@@ -269,15 +292,48 @@ export default function TripItemForm({ item, members, today, onDone }: {
               </li>
             ))}
           </ul>
-        ) : <p className="mt-1 text-xs text-gray-400">No places yet.</p>}
-        <div className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
-          <PlacePlanPlace mode={mode} kind={kind} code={code} name={typedName} busy={busy}
-            onMode={switchMode} onKind={setKind} onCode={setCode} onName={setTypedName} />
+        ) : v.cities.length === 0 ? <p className="mt-1 text-xs text-gray-400">No places yet.</p> : null}
+        {v.cities.length > 0 ? (
+          <ul data-item-cities-edit="" className="mt-1 flex min-w-0 flex-wrap gap-2">
+            {v.cities.map((c) => (
+              <li key={`${c.parentKind}-${c.code}-${c.name.toLowerCase()}`} data-item-city-chip={c.source ?? 'new'}
+                className="flex min-w-0 items-center gap-1 rounded-full border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
+                <span className="min-w-0 break-words">
+                  {cityText(c)}
+                  {c.source === 'unresolved' ? <span className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
+                </span>
+                <button type="button" disabled={busy} aria-label={`Remove ${cityText(c)}`}
+                  onClick={() => set({ cities: v.cities.filter((x) => !sameCities([x], [c])) })}
+                  className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 disabled:opacity-50 sm:min-h-6 sm:min-w-6">×</button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <div role="group" aria-label="What to add" className="mt-2 flex flex-wrap gap-2">
+          {(['place', 'city'] as const).map((w) => (
+            <button key={w} type="button" data-place-what={w} aria-pressed={what === w} disabled={busy}
+              onClick={() => { setWhat(w); setPlaceError(null); }}
+              className={`${TOGGLE} ${what === w ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+              {ADD_WHAT_LABEL[w]}
+            </button>
+          ))}
         </div>
-        <button type="button" data-item-add-place="" disabled={busy || code === ''} onClick={addPlace}
-          className="mt-2 min-h-11 rounded-lg border border-gray-200 px-3 text-sm text-gray-600 hover:border-gray-300 hover:text-gray-800 disabled:opacity-50 sm:min-h-0 sm:py-1.5">
-          Add place
-        </button>
+        {what === 'place' ? (
+          <>
+            <div className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
+              <PlacePlanPlace mode={mode} kind={kind} code={code} name={typedName} busy={busy}
+                onMode={switchMode} onKind={setKind} onCode={setCode} onName={setTypedName} />
+            </div>
+            <button type="button" data-item-add-place="" disabled={busy || code === ''} onClick={addPlace}
+              className="mt-2 min-h-11 rounded-lg border border-gray-200 px-3 text-sm text-gray-600 hover:border-gray-300 hover:text-gray-800 disabled:opacity-50 sm:min-h-0 sm:py-1.5">
+              Add place
+            </button>
+          </>
+        ) : (
+          <div className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
+            <CityPlacePicker busy={busy} onAdd={addCity} />
+          </div>
+        )}
         {placeError ? <p className="mt-1 text-sm text-red-500">{placeError}</p> : null}
       </fieldset>
 
@@ -294,7 +350,7 @@ export default function TripItemForm({ item, members, today, onDone }: {
             ))}
           </div>
         )}
-        {v.places.length > 0 && v.memberIds.length === 0 ? <p data-no-member-note="" className="mt-1 text-xs text-gray-500">{NO_MEMBER_NOTE}</p> : null}
+        {(v.places.length > 0 || v.cities.length > 0) && v.memberIds.length === 0 ? <p data-no-member-note="" className="mt-1 text-xs text-gray-500">{NO_MEMBER_NOTE}</p> : null}
       </fieldset>
 
       {went ? (

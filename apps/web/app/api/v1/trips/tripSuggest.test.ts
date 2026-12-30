@@ -570,7 +570,9 @@ describe('trip suggestions (TR1b)', () => {
     const SUMMARY_KEYS = ['actual', 'chargeCount', 'difference', 'end', 'estimate', 'id', 'lineCount', 'name', 'note', 'periodEnd', 'periodLabel',
       'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', 'budget', 'budgetDifference',
       // TV1a: every trip payload also carries the travel-item keys (plan/tasks/TV1-travel-unify/CONTRACT.md).
-      'went', 'needsConfirm', 'places', 'memberIds'].sort();
+      'went', 'needsConfirm', 'places', 'memberIds',
+      // PL4: and the item's cities, beside its places (plan/tasks/PL4-travel-cities/CONTRACT.md).
+      'cities'].sort();
     for (const tab of ['upcoming', 'past']) {
       const r = await api.list(tab);
       const trips = apiSuccessResponseSchema(TripListResponseSchema).parse(r.body).data.trips;

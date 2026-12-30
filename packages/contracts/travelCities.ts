@@ -1,0 +1,297 @@
+// Travel cities (PL4) — a travel item may hold CITIES, each pinned at its own coordinates on the /travel map. This file is the
+// contract of the city half of an item: the request and response shapes, the stable key of a bundled city, and the pure
+// identity, order and label rules that the server, the page and the map all share. Written to plan/tasks/PL4-travel-cities/
+// (SPEC.md R1 to R18, CONTRACT.md). The endpoints, stated once (all under /api/v1; the envelope is `apiResponseSchema(...)`
+// from envelope.ts, and every schema named "...ResponseSchema" below is the schema of its `data`):
+//
+//   GET   /travel/cities/search?q=     CitySearchQuerySchema → CitySearchResponseSchema
+//         400 INVALID_INPUT when `q` is not 2 to 60 characters after trimming; 401 without a session or token; a read-scope
+//         token is allowed (a GET). Searches the BUNDLED list only and never calls a geocoder.
+//   POST  /trips and PATCH /trips/[id]  — paths, envelopes, statuses and error codes are unchanged; the bodies gain an optional
+//         `cities` (TripCitiesRequestSchema, see trips.ts) and every item response gains a sibling `cities`
+//         (TripCitiesResponseSchema). A geocoder failure is NEVER an error status: the city is saved as `unresolved`.
+//
+// A CITY IS NOT A CATALOG PLACE. `PlaceKind`, `PLACE_KINDS` and `isPlaceInCatalog` do not know cities and must not: a city lives
+// in its own array beside `places`, so every kind-keyed map, pin and fill in the code stays valid. A city is a name INSIDE a
+// parent: a catalog country (any country but the United States) or a US state. `parentKind` says which, because the two code
+// spaces collide (Illinois and Israel are both IL). A US city needs a state; `{ parentKind: 'country', code: 'US' }` is refused.
+//
+// THE SERVER DECIDES COORDINATES. A request carries either `{ listKey }` (a bundled city) or `{ parentKind, code, name }` (a
+// typed town); it can never carry `lat`, `lon`, `source` or `cityKey` (strict objects refuse them), so a client cannot put a pin
+// anywhere. Coordinates come from the bundled list or from a geocoder answer the server validated, and they never travel in an
+// item response (`TripCitySchema` has no coordinate and no key); only `GET /travel/map` carries them (travel.ts).
+//
+// THE LIST KEY (R3). `c:<ISO2>:<lat x 100>:<lon x 100>` for a city in a country, `s:<STATE>:<lat x 100>:<lon x 100>` for a US
+// city. The two numbers are the latitude and longitude times 100 rounded half away from zero to an integer, sign kept, no
+// padding, and negative zero written 0. The key never contains the name. The rounding is done on the decimal text of the number
+// (not on a float product), so 1.005 gives 101 and -1.005 gives -101.
+//
+// NULL MEANS UNKNOWN. An UNRESOLVED city has no coordinates anywhere; none of these shapes ever holds 0 for "unknown".
+//
+// Layering: `zod`, `./places` and `./placePlans` only (the catalog lookups and the typed-name rule are shared, not copied).
+// trips.ts and travel.ts import this file, so it must not import either of them. No `next/*`, no `pg`, no `lib/**`, no clock,
+// no locale-aware comparison: every order below is by code point.
+
+import { z } from 'zod';
+import { isPlaceInCatalog } from './places';
+import { PLACE_PLAN_NAME_MAX, normalizePlanName, planPlaceLabel } from './placePlans';
+
+// ─── Constants ───────────────────────────────────────────────────────────────────────────────
+
+/** An item holds at most this many cities; the 51st is `400 INVALID_INPUT`. */
+export const TRIP_MAX_CITIES = 50;
+/** `GET /travel/cities/search` returns at most this many results. */
+export const CITY_SEARCH_MAX_RESULTS = 8;
+/** `q` is trimmed and must be this many characters at least, and at most `CITY_SEARCH_QUERY_MAX`. */
+export const CITY_SEARCH_QUERY_MIN = 2;
+export const CITY_SEARCH_QUERY_MAX = 60;
+
+/** The two kinds of parent a city can sit in; also the order cities sort in (country before state). */
+export const CITY_PARENT_KINDS = ['country', 'state'] as const;
+export const CityParentKindSchema = z.enum(CITY_PARENT_KINDS);
+export type CityParentKind = z.infer<typeof CityParentKindSchema>;
+
+/** Where a stored city's position came from: the bundled list, a validated geocoder answer, or nowhere (unresolved). */
+export const CITY_SOURCES = ['list', 'geocoded', 'unresolved'] as const;
+export const CitySourceSchema = z.enum(CITY_SOURCES);
+export type CitySource = z.infer<typeof CitySourceSchema>;
+
+/** The shape of a list key; `parseCityListKey` also checks the canonical numbers, the catalog and the ranges. */
+export const CITY_LIST_KEY_PATTERN = /^[cs]:[A-Z]{2}:-?[0-9]{1,5}:-?[0-9]{1,6}$/;
+
+const CITY_NAME_MESSAGE = `must be 1 to ${PLACE_PLAN_NAME_MAX} characters with no control or invisible characters`;
+
+// ─── Pure functions ──────────────────────────────────────────────────────────────────────────
+
+/** Whether (parentKind, code) is a legal parent of a city: in its catalog, and not the United States as a country. */
+function parentIsValid(parentKind: CityParentKind, code: string): boolean {
+  if (parentKind === 'country' && code === 'US') return false;
+  return isPlaceInCatalog(parentKind, code);
+}
+
+/**
+ * `degrees` times 100, rounded half away from zero, as an integer, from the DECIMAL TEXT of the number so a float product such
+ * as 1.005 * 100 = 100.49999999999999 cannot round the wrong way. Negative zero is returned as 0.
+ */
+function hundredths(degrees: number): number {
+  const magnitude = Math.abs(degrees);
+  const text = String(magnitude);
+  let scaled: number;
+  if (text.includes('e')) {
+    // Only a tiny magnitude prints in exponent form inside the allowed range; it rounds to 0 either way.
+    scaled = Math.round(magnitude * 100);
+  } else {
+    const [whole = '0', fraction = ''] = text.split('.');
+    const padded = `${fraction}000`;
+    scaled = Number(whole) * 100 + Number(padded.slice(0, 2));
+    if (padded.charAt(2) >= '5') scaled += 1;
+  }
+  return degrees < 0 && scaled !== 0 ? -scaled : scaled;
+}
+
+/**
+ * The key of a bundled city: the parent letter (c country, s state), the parent code, latitude x 100 and longitude x 100
+ * rounded half away from zero, negative zero written 0. Throws `RangeError` for a non-finite or out-of-range coordinate
+ * (latitude beyond 90, longitude beyond 180) and for a parent that is not a legal city parent (a code outside its catalog, or
+ * the United States as a country).
+ */
+export function cityListKey(parentKind: CityParentKind, code: string, lat: number, lon: number): string {
+  if (!Number.isFinite(lat) || Math.abs(lat) > 90) throw new RangeError('latitude must be a number from -90 to 90');
+  if (!Number.isFinite(lon) || Math.abs(lon) > 180) throw new RangeError('longitude must be a number from -180 to 180');
+  if (!parentIsValid(parentKind, code)) throw new RangeError('the parent is not in its catalog');
+  return `${parentKind === 'country' ? 'c' : 's'}:${code}:${hundredths(lat)}:${hundredths(lon)}`;
+}
+
+/** The numbers of a canonical key text: an integer with no sign for zero, no leading zero, no `-0`. */
+const KEY_PARTS = /^([cs]):([A-Z]{2}):(-?(?:0|[1-9][0-9]{0,4})):(-?(?:0|[1-9][0-9]{0,5}))$/;
+
+/**
+ * The parts of a list key, or `null` when `key` is not exactly what `cityListKey` writes: a different shape, `-0`, a leading
+ * zero, a parent code outside its catalog, a US country, a latitude beyond 90 or a longitude beyond 180 (in hundredths, 9000
+ * and 18000). Never throws.
+ */
+export function parseCityListKey(
+  key: string,
+): { parentKind: CityParentKind; code: string; latE2: number; lonE2: number } | null {
+  if (typeof key !== 'string') return null;
+  const m = KEY_PARTS.exec(key);
+  if (m === null) return null;
+  const parentKind: CityParentKind = m[1] === 'c' ? 'country' : 'state';
+  const code = m[2] as string;
+  const latText = m[3] as string;
+  const lonText = m[4] as string;
+  if (latText === '-0' || lonText === '-0') return null;
+  const latE2 = Number(latText);
+  const lonE2 = Number(lonText);
+  if (Math.abs(latE2) > 9000 || Math.abs(lonE2) > 18000) return null;
+  if (!parentIsValid(parentKind, code)) return null;
+  return { parentKind, code, latE2, lonE2 };
+}
+
+/**
+ * Identity of a city on an item or a map: parent kind, parent code and the normalised name lower-cased, as the database's
+ * unique index (parent_kind, place_code, lower(place_name)) and `itemPlaceKey` in trips.ts do. "Zqtown" and "ZQTOWN" in one
+ * parent are one city; the same name under the state IL and the country IL are two.
+ */
+export function cityIdentity(c: { parentKind: CityParentKind; code: string; name: string }): string {
+  return `${c.parentKind}\u0000${c.code}\u0000${(normalizePlanName(c.name) ?? c.name).toLowerCase()}`;
+}
+
+/** Unicode code point order (UTF-16 order differs for astral characters, and the database does not use it). */
+function compareCodePoints(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i) as number;
+    const cb = b.codePointAt(j) as number;
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    i += ca > 0xffff ? 2 : 1;
+    j += cb > 0xffff ? 2 : 1;
+  }
+  if (i < a.length) return 1;
+  if (j < b.length) return -1;
+  return 0;
+}
+
+/**
+ * The total order of an item's cities: parent kind (country, state), then parent code in byte order, then name in code point
+ * order, with NO case-folding. The store's ORDER BY must equal this (`COLLATE "C"`). Two cities that compare 0 have the same
+ * name, so they are the same city.
+ */
+export function compareTripCities(
+  a: { parentKind: CityParentKind; code: string; name: string },
+  b: { parentKind: CityParentKind; code: string; name: string },
+): number {
+  const ka = CITY_PARENT_KINDS.indexOf(a.parentKind);
+  const kb = CITY_PARENT_KINDS.indexOf(b.parentKind);
+  if (ka !== kb) return ka - kb;
+  if (a.code !== b.code) return a.code < b.code ? -1 : 1;
+  return compareCodePoints(a.name, b.name);
+}
+
+/**
+ * 'Zqtown, Illinois': the name, a comma, the parent's catalog name; `null` when the parent is not in the catalog. It reuses
+ * `planPlaceLabel`, so a typed place and a city read alike everywhere.
+ */
+export function cityLabel(c: { name: string; parentKind: CityParentKind; code: string }): string | null {
+  return planPlaceLabel({ kind: c.parentKind, code: c.code, name: c.name });
+}
+
+// ─── Requests ────────────────────────────────────────────────────────────────────────────────
+
+/** A bundled-city key: the shape, and then every rule of `parseCityListKey`. */
+export const CityListKeySchema = z
+  .string()
+  .regex(CITY_LIST_KEY_PATTERN, 'must be a bundled-city key')
+  .refine((k) => parseCityListKey(k) !== null, 'is not a bundled-city key');
+
+/** A typed city name in a request: refused unless `normalizePlanName` accepts it; parsed to the normalised form. */
+const CityNameRequestSchema = z
+  .string()
+  .refine((s) => normalizePlanName(s) !== null, CITY_NAME_MESSAGE)
+  .transform((s) => normalizePlanName(s) ?? s);
+
+/** `{ listKey }`: a city of the bundled list. Whether the key names a bundled city is the server's check. */
+export const TripCityListRequestSchema = z.strictObject({ listKey: CityListKeySchema });
+
+/**
+ * `{ parentKind, code, name }`: a typed town inside a catalog country or US state. The United States is not a country parent
+ * (the issue is on `parentKind`: a US city needs a state); a code outside the catalog of its kind is refused on `code`.
+ */
+export const TripCityTypedRequestSchema = z
+  .strictObject({
+    parentKind: CityParentKindSchema,
+    code: z.string(),
+    name: CityNameRequestSchema,
+  })
+  .superRefine((v, ctx) => {
+    if (v.parentKind === 'country' && v.code === 'US') {
+      ctx.addIssue({ code: 'custom', message: 'a US city needs a state', path: ['parentKind'] });
+    } else if (!isPlaceInCatalog(v.parentKind, v.code)) {
+      ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
+    }
+  });
+
+/** One city in a create or patch body: exactly one of the two forms. Any other key is refused. */
+export const TripCityRequestSchema = z.union([TripCityListRequestSchema, TripCityTypedRequestSchema]);
+export type TripCityRequest = z.infer<typeof TripCityRequestSchema>;
+
+/**
+ * `cities` in a body: at most `TRIP_MAX_CITIES`, no identity twice (a duplicate is refused without echoing it). A `listKey` has
+ * no name until the server resolves it, so this pure rule covers typed forms and two equal keys; the server refuses the
+ * cross-form duplicate after resolution with the same message.
+ */
+export const TripCitiesRequestSchema = z
+  .array(TripCityRequestSchema)
+  .max(TRIP_MAX_CITIES)
+  .superRefine((cities, ctx) => {
+    const seen = new Set<string>();
+    for (const c of cities) {
+      const key = 'listKey' in c ? `list\u0000${c.listKey}` : cityIdentity(c);
+      if (seen.has(key)) {
+        ctx.addIssue({ code: 'custom', message: 'must not name a city twice' });
+        return;
+      }
+      seen.add(key);
+    }
+  });
+
+// ─── Responses ───────────────────────────────────────────────────────────────────────────────
+
+/**
+ * One stored city of an item. `name` is already normalised, the parent is in its catalog (and is not the United States as a
+ * country), `source` says where its position came from. No coordinates, no key, no population.
+ */
+export const TripCitySchema = z
+  .strictObject({
+    name: z.string().min(1),
+    parentKind: CityParentKindSchema,
+    code: z.string().min(1),
+    source: CitySourceSchema,
+  })
+  .superRefine((v, ctx) => {
+    if (normalizePlanName(v.name) !== v.name) {
+      ctx.addIssue({ code: 'custom', message: CITY_NAME_MESSAGE, path: ['name'] });
+    }
+    if (!parentIsValid(v.parentKind, v.code)) {
+      ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
+    }
+  });
+export type TripCity = z.infer<typeof TripCitySchema>;
+
+/** `cities` in a response: strictly ascending by `compareTripCities`, no identity twice, at most `TRIP_MAX_CITIES`. */
+export const TripCitiesResponseSchema = z
+  .array(TripCitySchema)
+  .max(TRIP_MAX_CITIES)
+  .superRefine((cities, ctx) => {
+    for (let i = 1; i < cities.length; i += 1) {
+      const cur = cities[i];
+      const prev = cities[i - 1];
+      if (cur === undefined || prev === undefined || compareTripCities(prev, cur) >= 0) {
+        ctx.addIssue({ code: 'custom', message: 'must be in the fixed order and distinct' });
+        return;
+      }
+    }
+    if (new Set(cities.map(cityIdentity)).size !== cities.length) {
+      ctx.addIssue({ code: 'custom', message: 'must not name a city twice' });
+    }
+  });
+
+/** `GET /travel/cities/search?q=`: trimmed, 2 to 60 characters. */
+export const CitySearchQuerySchema = z.string().trim().min(CITY_SEARCH_QUERY_MIN).max(CITY_SEARCH_QUERY_MAX);
+
+/** One search result: the list key to send back, the name, the parent, and the label to show ('Springfield, Illinois'). */
+export const CitySearchResultSchema = z.strictObject({
+  key: CityListKeySchema,
+  name: z.string().min(1),
+  parentKind: CityParentKindSchema,
+  code: z.string().min(1),
+  label: z.string().min(1),
+});
+export type CitySearchResult = z.infer<typeof CitySearchResultSchema>;
+
+/** The search answer; no coordinates and no population. No match is `{ cities: [] }`. */
+export const CitySearchResponseSchema = z.strictObject({
+  cities: z.array(CitySearchResultSchema).max(CITY_SEARCH_MAX_RESULTS),
+});
+export type CitySearchResponse = z.infer<typeof CitySearchResponseSchema>;

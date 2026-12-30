@@ -124,7 +124,7 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
       ) : (
         <>
           <PlacesMapSwitch map={view.map} bucket="countries" who={who} tab={view.tab} year={view.year} />
-          <PlacesMap view={view.map} members={members} visits={travelVisits(mapData.map.facts)} who={who} facts={mapData.map.facts} />
+          <PlacesMap view={view.map} members={members} visits={travelVisits(mapData.map.facts)} who={who} facts={mapData.map.facts} cityFacts={mapData.map.cityFacts} />
           <PlacesMembers members={members} map={view.map} who={who} tab={view.tab} year={view.year} />
         </>
       )}

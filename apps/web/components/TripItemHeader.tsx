@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
+import { CITY_UNRESOLVED_TEXT, cityText } from '@/lib/travel/travelPage';
 import type { TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
 import { NO_MEMBER_NOTE } from '@/lib/travel/travelPage';
@@ -87,9 +88,16 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
           <section data-item-where="" aria-label="Places and who went" className="mt-4 grid min-w-0 gap-3 rounded-xl border border-gray-200 p-4 sm:grid-cols-2">
             <div className="min-w-0">
               <h2 className="text-xs font-medium text-gray-400">Places</h2>
-              {trip.places.length === 0 ? <p className="mt-1 text-sm text-gray-400">No places yet.</p> : (
+              {trip.places.length === 0 && trip.cities.length === 0 ? <p className="mt-1 text-sm text-gray-400">No places yet.</p> : (
                 <ul data-item-places="" className="mt-1 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-sm text-gray-700">
                   {trip.places.map((p) => <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="min-w-0 break-words">{placeFlag(p) !== null ? <span aria-hidden="true" className="mr-1">{placeFlag(p)}</span> : null}{travelPlaceLabel(p) ?? p.code}</li>)}
+                  {/* PL4: the cities after the places, flag and label; an unresolved one says it has no pin of its own. */}
+                  {trip.cities.map((c) => (
+                    <li key={`city-${c.parentKind}-${c.code}-${c.name}`} data-item-city={c.source} className="min-w-0 break-words">
+                      {cityText(c)}
+                      {c.source === 'unresolved' ? <span data-city-unresolved="" className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
+                    </li>
+                  ))}
                 </ul>
               )}
             </div>
@@ -107,7 +115,7 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
                 </ul>
               )}
             </div>
-            {trip.places.length > 0 && trip.memberIds.length === 0 ? <p data-no-member-note="" className="text-xs text-gray-500 sm:col-span-2">{NO_MEMBER_NOTE}</p> : null}
+            {(trip.places.length > 0 || trip.cities.length > 0) && trip.memberIds.length === 0 ? <p data-no-member-note="" className="text-xs text-gray-500 sm:col-span-2">{NO_MEMBER_NOTE}</p> : null}
           </section>
         </>
       )}

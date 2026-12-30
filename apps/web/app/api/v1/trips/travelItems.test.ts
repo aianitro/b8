@@ -179,7 +179,8 @@ afterAll(async () => {
   vi.restoreAllMocks();
 });
 
-const NEW_KEYS = ['went', 'needsConfirm', 'places', 'memberIds'];
+// PL4: every item payload also carries `cities` beside `places` (plan/tasks/PL4-travel-cities/CONTRACT.md).
+const NEW_KEYS = ['went', 'needsConfirm', 'places', 'memberIds', 'cities'];
 
 // ─── The cases ─────────────────────────────────────────────────────────────────────────────────
 

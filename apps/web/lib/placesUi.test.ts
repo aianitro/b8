@@ -65,8 +65,8 @@ function countingProblems(file: string, text: string): string[] {
 }
 
 const MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 0 } },
-  { id: 9, displayName: 'ZQPL1 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 1 } },
+  { id: 4, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 0, cities: 0 } },
+  { id: 9, displayName: 'ZQPL1 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 1, cities: 0 } },
 ];
 const VISITS: PlaceVisit[] = [
   { memberId: 4, kind: 'country', code: 'FR', year: 2001 },
@@ -131,7 +131,7 @@ describe('places UI', () => {
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS }));
     expect(html.replace(/<[^>]+>/g, '')).toContain('2 of 195 countries · 1 of 51 states · 0 of 63 parks');
     expect(html.replace(/<[^>]+>/g, '')).toContain('1 of 195 countries · 0 of 51 states · 1 of 63 parks');
-    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">2 · 1 · 0<\/span><span data-counts="4" class="sr-only">2 of 195 countries · 1 of 51 states · 0 of 63 parks<\/span>/);
+    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">2 · 1 · 0 · 0<\/span><span data-counts="4" class="sr-only">2 of 195 countries · 1 of 51 states · 0 of 63 parks · 0 cities<\/span>/);
   });
 
   it('PL1-UI6: the test seams and the map\'s accessible name are rendered', () => {

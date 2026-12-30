@@ -219,7 +219,9 @@ describe('trips (TR1a)', () => {
       expect(Object.keys(read).sort()).toEqual(['actual', 'budget', 'budgetDifference', 'chargeCount', 'charges', 'difference', 'end', 'estimate', 'id', 'lines', 'name', 'note',
         'periodEnd', 'periodLabel', 'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', 'unplaced',
         // TV1a: every trip payload also carries the travel-item keys (plan/tasks/TV1-travel-unify/CONTRACT.md).
-        'went', 'needsConfirm', 'places', 'memberIds'].sort());
+        'went', 'needsConfirm', 'places', 'memberIds',
+      // PL4: and the item's cities, beside its places (plan/tasks/PL4-travel-cities/CONTRACT.md).
+      'cities'].sort());
       expect([read.estimate, read.actual, read.difference, read.chargeCount, read.lines, read.charges]).toEqual(['0.00', '0.00', '0.00', 0, [], []]);
     }
     expect(detailOf(await api.detail(apiSuccessResponseSchema(TripDetailSchema).parse(JSON.parse(bodies[0])).data.id)).note).toBeNull();

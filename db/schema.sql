@@ -3007,32 +3007,95 @@ CREATE TABLE fare_search_usage (
 -- catalog entry", not "unknown name". Code shape: two upper-case letters for a country or state, four lower-case for a park. No foreign key to a catalog (the
 -- catalogs live in code): an orphan is invisible to the app and deletable. An item may have no place (every trip that
 -- existed before TV1a); it then contributes nothing to the map.
+--
+-- PL4 (migrations/1794900000000_trip_cities.sql has the argument): place_kind 'city' is a CITY of a catalog country (not the
+-- United States) or of a US state. For a city place_code is the PARENT's code, parent_kind says whether that code is a country
+-- or a state (Illinois and Israel are both IL), and place_name is the city's name (required). The five columns after
+-- place_name are set ONLY on a city row; on every other row they are NULL.
+--   parent_kind — 'country' or 'state'.
+--   lat, lon    — decimal degrees, latitude first, north and east positive. NULL means UNRESOLVED (no coordinates known),
+--                 never 0: (0, 0) is a real spot in the ocean. Both NULL or both set; NULL exactly when geo_source = 'unresolved'.
+--   geo_source  — 'list' (bundled Natural Earth list), 'geocoded' (a validated geocoder answer), 'unresolved'.
+--   city_key    — the bundled-list key, set exactly when geo_source = 'list'; the stored city keeps its own copy of name, parent
+--                 and coordinates even if the list is regenerated and loses the key.
 CREATE TABLE trip_places (
   trip_id     INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
   place_kind  TEXT NOT NULL
-                CONSTRAINT trip_places_kind_check CHECK (place_kind IN ('country', 'state', 'park')),
+                CONSTRAINT trip_places_kind_check CHECK (place_kind IN ('country', 'state', 'park', 'city')),
   place_code  TEXT NOT NULL,
   place_name  TEXT,
+  parent_kind  TEXT,
+  lat          DOUBLE PRECISION,
+  lon          DOUBLE PRECISION,
+  geo_source   TEXT,
+  city_key     TEXT,
   CONSTRAINT trip_places_code_shape CHECK (
     CASE place_kind
       WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
       WHEN 'state'   THEN place_code ~ '^[A-Z]{2}$'
       WHEN 'park'    THEN place_code ~ '^[a-z]{4}$'
+      WHEN 'city'    THEN place_code ~ '^[A-Z]{2}$'
       ELSE false
     END),
-  CONSTRAINT trip_places_name_parent_kind CHECK (place_name IS NULL OR place_kind IN ('country', 'state')),
+  CONSTRAINT trip_places_name_parent_kind CHECK (place_name IS NULL OR place_kind IN ('country', 'state', 'city')),
   CONSTRAINT trip_places_name_length CHECK (place_name IS NULL OR char_length(place_name) BETWEEN 1 AND 60),
   CONSTRAINT trip_places_name_check CHECK (
     place_name IS NULL
     OR (place_name = btrim(place_name, ' ')
         AND place_name !~ '  '
-        AND place_name !~ '[[:cntrl:]]'))
+        AND place_name !~ '[[:cntrl:]]')),
+  -- Every term is a plain boolean (NULL operands are caught by IS NOT NULL first), so no row passes by a NULL comparison.
+  CONSTRAINT trip_places_city_shape CHECK (
+    CASE
+      WHEN place_kind = 'city' THEN
+        place_name IS NOT NULL
+        AND parent_kind IS NOT NULL AND parent_kind IN ('country', 'state')
+        AND geo_source IS NOT NULL AND geo_source IN ('list', 'geocoded', 'unresolved')
+        AND ((geo_source = 'unresolved') = (lat IS NULL))
+        AND ((lat IS NULL) = (lon IS NULL))
+        AND ((geo_source = 'list') = (city_key IS NOT NULL))
+      ELSE
+        parent_kind IS NULL AND lat IS NULL AND lon IS NULL AND geo_source IS NULL AND city_key IS NULL
+    END),
+  CONSTRAINT trip_places_coords_range CHECK (
+    (lat IS NULL OR lat BETWEEN -90 AND 90)
+    AND (lon IS NULL OR lon BETWEEN -180 AND 180)),
+  CONSTRAINT trip_places_city_key_shape CHECK (
+    city_key IS NULL
+    OR (city_key ~ '^[cs]:[A-Z]{2}:-?[0-9]{1,5}:-?[0-9]{1,6}$'
+        AND left(city_key, 1) = COALESCE(CASE parent_kind WHEN 'country' THEN 'c' WHEN 'state' THEN 's' END, '?')
+        AND substring(city_key FROM 3 FOR 2) = place_code))
 );
 
--- One place once per item ('' stands for "no name"; "Kyoto" and "kyoto" are one). An expression index, so a duplicate is
--- SQLSTATE 23505 and ON CONFLICT cannot name it as a constraint.
+-- One place once per item ('' stands for "no name"; "Kyoto" and "kyoto" are one). parent_kind is in the key so the state IL
+-- and the country IL are different parents for a city; it is NULL on every non-city row, so those are unique as before. An
+-- expression index, so a duplicate is SQLSTATE 23505 and ON CONFLICT cannot name it as a constraint.
 CREATE UNIQUE INDEX trip_places_trip_place_key
-  ON trip_places (trip_id, place_kind, place_code, (COALESCE(lower(place_name), '')));
+  ON trip_places (trip_id, place_kind, place_code, (COALESCE(parent_kind, '')), (COALESCE(lower(place_name), '')));
+
+-- Definitive geocoder answers (PL4): one per (parent, lower-cased normalised name), 'found' with coordinates or 'no_match'
+-- without; a transient failure is never stored. name_key is SQL lower() of the normalised typed name. No foreign key and no
+-- item, member, note or money column on purpose: the cache survives the deletion of every item and holds no household data.
+CREATE TABLE geocode_cache (
+  parent_kind  TEXT NOT NULL
+                 CONSTRAINT geocode_cache_parent_kind_check CHECK (parent_kind IN ('country', 'state')),
+  parent_code  TEXT NOT NULL
+                 CONSTRAINT geocode_cache_parent_code_shape CHECK (parent_code ~ '^[A-Z]{2}$'),
+  name_key     TEXT NOT NULL
+                 CONSTRAINT geocode_cache_name_key_shape CHECK (
+                   char_length(name_key) BETWEEN 1 AND 60 AND name_key = lower(name_key)),
+  outcome      TEXT NOT NULL
+                 CONSTRAINT geocode_cache_outcome_check CHECK (outcome IN ('found', 'no_match')),
+  lat          DOUBLE PRECISION,
+  lon          DOUBLE PRECISION,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT geocode_cache_pkey PRIMARY KEY (parent_kind, parent_code, name_key),
+  CONSTRAINT geocode_cache_found_has_coords CHECK ((outcome = 'found') = (lat IS NOT NULL)),
+  CONSTRAINT geocode_cache_coords_together CHECK ((lat IS NULL) = (lon IS NULL)),
+  CONSTRAINT geocode_cache_coords_range CHECK (
+    (lat IS NULL OR lat BETWEEN -90 AND 90)
+    AND (lon IS NULL OR lon BETWEEN -180 AND 180))
+);
 
 -- Who went (or intends to go). Deleting a member removes only that membership; the item survives, even with no member
 -- left (no trigger removes a memberless item).

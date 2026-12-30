@@ -5,7 +5,6 @@
 //
 // EVERYTHING IS FABRICATED: members `ZQTV Ann`, `ZQTV Bob`, `ZQTV Cy`, made-up ids, small figures.
 
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,9 +38,9 @@ const linkHref = (html: string, label: string) => {
 
 const SELECT_FILE = 'components/TravelYearSelect.tsx';
 const MEMBERS = [
-  { id: 1, displayName: 'ZQTV Ann', pinColor: 'blue' as const, counts: { countries: 0, states: 0, parks: 0 } },
-  { id: 2, displayName: 'ZQTV Bob', pinColor: 'orange' as const, counts: { countries: 0, states: 0, parks: 0 } },
-  { id: 3, displayName: 'ZQTV Cy', pinColor: 'green' as const, counts: { countries: 0, states: 0, parks: 0 } },
+  { id: 1, displayName: 'ZQTV Ann', pinColor: 'blue' as const, counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
+  { id: 2, displayName: 'ZQTV Bob', pinColor: 'orange' as const, counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
+  { id: 3, displayName: 'ZQTV Cy', pinColor: 'green' as const, counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
 ];
 const ROLL = (year: number): TripRollupResponse => ({ year, planned: '0.00', tripCount: 0, budget: null, gap: null });
 
@@ -271,8 +270,6 @@ describe('TY-W7: the page loads the roll-up only for a year, and keeps no year i
     }
     expect(page).not.toMatch(/['"]use client['"]/);
   });
-  it('leaves the map component untouched', () => {
-    const changed = execFileSync('git', ['status', '--porcelain', '--', 'components/PlacesMap.tsx', 'lib/travel/travelMap.ts'], { cwd: WEB, encoding: 'utf8' });
-    expect(changed).toBe('');
-  });
+  // The TR1j 'leaves the map component untouched' working-tree check was retired by PL4-travel-cities A1: it guarded
+  // TR1j's own scope, and PL4 (R14/R16) must edit the map, so it would block every later commit that touches it.
 });

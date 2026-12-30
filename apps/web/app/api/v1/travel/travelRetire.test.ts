@@ -279,8 +279,8 @@ describe('TV1d-R4 map', () => {
     expect([...ids].sort((x, y) => x - y)).toEqual(ids);
     const mine = map.facts.filter((f) => f.memberId === ann || f.memberId === bob).map((f) => `${f.memberId === ann ? 'ann' : 'bob'} ${f.code} ${f.status} ${f.itemId}`);
     expect(mine).toEqual([`ann IT planned ${up.id}`, `ann JP visited ${past.id}`, `bob IT planned ${up.id}`]);
-    expect(map.members.find((m) => m.id === ann)?.counts).toEqual({ countries: 1, states: 0, parks: 0 });
-    expect(map.members.find((m) => m.id === bob)?.counts).toEqual({ countries: 0, states: 0, parks: 0 });
+    expect(map.members.find((m) => m.id === ann)?.counts).toEqual({ countries: 1, states: 0, parks: 0, cities: 0 });
+    expect(map.members.find((m) => m.id === bob)?.counts).toEqual({ countries: 0, states: 0, parks: 0, cities: 0 });
   });
 });
 

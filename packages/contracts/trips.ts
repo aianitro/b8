@@ -79,12 +79,21 @@
 // On a write, `places` and `memberIds` REPLACE the stored list wholesale; an absent key leaves it unchanged and an empty
 // array clears it. Places and members are household data: identical for both users. Only money differs per viewer.
 //
-// Layering: `zod`, `./places` and `./placePlans` only (the catalog lookups and the typed-name rule are shared, not
-// copied). No `next/*`, no `pg`, no `lib/**`.
+// CITIES (PL4, plan/tasks/PL4-travel-cities/). Beside `places`, an item has `cities` (shapes in travelCities.ts): a city is a name
+// inside a catalog country or a US state, with its own pin on the map. `places` and `cities` are REPLACED INDEPENDENTLY: on a
+// write an omitted `cities` leaves the stored cities unchanged and `cities: []` removes them all; replacing `places` (even with
+// `[]`) never removes a city, and replacing `cities` never removes a place. A city is never a member of `places`. COORDINATES
+// NEVER TRAVEL in a request (a request entry has no `lat`, `lon`, `source` or `cityKey`; the server decides them) and never in an
+// item response (an entry is `{ name, parentKind, code, source }`). Every response that carries `places` carries `cities`, an
+// empty array when none.
+//
+// Layering: `zod`, `./places`, `./placePlans` and `./travelCities` only (the catalog lookups, the typed-name rule and the city
+// shapes are shared, not copied). No `next/*`, no `pg`, no `lib/**`.
 
 import { z } from 'zod';
 import { PlaceKindSchema, isPlaceInCatalog, type PlaceKind } from './places';
 import { PLACE_PLAN_NAME_MAX, normalizePlanName } from './placePlans';
+import { TripCitiesRequestSchema, TripCitiesResponseSchema } from './travelCities';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────────────────
 
@@ -413,6 +422,8 @@ export const TripCreateRequestSchema = z
     end: z.string().nullable().optional(),
     went: z.boolean().optional(),
     places: TripItemPlacesRequestSchema.optional(),
+    // PL4: absent means none on create.
+    cities: TripCitiesRequestSchema.optional(),
     memberIds: TripMemberIdsRequestSchema.optional(),
   })
   .superRefine((v, ctx) => {
@@ -449,6 +460,8 @@ export const TripPatchRequestSchema = z
     // Only `false` is accepted: the question is answered "no, keep it upcoming". The migration alone sets it to true.
     needsConfirm: z.literal(false).optional(),
     places: TripItemPlacesRequestSchema.optional(),
+    // PL4: absent leaves the stored cities unchanged; [] removes them all; a patch whose only key is `cities` has something to change.
+    cities: TripCitiesRequestSchema.optional(),
     memberIds: TripMemberIdsRequestSchema.optional(),
   })
   .superRefine((v, ctx) => {
@@ -584,6 +597,8 @@ const TripCoreShape = {
   needsConfirm: z.boolean(),
   /** Catalog-valid places in `compareTripItemPlaces` order; empty is valid. Household data, the same for every viewer. */
   places: TripItemPlacesResponseSchema,
+  /** PL4: the item's cities in `compareTripCities` order; empty is valid. A city is never inside `places`. No coordinates. */
+  cities: TripCitiesResponseSchema,
   /** The members who went, ascending and distinct; empty is valid. */
   memberIds: TripMemberIdsResponseSchema,
   tab: TripTabSchema,

@@ -77,6 +77,9 @@ export * from './fares';
 // TV1a. The travel item's derived rules and the map: per-route response surface plus pure functions, like placePlans: not in
 // CONTRACT_SCHEMAS.
 export * from './travel';
+// PL4. Cities on a travel item: request and response shapes plus the pure list-key, identity, order and label functions, like
+// travel: not in CONTRACT_SCHEMAS.
+export * from './travelCities';
 
 /**
  * Every non-envelope export of shared/types.ts, keyed by the exact name that file exports.

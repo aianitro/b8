@@ -73,8 +73,8 @@ function countingProblems(file: string, text: string): string[] {
 
 // The PL1-UI6 fixture, verbatim.
 const MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 0 } },
-  { id: 9, displayName: 'ZQPL1 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 1 } },
+  { id: 4, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 0, cities: 0 } },
+  { id: 9, displayName: 'ZQPL1 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 1, cities: 0 } },
 ];
 const VISITS: PlaceVisit[] = [
   { memberId: 4, kind: 'country', code: 'FR', year: 2001 },
@@ -102,8 +102,8 @@ const BEFORE: Record<string, string> = {
 };
 
 const PL2_MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL2 Alice', pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0 } },
-  { id: 9, displayName: 'ZQPL2 Bob', pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0 } },
+  { id: 4, displayName: 'ZQPL2 Alice', pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0, cities: 0 } },
+  { id: 9, displayName: 'ZQPL2 Bob', pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
 ];
 /**
  * The travel facts equivalent to a set of plans (TV1d): one `planned` fact per plan member and place,
@@ -131,7 +131,8 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
     expect(page).toContain("import { loadTravelPageMap, type TravelPageMap } from '@/lib/travelStore';");
     expect(page).not.toMatch(/mapWorld|mapUs/);
     expect(strip(page)).not.toMatch(/new Date\(/);
-    expect(page).toMatch(/<PlacesMap [^>]*who=\{who\} facts=\{mapData\.map\.facts\} \/>/);
+    // PL4: the map also takes the travel map's resolved cities, after the facts.
+    expect(page).toMatch(/<PlacesMap [^>]*who=\{who\} facts=\{mapData\.map\.facts\} cityFacts=\{mapData\.map\.cityFacts\} \/>/);
     expect(page).toContain('who={who} tab={view.tab} year={view.year} />');
     // Rendered: focused on member 9, the map draws only 9's hollow pins.
     const visits: PlaceVisit[] = [{ memberId: 4, kind: 'country', code: 'FR', year: 2001 }];

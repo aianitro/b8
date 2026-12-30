@@ -170,6 +170,9 @@ export const ROUTES: Surface[] = [
   // period labels. It reads household_members, trips' period columns and flags, trip_places and trip_members,
   // never a ledger row, an item name, a note or a figure, so nothing here can carry a gift.
   { file: 'app/api/v1/travel/map/route.ts', classes: ['no-transaction-data'] },
+  // Travel cities (PL4). The city search reads the generated bundled-city list only, no database row at all, and answers
+  // a key, a name, a parent and a label per city: nothing here can carry a gift or a figure.
+  { file: 'app/api/v1/travel/cities/search/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/trips/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/rollup/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/[id]/route.ts', classes: ['text-bearing'], scenario: 'X1' },

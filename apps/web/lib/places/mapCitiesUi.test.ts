@@ -36,9 +36,9 @@ const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
 
 const MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL3 Alice', pinColor: 'blue', counts: { countries: 1, states: 1, parks: 1 } },
-  { id: 9, displayName: 'ZQPL3 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 0 } },
-  { id: 12, displayName: 'ZQPL3 Cleo', pinColor: 'green', counts: { countries: 1, states: 0, parks: 0 } },
+  { id: 4, displayName: 'ZQPL3 Alice', pinColor: 'blue', counts: { countries: 1, states: 1, parks: 1, cities: 0 } },
+  { id: 9, displayName: 'ZQPL3 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 0, cities: 0 } },
+  { id: 12, displayName: 'ZQPL3 Cleo', pinColor: 'green', counts: { countries: 1, states: 0, parks: 0, cities: 0 } },
 ];
 const VISITS: PlaceVisit[] = [
   { memberId: 4, kind: 'country', code: 'FR', year: null },

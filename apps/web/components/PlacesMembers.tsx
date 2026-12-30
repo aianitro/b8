@@ -3,7 +3,8 @@
 // Places (PL1) — the members of /places as one compact row of chips under the map (owner option C,
 // A6): each chip is the member's pin (colour only, as on the map), their name, and their three
 // counts in short form, "2 · 1 · 0", with the full sentence ("2 of 195 countries · 1 of 51 states ·
-// 0 of 63 parks") for assistive technology. Three chips wrap to at most two lines at 390 px.
+// 0 of 63 parks") for assistive technology. PL4: a fourth count, cities, follows parks ("2 · 1 · 0 · 3",
+// "… · 3 cities"); a member with none shows 0. Three chips wrap to at most two lines at 390 px.
 // PWA1 (owner 2026-12-29): below `sm` the name is screen-reader only and the swatch carries the
 // member's initial in the palette's ink colour; from `sm` the chip is as before.
 // (PL1a: the 44 px swatch target makes each chip wider on a phone, so three chips with longer names
@@ -97,9 +98,9 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
         href={placesHref({ map: view.map, bucket: view.bucket, tab: view.tab, year: view.year, who: focused ? null : member.id })}>
         <span className="sr-only min-w-0 max-w-[8rem] truncate text-sm font-medium text-gray-900 sm:not-sr-only">{member.displayName}</span>
         <span aria-hidden="true" className="whitespace-nowrap text-xs tabular-nums text-gray-500">
-          {member.counts.countries} · {member.counts.states} · {member.counts.parks}
+          {member.counts.countries} · {member.counts.states} · {member.counts.parks} · {member.counts.cities}
         </span>
-        <span data-counts={member.id} className="sr-only">{`${t.countries} · ${t.states} · ${t.parks}`}</span>
+        <span data-counts={member.id} className="sr-only">{`${t.countries} · ${t.states} · ${t.parks} · ${t.cities}`}</span>
       </Link>
       {busy ? <span className="sr-only">Saving…</span> : null}
     </li>

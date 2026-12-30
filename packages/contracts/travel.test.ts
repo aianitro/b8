@@ -37,6 +37,7 @@ const item = (over: Partial<TravelMapItem> & { id: number }): TravelMapItem => (
   went: false,
   needsConfirm: false,
   places: [{ kind: 'country', code: 'JP' }],
+  cities: [],
   memberIds: [1],
   ...over,
 });
@@ -141,7 +142,7 @@ describe('TV1-C4 map derivation (Q9)', () => {
   it('a place on an upcoming item only: planned only, and not counted as visited', () => {
     const r = map([item({ id: 2, ...upcoming })]);
     expect(r.facts.map((f) => f.status)).toEqual(['planned']);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, cities: 0 });
   });
 
   it('a member not on the item gets no fact', () => {
@@ -210,13 +211,13 @@ describe('TV1-C4 map derivation (Q9)', () => {
   it('an orphan code yields no fact and no count', () => {
     const r = map([item({ id: 1, places: [{ kind: 'country', code: 'ZZ' }, { kind: 'state', code: 'ZZ' }] })]);
     expect(r.facts).toEqual([]);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, cities: 0 });
   });
 
   it('a state and a country with one code are two places', () => {
     const r = map([item({ id: 1, places: [{ kind: 'country', code: 'DE' }, { kind: 'state', code: 'DE' }] })]);
     expect(r.facts.map((f) => `${f.kind}:${f.code}`)).toEqual(['country:DE', 'state:DE']);
-    expect(r.members[0]?.counts).toEqual({ countries: 1, states: 1, parks: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 1, states: 1, parks: 0, cities: 0 });
   });
 
   it('a code of the wrong kind is an orphan (a state code listed as a country)', () => {
@@ -252,7 +253,7 @@ describe('TV1-C4 map derivation (Q9)', () => {
   });
 
   it('no members and no items is an empty answer, not an error', () => {
-    expect(deriveTravelMap({ today: TODAY, members: [], items: [] })).toEqual({ members: [], facts: [] });
+    expect(deriveTravelMap({ today: TODAY, members: [], items: [] })).toEqual({ members: [], facts: [], cityFacts: [] });
   });
 
   it('the answer does not depend on the order of the items or of the places', () => {
@@ -273,7 +274,7 @@ describe('TV1-C4 map derivation (Q9)', () => {
 
   it('the derivation reads no money, name or note: an item of exactly the fields it declares is enough', () => {
     expect(Object.keys(item({ id: 1 })).sort()).toEqual(
-      ['id', 'memberIds', 'needsConfirm', 'periodEnd', 'periodLabel', 'periodStart', 'places', 'went'],
+      ['cities', 'id', 'memberIds', 'needsConfirm', 'periodEnd', 'periodLabel', 'periodStart', 'places', 'went'],
     );
   });
 
@@ -287,12 +288,12 @@ describe('TV1-C5 counts', () => {
     const r = map([
       item({ id: 1, places: [{ kind: 'country', code: 'JP' }, { kind: 'country', code: 'FR' }, { kind: 'state', code: 'TX' }] }),
     ]);
-    expect(r.members[0]?.counts).toEqual({ countries: 2, states: 1, parks: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 2, states: 1, parks: 0, cities: 0 });
   });
 
   it('a member with none gets zeros, not absent keys', () => {
     const r = map([item({ id: 1 })]);
-    expect(r.members[1]).toEqual({ id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0 } });
+    expect(r.members[1]).toEqual({ id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, cities: 0 } });
   });
 
   it('the same country on three items counts once', () => {
@@ -305,7 +306,7 @@ describe('TV1-C5 counts', () => {
       item({ id: 1, places: [{ kind: 'park', code: 'yell' }, { kind: 'park', code: 'zion' }] }),
       item({ id: 2, ...upcoming, places: [{ kind: 'country', code: 'FR' }] }),
     ]);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 2 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 2, cities: 0 });
   });
 
   it('a pending "Did you go?" item and an item that has not happened are not counted', () => {
@@ -408,15 +409,16 @@ describe('TV1-C6 the migration name table agrees with the catalog (A0e)', () => 
 
 describe('TV1-C7 the map response schema', () => {
   const ok = {
-    members: [{ id: 1, pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0 } }],
+    members: [{ id: 1, pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0, cities: 0 } }],
     facts: [{ memberId: 1, kind: 'country', code: 'JP', status: 'visited', itemId: 4, label: '2019' }],
+    cityFacts: [] as unknown[],
   };
 
   it('parses visited and planned facts, an undated label of null, and an empty answer', () => {
     expect(TravelMapResponseSchema.safeParse(ok).success).toBe(true);
     const both = { ...ok, facts: [ok.facts[0], { ...ok.facts[0], status: 'planned', itemId: 5, label: null }] };
     expect(TravelMapResponseSchema.safeParse(both).success).toBe(true);
-    expect(TravelMapResponseSchema.safeParse({ members: [], facts: [] }).success).toBe(true);
+    expect(TravelMapResponseSchema.safeParse({ members: [], facts: [], cityFacts: [] }).success).toBe(true);
   });
 
   it('refuses an extra key at the top, on a member and on a fact', () => {
@@ -441,9 +443,9 @@ describe('TV1-C7 the map response schema', () => {
 
   it('a count is a non-negative integer, never absent or null', () => {
     for (const bad of [-1, 1.5, null, '1']) {
-      expect(TravelMapResponseSchema.safeParse({ ...ok, members: [{ ...(ok.members[0] as object), counts: { countries: bad, states: 0, parks: 0 } }] }).success).toBe(false);
+      expect(TravelMapResponseSchema.safeParse({ ...ok, members: [{ ...(ok.members[0] as object), counts: { countries: bad, states: 0, parks: 0, cities: 0 } }] }).success).toBe(false);
     }
-    expect(TravelMapResponseSchema.safeParse({ ...ok, members: [{ id: 1, pinColor: 'blue', counts: { countries: 0, states: 0 } }] }).success).toBe(false);
+    expect(TravelMapResponseSchema.safeParse({ ...ok, members: [{ id: 1, pinColor: 'blue', counts: { countries: 0, states: 0, parks: 0 } }] }).success).toBe(false);
   });
 
   it('a fact refuses a status outside visited and planned, a zero id and a year in place of the label', () => {
@@ -462,7 +464,7 @@ describe('TV1-C7 the map response schema', () => {
   });
 
   it('members must ascend, facts must be in the fixed order and distinct, and a fact must name a listed member', () => {
-    const two = { id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0 } };
+    const two = { id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, cities: 0 } };
     expect(TravelMapResponseSchema.safeParse({ ...ok, members: [two, ok.members[0]] }).success).toBe(false);
     expect(TravelMapResponseSchema.safeParse({ ...ok, members: [ok.members[0], ok.members[0]] }).success).toBe(false);
     const fr = { ...(ok.facts[0] as object), code: 'FR' };
@@ -483,10 +485,10 @@ describe('TV1-C7 the map response schema', () => {
 describe('TV1-C8 layering', () => {
   const source = readFileSync(resolve(__dirname, 'travel.ts'), 'utf8');
 
-  it('imports only zod, ./places, ./placePlans and ./trips', () => {
+  it('imports only zod, ./places, ./placePlans, ./trips and ./travelCities', () => {
     const imports = allMatches(/^import[^;]*?from '([^']+)';$/gm, source).map((m) => m[0]);
     expect(imports.length).toBeGreaterThan(0);
-    for (const spec of imports) expect(['zod', './places', './placePlans', './trips']).toContain(spec);
+    for (const spec of imports) expect(['zod', './places', './placePlans', './trips', './travelCities']).toContain(spec);
   });
 
   it.each(['new Date(', 'Date.now', 'Date.UTC', 'Intl.', 'toLocale', 'console.', 'dangerouslySetInnerHTML'])(
@@ -502,10 +504,10 @@ describe('TV1-C8 layering', () => {
     }
   });
 
-  it('trips.ts imports only zod, ./places and ./placePlans', () => {
+  it('trips.ts imports only zod, ./places, ./placePlans and ./travelCities', () => {
     const trips = readFileSync(resolve(__dirname, 'trips.ts'), 'utf8');
     const imports = allMatches(/^import[^;]*?from '([^']+)';$/gm, trips).map((m) => m[0]);
     expect(imports.length).toBeGreaterThan(0);
-    for (const spec of imports) expect(['zod', './places', './placePlans']).toContain(spec);
+    for (const spec of imports) expect(['zod', './places', './placePlans', './travelCities']).toContain(spec);
   });
 });

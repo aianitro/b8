@@ -18,7 +18,8 @@
 // A VISIT shape (`PlaceVisit`) is the fact the map draws: `year` is the year of FIRST visit (a whole number), or `null`
 // meaning "visited, year unknown". It is never 0.
 //
-// COUNTS are integers computed by the server, so a member with no visits has `0`, `0`, `0` (a real count, never null).
+// COUNTS are integers computed by the server, so a member with no visits has `0`, `0`, `0`, `0` (a real count, never null);
+// the fourth, `cities` (PL4), counts distinct visited cities (see travelCities.ts and travel.ts).
 //
 // ORDER. `members` are in `id` ascending order.
 //
@@ -152,6 +153,8 @@ export const PlaceCountsSchema = z.strictObject({
   countries: z.number().int().nonnegative(),
   states: z.number().int().nonnegative(),
   parks: z.number().int().nonnegative(),
+  // PL4: distinct VISITED cities (resolved or not); a real 0 when none, never absent.
+  cities: z.number().int().nonnegative(),
 });
 
 export type PlaceCounts = z.infer<typeof PlaceCountsSchema>;

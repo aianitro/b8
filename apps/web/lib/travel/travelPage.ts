@@ -26,6 +26,10 @@ import { PLACE_MAP_VIEWS, type PlaceMapView } from '@b8/contracts/places';
 import { tripHasEnded } from '@b8/contracts/placePlans';
 import { tripIsPast } from '@b8/contracts/travel';
 import { placesHref, resolveWho } from '@/lib/places/params';
+import { countryFlag } from '@/lib/places/flag';
+import {
+  cityIdentity, cityLabel, type CityParentKind, type CitySource, type TripCity, type TripCityRequest,
+} from '@b8/contracts/travelCities';
 
 /**
  * The Travel page's list tab: one of the item tabs, `all` (both lists, Upcoming first then Past), or `ongoing` (owner
@@ -340,8 +344,57 @@ export interface TravelItemFormValue {
   /** Blank is a one-unit period: the end is the start. */
   end: string;
   places: TripItemPlaceKey[];
+  /** PL4: the item's cities; replaced independently of `places`. */
+  cities: FormCity[];
   memberIds: number[];
   went: boolean;
+}
+
+// ─── Cities (PL4, plan/tasks/PL4-travel-cities/SPEC.md R1, R2, R11, R18) ───────────────────────────────────────────────
+
+/**
+ * A city as the form holds it: the name and parent it shows, and how to send it. A city picked from the search carries its
+ * `listKey`; a stored city carries its `source` and goes back in the typed form (the server keeps a stored city that has a
+ * position exactly as it is); a typed "not in the list" town carries neither.
+ */
+export interface FormCity {
+  name: string;
+  parentKind: CityParentKind;
+  code: string;
+  listKey?: string;
+  source?: CitySource;
+}
+
+/** The sentence beside an unresolved city: it is pinned on its state or country, not at a point of its own (R11). */
+export const CITY_UNRESOLVED_TEXT = 'No pin of its own';
+
+/** A city's flag: its parent country's; a US state parent shows the United States flag (R18). */
+export function cityFlag(c: { parentKind: CityParentKind; code: string }): string | null {
+  return countryFlag(c.parentKind === 'state' ? 'US' : c.code);
+}
+
+/** 'Zqtown, Illinois' with the parent's flag before it, as one line of text; the bare name when the parent is unknown. */
+export function cityText(c: { name: string; parentKind: CityParentKind; code: string }): string {
+  const label = cityLabel(c) ?? c.name;
+  const flag = cityFlag(c);
+  return flag === null ? label : `${flag} ${label}`;
+}
+
+/** A form city as the request carries it: `{ listKey }` for a search pick, else `{ parentKind, code, name }`. */
+function cityForRequest(c: FormCity): TripCityRequest {
+  return c.listKey !== undefined ? { listKey: c.listKey } : { parentKind: c.parentKind, code: c.code, name: c.name };
+}
+
+/** Whether two city lists name the same cities (by the contract's identity), whatever their order. */
+export function sameCities(a: readonly Pick<FormCity, 'name' | 'parentKind' | 'code'>[], b: readonly Pick<FormCity, 'name' | 'parentKind' | 'code'>[]): boolean {
+  if (a.length !== b.length) return false;
+  const x = new Set(a.map(cityIdentity));
+  return b.every((c) => x.has(cityIdentity(c)));
+}
+
+/** A stored city as the form starts with it. */
+function formCityOf(c: TripCity): FormCity {
+  return { name: c.name, parentKind: c.parentKind, code: c.code, source: c.source };
 }
 
 /** The answer "Yes" to "Did you go?": exactly this body, nothing else, so nothing but the answer can change. */
@@ -388,6 +441,7 @@ export function createItemBody(v: TravelItemFormValue): Record<string, unknown> 
     body.end = v.end === '' ? v.start : v.end;
   }
   if (v.places.length > 0) body.places = v.places.map(placeForRequest);
+  if (v.cities.length > 0) body.cities = v.cities.map(cityForRequest);
   if (v.memberIds.length > 0) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
   if (v.went) body.went = true;
   return body;
@@ -400,7 +454,7 @@ export function createItemBody(v: TravelItemFormValue): Record<string, unknown> 
  * list is `[]`. A blank budget clears a stored one and is omitted otherwise. `went` only when it changed. Never
  * `needsConfirm`. An empty object means nothing changed.
  */
-export function editItemBody(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 'precision' | 'start' | 'end' | 'places' | 'memberIds' | 'went'>, v: TravelItemFormValue): Record<string, unknown> {
+export function editItemBody(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 'precision' | 'start' | 'end' | 'places' | 'cities' | 'memberIds' | 'went'>, v: TravelItemFormValue): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (v.name !== item.name) body.name = v.name;
   if (v.note !== (item.note ?? '')) body.note = v.note;
@@ -421,15 +475,17 @@ export function editItemBody(item: Pick<TripDetail, 'name' | 'note' | 'budget' |
     }
   }
   if (!samePlaces(v.places, item.places)) body.places = v.places.map(placeForRequest);
+  // PL4: the cities likewise, as a whole list only when they changed; never resent just because places changed.
+  if (!sameCities(v.cities, item.cities)) body.cities = v.cities.map(cityForRequest);
   if (!sameMembers(v.memberIds, item.memberIds)) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
   if (v.went !== item.went) body.went = v.went;
   return body;
 }
 
 /** The form's starting state for an item (Edit), or for a new one (Add, a month with nothing typed). */
-export function formValueOf(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 'precision' | 'start' | 'end' | 'places' | 'memberIds' | 'went'> | null): TravelItemFormValue {
+export function formValueOf(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 'precision' | 'start' | 'end' | 'places' | 'cities' | 'memberIds' | 'went'> | null): TravelItemFormValue {
   if (item === null) {
-    return { name: '', note: '', budget: '', dated: true, precision: 'month', start: '', end: '', places: [], memberIds: [], went: false };
+    return { name: '', note: '', budget: '', dated: true, precision: 'month', start: '', end: '', places: [], cities: [], memberIds: [], went: false };
   }
   return {
     name: item.name,
@@ -442,6 +498,7 @@ export function formValueOf(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 
     // with it instead of turning the item into a span (TV1b G3 N1). A day item keeps its visible "To" value.
     end: item.end === null || (item.precision !== 'day' && item.end === item.start) ? '' : item.end,
     places: item.places.map(placeForRequest),
+    cities: item.cities.map(formCityOf),
     memberIds: [...item.memberIds],
     went: item.went,
   };

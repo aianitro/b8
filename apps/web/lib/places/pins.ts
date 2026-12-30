@@ -108,7 +108,7 @@ export function layoutPins(geo: PlaceMapGeometry, visits: readonly PlaceVisit[])
  * Where a row sits over the map, as CSS: the anchor as a percentage of the map box, the left edge
  * clamped so the whole row stays inside the box (see the header). Two decimals, once, here.
  */
-export function rowPosition(geo: PlaceMapGeometry, row: PinRow): { left: string; top: string } {
+export function rowPosition(geo: PlaceMapGeometry, row: Pick<PinRow, 'anchorX' | 'anchorY'> & { pins: readonly unknown[] }): { left: string; top: string } {
   const r2 = (n: number) => Math.round(n * 100) / 100;
   const half = ((row.pins.length - 1) * PIN_STEP_PX + PIN_PX) / 2 + 2;
   return {
@@ -123,12 +123,16 @@ export function farParksVisited(visits: readonly PlaceVisit[]): string[] {
   return [...visited].map((code) => placeLookup('park', code)?.name ?? code).sort((a, b) => a.localeCompare(b, 'en'));
 }
 
-/** "23 of 195 countries" and its siblings: the server's count against the catalog's size. */
-export function countsText(m: Pick<PlaceMember, 'counts'>): { countries: string; states: string; parks: string } {
+/**
+ * "23 of 195 countries" and its siblings: the server's count against the catalog's size. PL4: cities, after parks, have no
+ * catalog to count against, so they read "4 cities" (a real 0 reads "0 cities", never blank).
+ */
+export function countsText(m: Pick<PlaceMember, 'counts'>): { countries: string; states: string; parks: string; cities: string } {
   return {
     countries: `${m.counts.countries} of ${PLACE_COUNTRY_COUNT} countries`,
     states: `${m.counts.states} of ${PLACE_STATE_COUNT} states`,
     parks: `${m.counts.parks} of ${PLACE_PARK_COUNT} parks`,
+    cities: m.counts.cities === 1 ? '1 city' : `${m.counts.cities} cities`,
   };
 }
 

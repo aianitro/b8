@@ -69,6 +69,16 @@
 // moves to a later level, or is left out (`citiesClearOfPins`); a pin not drawn (a country in focus
 // view) hides nothing. The layer is decoration: hidden from assistive technology, never a pointer
 // target, no link, no title, nothing in the tooltips. Its colours and sizes are `lib/places/cityStyle.ts`.
+//
+// CITY PINS (PL4, plan/tasks/PL4-travel-cities/SPEC.md R16, R17). The household's own cities (`cityFacts`, the travel
+// map's resolved cities) are drawn as their own rows of pins at their own points (`lib/places/cityPins.ts`), after the
+// place rows, OUTSIDE the city label layer and its level groups, so they show at every zoom. A city pin is a DIAMOND in the
+// member's colour, filled when visited and outlined when planned, the same 16 px box and 22 px step as every pin, in the
+// browser and the installed app alike: visibly not a circle, a teardrop or a tree. It carries `data-city-pin` and never
+// `data-pin` or `data-plan-pin`, so every existing pin count, and the markup of a map with no city, is unchanged. Its row
+// counts as a drawn row for the label layer, so a label under a city pin moves or is left out as for any pin, and its
+// tooltip names the city ('Zqtown, Illinois') with one line per member linking the item. A parent supported only by
+// resolved cities is shaded but draws no pin of its own (`pinless`, `pinnedVisits`).
 
 import { Fragment, type CSSProperties } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
@@ -88,7 +98,9 @@ import { drawsHollowPin, layoutPlanPins } from '@/lib/places/planPins';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
 import type { TravelMapFact } from '@b8/contracts/travel';
-import { travelHollowPins, travelPinTips } from '@/lib/travel/travelMap';
+import { pinnedVisits, travelHollowPins, travelPinTips } from '@/lib/travel/travelMap';
+import type { TravelMapCityFact } from '@b8/contracts/travel';
+import { cityPinTips, layoutCityPins } from '@/lib/places/cityPins';
 
 // Browser pins (owner 2026-12-16): outside the installed app each pin is a teardrop, `PIN_PX` wide and
 // `PIN_GLYPH_H` tall, lifted by half its height so the tip, not the middle, sits on the place. A
@@ -127,24 +139,27 @@ const CITY_LABELS_STYLE: CSSProperties = {
 /** A city's map position as a share of the box, the one rounding of it at render (to a thousandth of a percent). */
 const pct = (v: number, of: number) => `${Number(((v / of) * 100).toFixed(3))}%`;
 
-export default function PlacesMap({ view, members, visits, who = null, facts = [] }: {
+export default function PlacesMap({ view, members, visits, who = null, facts = [], cityFacts = [] }: {
   view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null;
   /** TV1b: the travel map's facts; they decide the hollow pins and the tooltips (the only path since TV1d). */
   facts?: readonly TravelMapFact[];
+  /** PL4: the travel map's resolved cities; each draws its own pin row at its own point. */
+  cityFacts?: readonly TravelMapCityFact[];
 }) {
   const geo = view === 'us' ? mapUs : mapWorld;
   const fill = mapFill(view, members, visits, who);
-  const rows = layoutPlanPins(geo, fill.pinned, travelHollowPins(facts, who));
+  const rows = layoutPlanPins(geo, pinnedVisits(fill.pinned, facts), travelHollowPins(facts, who));
+  const cityRows = layoutCityPins(geo, cityFacts, who);
   const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));
   const far = view === 'us' ? farParksVisited(fill.shown) : [];
   const focused = who === null ? undefined : byId.get(who);
   const focusHex = (PIN_PALETTE.find((c) => c.key === focused?.pinColor) ?? PIN_PALETTE[0]).hex;
   const tiers = citiesByLevel(citiesClearOfPins((view === 'us' ? mapUsCities : mapWorldCities).cities,
-    drawnRows(rows, new Set(byId.keys())), CITY_ZOOMS, PIN_PX, PIN_STEP_PX));
+    drawnRows([...rows, ...cityRows], new Set(byId.keys())), CITY_ZOOMS, PIN_PX, PIN_STEP_PX));
   return (
     <figure className="mb-4">
-      <PlacesMapZoom key={view} tips={travelPinTips(rows, members, facts)}>
+      <PlacesMapZoom key={view} tips={cityRows.length === 0 ? travelPinTips(rows, members, facts) : { ...travelPinTips(rows, members, facts), ...cityPinTips(cityRows, members, cityFacts) }}>
       <div data-map={view} role="img" aria-label={fill.label} data-who={who === null ? 'all' : String(who)}
         className="relative overflow-hidden rounded-xl border border-gray-200">
         <div data-zoom-layer="" className="relative origin-top-left">
@@ -217,6 +232,23 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
                         </>}
                   </svg>
                 </Fragment>
+              );
+            })}
+          </span>
+        ))}
+        {cityRows.map((row) => (
+          <span key={row.key} data-pin-row={row.key} data-city-row="" style={rowPosition(geo, row)}
+            className="absolute flex -translate-x-1/2 -translate-y-1/2 gap-1.5 [scale:calc(1/var(--map-z,1))]">
+            {row.pins.map(({ memberId, planned: hollow }) => {
+              const member = byId.get(memberId);
+              if (!member) return null;
+              const colour = PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0];
+              return (
+                <span key={memberId} data-city-pin={hollow ? 'planned' : 'visited'} data-member={memberId}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center">
+                  <span aria-hidden="true" style={hollow ? { borderColor: colour.hex } : { backgroundColor: colour.hex }}
+                    className={`block h-[11px] w-[11px] rotate-45 rounded-[2px] ring-2 ring-white ${hollow ? 'border-[2.5px] bg-white' : 'shadow-[0_1px_1.5px_rgb(0_0_0/0.35)]'}`} />
+                </span>
               );
             })}
           </span>

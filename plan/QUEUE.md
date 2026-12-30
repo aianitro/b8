@@ -140,6 +140,7 @@ the item that justified it.
 | PL3a-places-small-outlines | outside §5 ([GATES.md](tasks/PL3a-places-small-outlines/GATES.md)) | **MERGED** 2026-12-26 — tweak lane, review clean; nine formerly pin-only countries get 1:50m outlines | PL3 (merged) | none |
 | TR1j-travel-year-filter | outside §5 ([ITEM.md](tasks/TR1j-travel-year-filter/ITEM.md)) | **MERGED** 2026-12-27 (G0 ✅ (A0) G1 n/a G2 ✅ (A1) G3 skipped (Light) G4 ✅) — Light tier; shared `year` filters the /travel lists by overlap, All years default hides the roll-up, Year select beside the tabs | TV1 (merged) | none |
 | FW1-fare-watch | outside §5 ([ITEM.md](tasks/FW1-fare-watch/ITEM.md)) | **G4 ✅** 2026-12-25 (G0 ✅ G1 ✅ ×2 G2 ✅ ×2 G3 ACCEPT_WITH_NITS ×2 G4 ✅; A0a–A4; nits in NITS.md) — Full tier, run in a worktree; SerpApi Google Flights watch on planned visits, household home airports, typed destination airports, deals by target / new low / 'low', stale deals close, content-free push, monthly cap | PL2b (merged) | migration + contracts |
+| PL4-travel-cities | outside §5 ([ITEM.md](tasks/PL4-travel-cities/ITEM.md)) | **MERGED** 2026-12-29 (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS G4 ✅; A0a A1–A3; nits N1–N5) — Full tier; City place kind on travel items with own map pins, bundled list + one-time Nominatim lookup | TV1, PL3 (merged) | migration + contracts change + outbound |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.
