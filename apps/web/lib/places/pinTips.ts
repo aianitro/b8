@@ -20,6 +20,9 @@ export interface PinTipLine {
 export interface PinTip {
   place: string;
   lines: PinTipLine[];
-  /** An outline nobody went to or plans: the tip offers "Plan a trip" with this place (owner 2026-12-29). */
-  plan?: { kind: 'country' | 'state' | 'territory'; code: string };
+  /**
+   * An outline nobody went to or plans: the tip offers "Plan a trip" with this place (owner 2026-12-29). Since
+   * 2026-12-30 also a grey "not visited yet" park tree on the US map.
+   */
+  plan?: { kind: 'country' | 'state' | 'territory' | 'park'; code: string };
 }

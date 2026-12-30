@@ -105,7 +105,7 @@ import {
   counterZoomScale, counterZoomSize,
 } from '@/lib/places/cityStyle';
 import { CITY_ZOOMS } from '@/lib/places/zoomRules';
-import { PIN_PX, PIN_STEP_PX, OPEN_PARK_FILL, farParksVisited, openParks, rowPosition } from '@/lib/places/pins';
+import { PIN_PX, PIN_STEP_PX, OPEN_PARK_FILL, farParksVisited, openParkTipKey, openParkTips, openParks, rowPosition } from '@/lib/places/pins';
 import { drawsHollowPin, layoutPlanPins } from '@/lib/places/planPins';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
@@ -198,6 +198,7 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
   const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));
   // A park nobody shown has been to or planned: a muted grey tree, drawn under the coloured pins (owner 2026-12-29).
+  // Its tip names the park and offers "Plan a trip" (owner 2026-12-30).
   const open = openParks(geo, rows, new Set(byId.keys()));
   const far = view === 'us' ? farParksVisited(fill.shown) : [];
   const focused = who === null ? undefined : byId.get(who);
@@ -206,7 +207,7 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
     drawnRows([...rows, ...cityRows], new Set(byId.keys())), CITY_ZOOMS, PIN_PX, PIN_STEP_PX));
   return (
     <figure className="mb-4">
-      <PlacesMapZoom key={view} tips={{ ...outlineTips(view, geo, members, fill.shown, facts, who), ...travelPinTips(rows, members, facts), ...(cityRows.length === 0 ? {} : cityPinTips(cityRows, members, cityFacts)) }}>
+      <PlacesMapZoom key={view} tips={{ ...outlineTips(view, geo, members, fill.shown, facts, who), ...travelPinTips(rows, members, facts), ...openParkTips(open), ...(cityRows.length === 0 ? {} : cityPinTips(cityRows, members, cityFacts)) }}>
       <div data-map={view} role="img" aria-label={fill.label} data-who={who === null ? 'all' : String(who)}
         className="relative overflow-hidden rounded-xl border border-gray-200">
         <div data-zoom-layer="" className="relative origin-top-left">
@@ -240,9 +241,9 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
           })}
         </svg>
         {open.map((park) => (
-          <span key={`open-${park.code}`} data-open-park={park.code} style={rowPosition(geo, { ...park, pins: ONE_GLYPH })}
-            className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-1/2 [scale:calc(1/var(--map-z,1))]">
-            <svg width={DOT_PX} height={TREE_H} viewBox="0 0 24 33" aria-hidden="true" className="block shrink-0 -translate-y-2">
+          <span key={`open-${park.code}`} data-open-park={park.code} data-pin-row={openParkTipKey(park.code)} style={rowPosition(geo, { ...park, pins: ONE_GLYPH })}
+            className="absolute flex -translate-x-1/2 -translate-y-1/2 [scale:calc(1/var(--map-z,1))]">
+            <svg data-open-park-glyph="" width={DOT_PX} height={TREE_H} viewBox="0 0 24 33" aria-hidden="true" className="block shrink-0 -translate-y-2">
               <path d={PIN_TREE_PATH} fill="#fff" stroke="#fff" strokeWidth={4} strokeLinejoin="round" />
               <path d={PIN_TREE_PATH} fill={OPEN_PARK_FILL} />
             </svg>

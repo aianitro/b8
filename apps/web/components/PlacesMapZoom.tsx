@@ -53,9 +53,9 @@ const HIDE_DELAY = 300;
 const OUTLINE = 'outline-';
 /**
  * A drawn pin: a place's one split glyph (or its hidden per-member markers), or, since PL4, a city's
- * diamond, whose row is keyed and tipped like any other.
+ * diamond, whose row is keyed and tipped like any other; since 2026-12-30 also a grey open-park tree.
  */
-const PIN = '[data-pin-glyph],[data-plan-pin-glyph],[data-pin],[data-plan-pin],[data-city-pin]';
+const PIN = '[data-pin-glyph],[data-plan-pin-glyph],[data-pin],[data-plan-pin],[data-city-pin],[data-open-park-glyph]';
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 

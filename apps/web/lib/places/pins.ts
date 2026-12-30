@@ -31,6 +31,7 @@ import {
 } from '@b8/contracts/places';
 import { PLACE_PARKS } from '@b8/contracts/placesCatalog';
 import type { PlaceMapGeometry } from './geometry';
+import type { PinTip } from './pinTips';
 import { projectUs, projectWorld } from './projection';
 
 /** A pin's width on screen, CSS pixels, at every map width (a white ring is drawn round it). */
@@ -138,6 +139,22 @@ export function openParks(
     const a = anchorOf(geo, 'park', p.code);
     return a ? [{ code: p.code, anchorX: a[0], anchorY: a[1] }] : [];
   });
+}
+
+/** The tip key of a grey open-park tree; never collides with a pin row's `park-<code>` or an outline's key. */
+export const openParkTipKey = (code: string) => `open-park-${code}`;
+
+/**
+ * The tooltips of the grey open-park trees (owner 2026-12-30): the park's name as a pin tip names it ("Yosemite NP")
+ * and, as an outline nobody went to, "Plan a trip" with that park on the Add form.
+ */
+export function openParkTips(open: readonly { code: string }[]): Record<string, PinTip> {
+  const out: Record<string, PinTip> = {};
+  for (const { code } of open) {
+    const name = placeLookup('park', code)?.name ?? code;
+    out[openParkTipKey(code)] = { place: `${name} NP`, lines: [], plan: { kind: 'park', code } };
+  }
+  return out;
 }
 
 /** The parks the household visited that the US map cannot draw, by name, in catalog order (S9). */

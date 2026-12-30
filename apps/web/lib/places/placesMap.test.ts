@@ -28,7 +28,7 @@ import { PLACE_TERRITORIES } from '@b8/contracts/placesTerritories';
 import { mapWorld } from './mapWorld';
 import { mapUs } from './mapUs';
 import { projectUs, projectWorld } from './projection';
-import { PIN_PX, PIN_STEP_PX, anchorOf, layoutPins, openParks, parkOnUsMap, pinOffsets, rowPosition } from './pins';
+import { PIN_PX, PIN_STEP_PX, anchorOf, layoutPins, openParkTipKey, openParkTips, openParks, parkOnUsMap, pinOffsets, rowPosition } from './pins';
 import type { PlaceMapGeometry } from './geometry';
 
 const WEB = fileURLToPath(new URL('../../', import.meta.url));
@@ -286,5 +286,11 @@ describe('open parks (owner 2026-12-29: show the national parks nobody has been 
     expect(codes).not.toContain('yose');
     expect(codes).toContain('zion');
     expect(codes).toHaveLength(onMap.length - 1);
+  });
+  it('tips each open park with its "NP" name and a Plan a trip for that park, keyed apart from pin rows', () => {
+    const tips = openParkTips([{ code: 'yose' }]);
+    expect(Object.keys(tips)).toEqual([openParkTipKey('yose')]);
+    expect(openParkTipKey('yose')).not.toBe('park-yose');
+    expect(tips[openParkTipKey('yose')]).toEqual({ place: 'Yosemite NP', lines: [], plan: { kind: 'park', code: 'yose' } });
   });
 });
