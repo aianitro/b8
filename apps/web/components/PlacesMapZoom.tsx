@@ -43,7 +43,7 @@ const TAP_REACH = 24;
 const TIP_GAP = 6;
 const HIDE_DELAY = 300;
 /**
- * A drawn pin: the browser's teardrop or the installed app's dot (CSS shows one of the two), or, since PL4, a city's
+ * A drawn pin: a place's one split glyph (or its hidden per-member markers), or, since PL4, a city's
  * diamond, whose row is keyed and tipped like any other.
  */
 const PIN = '[data-pin-glyph],[data-plan-pin-glyph],[data-pin],[data-plan-pin],[data-city-pin]';

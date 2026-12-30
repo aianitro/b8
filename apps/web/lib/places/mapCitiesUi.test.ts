@@ -52,9 +52,11 @@ const VISITS: PlaceVisit[] = [
  * US, Everyone and focused on member 9 (SPEC-PL3 P1).
  */
 const HEAD_NORMALISED: Record<string, string> = {
-  'world null': 'ca804e97d4a0e9b58f1ddcc9d623143c43d1005d081daeb080d450a23582a724',
+  // World null and US null re-pinned 2026-12-29: one split glyph per place replaced the teardrop per member
+  // (pin markup only; the outlines and the city layer are untouched by that change).
+  'world null': 'c41dfee01311a01237a381d601b79f2823b95b9c9d7d64aa73c985acf1b2d6d7',
   'world 9': '48746c77b5363e8d6866050a2cd621bfd804ab17b90d18decf89e8a0face1626',
-  'us null': 'cb664c98d085a49d63268ac0d7b68eae00dd9db72313e27828dee21ef9567ad1',
+  'us null': 'bfca1c13b601db047849bf4ee86fd69d8265b9d74dbaee05af2c283b1281c3d7',
   'us 9': 'c515ad4b1bd0c2446c08812a4698e814c3af26507ce0146a22e45a3bb9c48cd6',
 };
 

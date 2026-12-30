@@ -12,9 +12,10 @@
 // fixed while the distances grow, two labels clear of each other at a zoom stay clear at every deeper
 // zoom, so a level needs checking at its own threshold only.
 //
-// A PIN ROW is a fixed screen size too: n pins `PIN_STEP_PX` apart, `PIN_PX` wide, the browser's
-// teardrop standing up to 22 px above the place, padded by 3 px; its footprint runs from the anchor
-// minus 26 px to plus 4 px vertically. The row's clamping at the map's edge is ignored, on purpose.
+// A PIN ROW is a fixed screen size too: n pins `PIN_STEP_PX` apart, `PIN_PX` wide, standing up to 22 px
+// above the place, padded by 3 px; its footprint runs from the anchor minus 26 px to plus 4 px
+// vertically. Since 2026-12-29 a place draws one 12 px glyph whatever n is, so for place rows this box
+// is wider than what is drawn: labels keep a little more room than they need, never less. The row's clamping at the map's edge is ignored, on purpose.
 //
 // Erasable-syntax TypeScript with no runtime import, so the generator (`scripts/buildPlacesMap.mjs`)
 // can load it with Node's type stripping, as it loads `projection.ts`. The zoom thresholds and the

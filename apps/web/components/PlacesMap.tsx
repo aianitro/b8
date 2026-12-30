@@ -11,8 +11,8 @@
 // of the box (`rowPosition`), the pins side by side in member-id order (`layoutPins`). The position
 // is the one place this page uses an inline style: it is data, a different value for every row.
 //
-// In the installed app a country or state pin is a circle (a park is a fir tree, below), filled with the member's palette
-// colour and ringed in white so it reads over land. It carries no letter (owner 2026-12-16): the
+// Since 2026-12-29 each place draws ONE glyph (see `PinGlyph` below): a dot for a country or state, a fir tree for a
+// park, split into one slice per member in their palette colour. It carries no letter (owner 2026-12-16): the
 // chips under the map pair each colour with a name, and the lists below are the text equivalent.
 // Palette hexes come from the contracts module, never from here.
 //
@@ -35,8 +35,8 @@
 // stay `PIN_PX` and borders stay hairlines at any zoom. Keyed by view, so World/US starts at 1×.
 //
 // PLANNED PLACES (PL2). A member who planned a place and has no visit there gets a HOLLOW pin in their
-// colour: an outlined teardrop in the browser, an outlined dot in the installed app, never a fill and
-// never a region shade. `lib/places/planPins.ts` lays the hollow pins out with the filled pins in one row
+// colour: their slice of the place's glyph is an outline on white, never a fill, and the region is
+// never shaded. `lib/places/planPins.ts` lays the hollow pins out with the filled pins in one row
 // per place, by member id. A hollow pin carries `data-plan-pin` and never `data-pin`, so every PL1 count
 // of `[data-pin]` is unchanged; with no hollow pin the rows are PL1's own and the markup is byte-identical
 // (PL2-UI2). The "Planned" legend entry shows only when this map draws at least one hollow pin.
@@ -102,18 +102,47 @@ import type { TravelMapFact } from '@b8/contracts/travel';
 import { pinnedVisits, travelHollowPins, travelPinTips } from '@/lib/travel/travelMap';
 import type { TravelMapCityFact } from '@b8/contracts/travel';
 import { cityPinTips, layoutCityPins } from '@/lib/places/cityPins';
+import { glyphSlices, type GlyphPart } from '@/lib/places/pinGlyph';
 
-// Browser pins (owner 2026-12-16): outside the installed app each pin is a teardrop, `PIN_PX` wide and
-// `PIN_GLYPH_H` tall, lifted by half its height so the tip, not the middle, sits on the place. A
-// country or state carries a white dot. The installed app (`standalone`) keeps the round dots above;
-// both are in the HTML and CSS picks one.
-//
-// A PARK IS A FIR TREE (owner 2026-12-24), in the browser AND the installed app: the same box as the
-// teardrop, its trunk on the place where the teardrop's tip would be. The park's square `data-pin`
-// span stays in the markup, never shown, so every `[data-pin]` count is unchanged.
-const PIN_GLYPH_H = 22;
-const PIN_GLYPH_PATH = 'M12 1C5.9 1 1 5.9 1 12c0 8.3 9.6 17.6 10.3 18.3a1 1 0 0 0 1.4 0C13.4 29.6 23 20.3 23 12 23 5.9 18.1 1 12 1z';
+// ONE GLYPH PER PLACE (owner 2026-12-29: the map was crowded with a teardrop per member per place). A place's row
+// still holds one hidden `data-pin` / `data-plan-pin` span per member (every count and test keyed on them is
+// unchanged), and draws ONE small glyph: a 12 px dot for a country or state, a 12 px fir tree for a park, centred
+// on the place (a tree stands on it). The glyph is split into equal shares (pie slices of a dot, stripes of a tree),
+// one per member in id order, each in that member's colour: filled when they went, an outline on white when they
+// only planned it. A white halo rings the glyph so it reads over any shade. Browser and installed app draw the same glyph.
+const DOT_PX = 12;
+const TREE_H = 17;
+const DOT_PATH = 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z';
+const DOT_PLAN_PATH = 'M12 4.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z';
 const PIN_TREE_PATH = 'M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z';
+/** One row is one glyph wide, whatever the number of members, for the edge clamp. */
+const ONE_GLYPH = [0] as const;
+
+function PinGlyph({ id, tree, parts }: { id: string; tree: boolean; parts: readonly GlyphPart[] }) {
+  const slices = glyphSlices(parts, tree);
+  const allPlanned = parts.every((p) => p.planned);
+  return (
+    <svg data-pin-glyph={allPlanned ? undefined : ''} data-plan-pin-glyph={allPlanned ? '' : undefined}
+      width={DOT_PX} height={tree ? TREE_H : DOT_PX} viewBox={tree ? '0 0 24 33' : '0 0 24 24'} aria-hidden="true"
+      className={`block shrink-0 drop-shadow-[0_0.5px_1px_rgb(0_0_0/0.3)]${tree ? ' -translate-y-2' : ''}`}>
+      {slices[1] ? (
+        <defs>
+          {slices.map((sl, i) => <clipPath key={i} id={`${id}-${i}`}><path d={sl.clip ?? ''} /></clipPath>)}
+        </defs>
+      ) : null}
+      {tree
+        ? <path d={PIN_TREE_PATH} fill="#fff" stroke="#fff" strokeWidth={4} strokeLinejoin="round" />
+        : <circle cx={12} cy={12} r={11.5} fill="#fff" />}
+      {slices.map((sl, i) => (
+        <g key={i} clipPath={sl.clip ? `url(#${id}-${i})` : undefined}>
+          {sl.planned
+            ? <path d={tree ? PIN_TREE_PATH : DOT_PLAN_PATH} fill="none" stroke={sl.hex} strokeWidth={tree ? 2.5 : 3} strokeLinejoin="round" />
+            : <path d={tree ? PIN_TREE_PATH : DOT_PATH} fill={sl.hex} />}
+        </g>
+      ))}
+    </svg>
+  );
+}
 
 // The city layer's styles. The layer's own style is the counter-zoom (see the header). The group
 // styles are inherited by every dot or label of a level, so each city is only its position and its
@@ -196,50 +225,28 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
             );
           })}
         </svg>
-        {rows.map((row) => (
-          <span key={`${row.kind}-${row.code}`} data-pin-row={`${row.kind}-${row.code}`} style={rowPosition(geo, row)}
-            className="absolute flex -translate-x-1/2 -translate-y-1/2 gap-1.5 [scale:calc(1/var(--map-z,1))]">
-            {row.pins.map(({ memberId, planned: hollow }) => {
-              const member = byId.get(memberId);
-              if (!member) return null;
-              const colour = PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0];
-              if (hollow) {
-                return (
-                  <Fragment key={memberId}>
-                    <span data-plan-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code}
-                      style={{ borderColor: colour.hex }}
-                      className={`hidden h-4 w-4 shrink-0 border-[3px] ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'standalone:block rounded-full'}`} />
-                    <svg data-plan-pin-glyph="" width={PIN_PX} height={PIN_GLYPH_H} viewBox="0 0 24 33" aria-hidden="true"
-                      className={`block shrink-0 -translate-y-[11px] drop-shadow-[0_0_1px_rgb(255_255_255)]${row.shape === 'square' ? '' : ' standalone:hidden'}`}>
-                      {row.shape === 'square'
-                        ? <path d={PIN_TREE_PATH} fill="#fff" stroke={colour.hex} strokeWidth={2.5} strokeLinejoin="round" />
-                        : <>
-                            <path d={PIN_GLYPH_PATH} fill="none" stroke={colour.hex} strokeWidth={2.5} strokeLinejoin="round" />
-                            <circle cx={12} cy={12} r={3.5} fill="none" stroke={colour.hex} strokeWidth={2} />
-                          </>}
-                    </svg>
-                  </Fragment>
-                );
-              }
-              return (
-                <Fragment key={memberId}>
-                  <span data-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code} data-fill={colour.hex}
-                    style={{ backgroundColor: colour.hex }}
-                    className={`hidden h-4 w-4 shrink-0 ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'standalone:block rounded-full'}`} />
-                  <svg data-pin-glyph="" width={PIN_PX} height={PIN_GLYPH_H} viewBox="0 0 24 33" aria-hidden="true"
-                    className={`block shrink-0 -translate-y-[11px] drop-shadow-[0_1px_1.5px_rgb(0_0_0/0.35)]${row.shape === 'square' ? '' : ' standalone:hidden'}`}>
-                    {row.shape === 'square'
-                      ? <path d={PIN_TREE_PATH} fill={colour.hex} stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" />
-                      : <>
-                          <path d={PIN_GLYPH_PATH} fill={colour.hex} stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" />
-                          <circle cx={12} cy={12} r={4.25} fill="#fff" />
-                        </>}
-                  </svg>
-                </Fragment>
-              );
-            })}
-          </span>
-        ))}
+        {rows.map((row) => {
+          const parts = row.pins.flatMap(({ memberId, planned: hollow }) => {
+            const member = byId.get(memberId);
+            if (!member) return [];
+            return [{ memberId, hollow: !!hollow, hex: (PIN_PALETTE.find((c) => c.key === member.pinColor) ?? PIN_PALETTE[0]).hex }];
+          });
+          if (!parts[0]) return null;
+          return (
+            <span key={`${row.kind}-${row.code}`} data-pin-row={`${row.kind}-${row.code}`} style={rowPosition(geo, { ...row, pins: ONE_GLYPH })}
+              className="absolute flex -translate-x-1/2 -translate-y-1/2 [scale:calc(1/var(--map-z,1))]">
+              {parts.map(({ memberId, hollow, hex }) => hollow
+                ? <span key={memberId} data-plan-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code}
+                    style={{ borderColor: hex }}
+                    className={`hidden h-4 w-4 shrink-0 border-[3px] ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`} />
+                : <span key={memberId} data-pin="" data-member={memberId} data-kind={row.kind} data-code={row.code} data-fill={hex}
+                    style={{ backgroundColor: hex }}
+                    className={`hidden h-4 w-4 shrink-0 ring-2 ring-white ${row.shape === 'square' ? 'rounded-[3px]' : 'rounded-full'}`} />)}
+              <PinGlyph id={`pg-${row.kind}-${row.code}`} tree={row.shape === 'square'}
+                parts={parts.map((p) => ({ hex: p.hex, planned: p.hollow }))} />
+            </span>
+          );
+        })}
         {cityRows.map((row) => (
           <span key={row.key} data-pin-row={row.key} data-city-row="" style={rowPosition(geo, row)}
             className={`${CITY_PIN_ROW_GATE} absolute -translate-x-1/2 -translate-y-1/2 gap-1.5 [scale:calc(1/var(--map-z,1))]`}>
