@@ -110,16 +110,21 @@ function formPeriodEnd(v: TravelItemFormValue): string | null {
   }
 }
 
-export default function TripItemForm({ item, members, today, onDone }: {
+export default function TripItemForm({ item, members, today, onDone, initialPlaces }: {
   /** The item being edited; `null` for Add. */
   item: TripDetail | null;
+  /** Add only: places already on the new item ("Plan a trip" from the map, owner 2026-12-29). */
+  initialPlaces?: TravelItemFormValue['places'];
   members: readonly FormMember[];
   /** Postgres's today, 'YYYY-MM-DD', read by the page. */
   today: string;
   onDone: () => void;
 }) {
   const router = useRouter();
-  const [v, setV] = useState<TravelItemFormValue>(formValueOf(item));
+  const [v, setV] = useState<TravelItemFormValue>(() => {
+    const base = formValueOf(item);
+    return item === null && initialPlaces !== undefined ? { ...base, places: [...initialPlaces] } : base;
+  });
   const [spans, setSpans] = useState(v.end !== '' && v.end !== v.start);
   const [mode, setMode] = useState<PlanPlaceMode>('catalog');
   const [kind, setKind] = useState<PlaceKind>('country');

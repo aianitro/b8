@@ -36,11 +36,13 @@
 // keyed `outline-<code>` from the outline's `data-outline`, just above the point where the pointer met it;
 // a tap with no pin in reach shows it above the tap. Its lines link their travel items like a pin's, so it
 // stays where it opened and leaves as a pin's does: moving off the region waits `HIDE_DELAY`, cancelled on
-// the tip, and only then can the next region's tip open. Moving onto a pin switches to the pin's tip at once.
+// the tip, and only then can the next region's tip open. A region nobody went to or plans offers "Plan a trip",
+// which opens /travel's Add form with that place on it (owner 2026-12-29, `lib/travel/planEvent.ts`). Moving onto a pin switches to the pin's tip at once.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { CalendarPlus, Minus, Plus, RotateCcw } from 'lucide-react';
+import { announcePlanPlace } from '@/lib/travel/planEvent';
 import type { PinTip } from '@/lib/places/pinTips';
 import { MAX_ZOOM, cityLevel, wheelDecision } from '@/lib/places/zoomRules';
 
@@ -350,6 +352,15 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
               </Link>
             );
           })}
+          {tip.plan ? (
+            // Nobody went or plans to (owner 2026-12-29): open /travel's Add form with this place on it.
+            <button type="button" data-pin-tip-plan={`${tip.plan.kind}-${tip.plan.code}`}
+              onClick={() => { const plan = tip.plan!; keepTip(); setTipKey(null); announcePlanPlace(plan); }}
+              className="-mx-1 mt-0.5 flex min-h-11 items-center gap-1.5 rounded px-1 py-0.5 text-blue-600 hover:bg-gray-50 hover:underline sm:min-h-0">
+              <CalendarPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Plan a trip
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

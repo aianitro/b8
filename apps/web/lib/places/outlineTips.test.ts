@@ -49,4 +49,20 @@ describe('outline tooltips', () => {
     expect(said(t, 'outline-CA')).toEqual(['ZQ Bob: Visited 2010']);
     expect(t['outline-FR']).toBeUndefined();
   });
+
+  it('offers "Plan a trip" only where nobody went or plans to', () => {
+    const t = outlineTips('world', mapWorld, MEMBERS, shown(null), FACTS, null);
+    expect(t['outline-JP'].plan).toEqual({ kind: 'country', code: 'JP' });
+    expect(t['outline-FR'].plan).toBeUndefined();
+    expect(t['outline-DE'].plan).toBeUndefined();
+    const us = outlineTips('us', mapUs, MEMBERS, shown(null), FACTS, null);
+    expect(us['outline-NY'].plan).toEqual({ kind: 'state', code: 'NY' });
+    expect(us['outline-CA'].plan).toBeUndefined();
+  });
+
+  it('judges "nobody" by the focused member alone', () => {
+    const t = outlineTips('world', mapWorld, MEMBERS, shown(4), FACTS, 4);
+    expect(t['outline-DE'].plan).toEqual({ kind: 'country', code: 'DE' });
+    expect(t['outline-FR'].plan).toBeUndefined();
+  });
 });
