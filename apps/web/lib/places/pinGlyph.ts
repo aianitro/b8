@@ -1,8 +1,10 @@
 // Place pins (owner 2026-12-29) — the slices of a place's one glyph. Pure: the members at a place in,
 // one slice each out, in row order (member id ascending). A dot is cut into equal pie slices clockwise
-// from twelve o'clock; a park's fir tree into equal vertical stripes, left to right, so every member
-// keeps a share of the crown and the trunk. With one member there is nothing to cut, so `clip` is null
-// and the whole glyph is theirs.
+// from twelve o'clock; a park's fir tree into horizontal bands, top to bottom (owner 2026-12-30: vertical
+// stripes gave the middle member the tip, the trunk and the widest part, so a park everyone went to read as
+// that one colour). The crown narrows to its tip, so the bands are cut for equal crown AREA, not equal height:
+// the top band is taller, the bottom one is short and also takes the trunk. With one member there is nothing
+// to cut, so `clip` is null and the whole glyph is theirs.
 
 export interface GlyphPart {
   hex: string;
@@ -23,16 +25,26 @@ export function wedge(i: number, k: number, cx: number, cy: number, r: number): 
   return `M${cx} ${cy}L${at(i)}A${r} ${r} 0 ${k < 2 ? 1 : 0} 1 ${at(i + 1)}Z`;
 }
 
-/** Stripe `i` of `k` across a 24-unit-wide viewBox, `h` units tall. */
-export function stripe(i: number, k: number, h: number): string {
-  const x0 = Number(((24 * i) / k).toFixed(2));
-  const x1 = Number(((24 * (i + 1)) / k).toFixed(2));
-  return `M${x0} 0H${x1}V${h}H${x0}Z`;
+// The tree's crown in its 24x33 viewBox: tip at y 1, widest at y 25, trunk below to 31 (PIN_TREE_PATH).
+const CROWN_TOP = 1;
+const CROWN_BASE = 25;
+const TREE_VIEW_H = 33;
+
+/** The y where band `j` of `k` starts: a triangle's area above y grows with the square of its depth. */
+function bandEdge(j: number, k: number): number {
+  if (j <= 0) return 0;
+  if (j >= k) return TREE_VIEW_H;
+  return Number((CROWN_TOP + (CROWN_BASE - CROWN_TOP) * Math.sqrt(j / k)).toFixed(2));
 }
 
-/** One slice per part, in the order given: pie wedges of the 24-unit dot, or stripes of the 24x33 tree. */
+/** Band `i` of `k` across the 24-unit-wide tree, top to bottom, each an equal share of the crown. */
+export function band(i: number, k: number): string {
+  return `M0 ${bandEdge(i, k)}H24V${bandEdge(i + 1, k)}H0Z`;
+}
+
+/** One slice per part, in the order given: pie wedges of the 24-unit dot, or bands of the 24x33 tree. */
 export function glyphSlices(parts: readonly GlyphPart[], tree: boolean): GlyphSlice[] {
   const k = parts.length;
   if (k < 2) return parts.map((p) => ({ ...p, clip: null }));
-  return parts.map((p, i) => ({ ...p, clip: tree ? stripe(i, k, 33) : wedge(i, k, 12, 12, 24) }));
+  return parts.map((p, i) => ({ ...p, clip: tree ? band(i, k) : wedge(i, k, 12, 12, 24) }));
 }

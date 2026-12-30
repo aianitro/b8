@@ -119,7 +119,7 @@ import { outlineTips } from '@/lib/places/outlineTips';
 // ONE GLYPH PER PLACE (owner 2026-12-29: the map was crowded with a teardrop per member per place). A place's row
 // still holds one hidden `data-pin` / `data-plan-pin` span per member (every count and test keyed on them is
 // unchanged), and draws ONE small glyph: a 12 px dot for a country or state, a 12 px fir tree for a park, centred
-// on the place (a tree stands on it). The glyph is split into equal shares (pie slices of a dot, stripes of a tree),
+// on the place (a tree stands on it). The glyph is split into equal shares (pie slices of a dot, horizontal bands of a tree),
 // one per member in id order, each in that member's colour: filled when they went, an outline on white when they
 // only planned it. A white halo rings the glyph so it reads over any shade. Browser and installed app draw the same glyph.
 const DOT_PX = 12;
