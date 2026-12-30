@@ -258,12 +258,14 @@ describe('finer outlines (PL3-D1 to D3)', () => {
   });
 
   it('PL3-D3: the modules and the rendered maps stay inside the weight budgets, and above the floors', () => {
-    expect(bytes('lib/places/mapWorld.ts')).toBeLessThanOrEqual(480000);
+    // World module 480000 to 540000 and World raw 600000 to 660000, re-pinned by PL6 R13 (2026-12-30): Antarctica's full
+    // outline (owner D1). The gzip caps, the US caps and the floors are unchanged.
+    expect(bytes('lib/places/mapWorld.ts')).toBeLessThanOrEqual(540000);
     expect(bytes('lib/places/mapUs.ts')).toBeLessThanOrEqual(300000);
     expect(bytes('lib/places/mapWorldCities.ts')).toBeLessThanOrEqual(220000);
     expect(bytes('lib/places/mapUsCities.ts')).toBeLessThanOrEqual(220000);
     const measured: Record<string, number> = {};
-    for (const [view, raw, gz, floor] of [['world', 600000, 200000, 150000], ['us', 400000, 130000, 60000]] as const) {
+    for (const [view, raw, gz, floor] of [['world', 660000, 200000, 150000], ['us', 400000, 130000, 60000]] as const) {
       const html = renderToStaticMarkup(createElement(PlacesMap, { view, members: [], visits: [] }));
       measured[`${view} raw`] = Buffer.byteLength(html);
       measured[`${view} gzip`] = gzipSync(html, { level: 9 }).length;

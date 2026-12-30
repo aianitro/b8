@@ -93,10 +93,11 @@ describe('PL5-M1: the country outlines and the frame are the ones before PL5', (
       .map((c) => `${c.code}=${mapWorld.outlines[c.code]}`).join('\n');
     expect(`${PLACE_COUNTRIES.length} ${sha(o)}`).toBe('195 9b1a8fd84f831cdd29334118a43d19c4f9eb96872705118eda16fa024a909d52');
   });
+  // PL6 (2026-12-30): Antarctica made the frame taller and only taller; width, scale and translate stay byte-identical.
   it('the frame is byte-identical: width, height, viewBox, scale and translate', () => {
     expect(mapWorld.width).toBe(960);
-    expect(mapWorld.height).toBe(449);
-    expect(mapWorld.viewBox).toBe('0 0 960 449');
+    expect(mapWorld.height).toBe(499);
+    expect(mapWorld.viewBox).toBe('0 0 960 499');
     expect(mapWorld.projection).toEqual({ scale: 171.688022, translate: [480, 248.126431] });
   });
   it('the unkeyed land is exactly the land the exclusions name', () => {
@@ -125,7 +126,8 @@ describe('PL5-M2: the territory outline set', () => {
   it('keys only countries and territories: no exclusion is keyed', () => {
     const territoryCodes = new Set(TERRITORY_CODES);
     expect(Object.keys(mapWorld.outlines).filter((k) => !COUNTRY_CODES.has(k) && !territoryCodes.has(k))).toEqual([]);
-    for (const absent of ['AQ', 'TF', 'HM', 'GS', 'IO', 'GI', 'TK', 'BV', 'CP', 'SO-', 'NCY']) expect(mapWorld.outlines).not.toHaveProperty(absent);
+    // PL6: 'AQ' left this list; Antarctica is a keyed territory outline now.
+    for (const absent of ['TF', 'HM', 'GS', 'IO', 'GI', 'TK', 'BV', 'CP', 'SO-', 'NCY']) expect(mapWorld.outlines).not.toHaveProperty(absent);
   });
   it('no territory outline is an empty path', () => {
     for (const c of OUTLINED) expect(mapWorld.outlines[c]).toMatch(/^M[-.0-9]+,[-.0-9]+l/);
@@ -509,7 +511,7 @@ describe('PL5-M12: the legend text is unchanged', () => {
 describe('PL5-M13: accessible names', () => {
   const members: PlaceMember[] = [{ ...ANN, counts: { countries: 3, states: 1, parks: 2, territories: 2, cities: 0 } }];
   it('the World name gains the territory count after the country count', () => {
-    expect(mapLabel('world', members)).toBe('World map of countries visited. ZQPL5 Ann: 3 of 195 countries, 2 of 46 territories.');
+    expect(mapLabel('world', members)).toBe('World map of countries visited. ZQPL5 Ann: 3 of 195 countries, 2 of 47 territories.');
   });
   it('the US name is byte-identical to before PL5', () => {
     expect(mapLabel('us', members)).toBe('US map of states and national parks visited. ZQPL5 Ann: 1 of 51 states, 2 of 63 parks.');
@@ -519,14 +521,18 @@ describe('PL5-M13: accessible names', () => {
 // ─── M14 to M16 ─────────────────────────────────────────────────────────────────────────────────
 
 describe('PL5-M14: weight', () => {
-  /** T7 at G0: the World map's raw HTML on the tree before PL5 (SPEC.md R14, GATES.md G0). */
-  const HEAD_WORLD_RAW = 584578;
-  it('the module and the rendered World map stay inside the PL3-D3 budgets and within 40000 bytes of the figure before PL5', () => {
-    expect(Buffer.byteLength(read('lib/places/mapWorld.ts'))).toBeLessThanOrEqual(480000);
+  /**
+   * T7 at G0 of PL6: the World map's raw HTML on the tree before PL6 (plan/tasks/PL6-travel-antarctica/GATES.md G0). Re-pinned
+   * by PL6 R13 from PL5's own figure, with the caps: module 480000 to 540000, raw 600000 to 660000, growth 40000 to 62000
+   * over this figure (Antarctica's full outline, owner D1); the gzip cap is unchanged.
+   */
+  const HEAD_WORLD_RAW = 588883;
+  it('the module and the rendered World map stay inside the PL3-D3 budgets and within 62000 bytes of the figure before PL6', () => {
+    expect(Buffer.byteLength(read('lib/places/mapWorld.ts'))).toBeLessThanOrEqual(540000);
     const html = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: [], visits: [] }));
-    expect(Buffer.byteLength(html)).toBeLessThanOrEqual(600000);
+    expect(Buffer.byteLength(html)).toBeLessThanOrEqual(660000);
     expect(gzipSync(html, { level: 9 }).length).toBeLessThanOrEqual(200000);
-    expect(Buffer.byteLength(html)).toBeLessThanOrEqual(HEAD_WORLD_RAW + 40000);
+    expect(Buffer.byteLength(html)).toBeLessThanOrEqual(HEAD_WORLD_RAW + 62000);
   });
 });
 
@@ -552,10 +558,12 @@ describe('PL5-M15: geometry stays server-only', () => {
 });
 
 describe('PL5-M16: a World map with no territory visit differs from before PL5 only in the territory outlines and path data', () => {
+  // PL6 (2026-12-30): PL3-W1's normaliser also masks the viewBox height and every pin `top` percentage (the frame grew
+  // downward), so its World literals were re-measured once on the tree before PL6's generator change (T10) and pinned here.
   it('PL3-W1 strips exactly the territory outline elements and the territory count, and keeps its hashes from before PL5', () => {
     const src = read('lib/places/mapCitiesUi.test.ts');
-    expect(src).toContain("'world null': 'c41dfee01311a01237a381d601b79f2823b95b9c9d7d64aa73c985acf1b2d6d7'");
-    expect(src).toContain("'world 9': '48746c77b5363e8d6866050a2cd621bfd804ab17b90d18decf89e8a0face1626'");
+    expect(src).toContain("'world null': '9f710f66cdd93616240487130e92bc99174bcf4d6704054e75ecbad316e2f513'");
+    expect(src).toContain("'world 9': '6d4da8037d96097326b70c43e85be4f143ec2254c63ef79e07a6513a8044f7c4'");
     expect(src).toContain(`'${[...OUTLINED].sort().slice(0, 4).join("', '")}'`);
   });
   it('the rendered outline elements are the countries with an outline plus exactly the territory outlines', () => {

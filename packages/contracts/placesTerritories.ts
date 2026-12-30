@@ -1,19 +1,19 @@
-// Places territories (PL5) — DATA ONLY. The inhabited territories and dependencies a travel item may name as a place of their
-// own kind, beside the countries, US states and national parks of placesCatalog.ts. Layering as placesCatalog.ts: no imports at
+// Places territories (PL5, PL6) — DATA ONLY. The inhabited territories and dependencies, plus Antarctica by owner decision (no
+// permanent population), a travel item may name as a place of their own kind, beside the countries, US states and national parks of placesCatalog.ts. Layering as placesCatalog.ts: no imports at
 // all. This file holds no visit data: no member, item, date or note appears in it.
 //
 // WHY A SEPARATE FILE. placesCatalog.ts stays byte-identical (the 195 countries, 51 states and 63 parks do not move), so a diff
 // proves the Countries count still means the 195 sovereign states. A territory is never added to PLACE_COUNTRIES and never
 // counted as a country; places.ts gives it a kind of its own and a count of its own.
 //
-// SIZE AND MEMBERSHIP. 46 entries, keyed by ISO 3166-1 alpha-2. `XK` (Kosovo) is not an ISO 3166-1 code: it is the user-assigned
+// SIZE AND MEMBERSHIP. 47 entries, keyed by ISO 3166-1 alpha-2. `XK` (Kosovo) is not an ISO 3166-1 code: it is the user-assigned
 // code Natural Earth and CLDR use, and it passes the same two-capital-letter shape as every other code. No code is also a
 // Countries-catalog code. A code MAY equal a US state code (Montserrat and Mississippi are both MS, New Caledonia and North
 // Carolina are both NC), so the identity of a place is always the pair (kind, code), as for IL (Israel and Illinois).
 //
 // SOVEREIGN. `sovereign` is the code of the sovereign or administering country, always one of the PLACE_COUNTRIES codes, or
-// null where the status is disputed and this catalog asserts none (Taiwan, Kosovo, Western Sahara). Null means "no sovereign
-// asserted", never "unknown". Nothing reads the field at runtime; it is catalog data and a test fixture, and no text in the
+// null where the status is disputed and this catalog asserts none (Taiwan, Kosovo, Western Sahara) and for Antarctica (PL6;
+// the treaty system is not a sovereign). Null means "no sovereign asserted", never "unknown". Nothing reads the field at runtime; it is catalog data and a test fixture, and no text in the
 // application states a political position.
 //
 // ORDER: alphabetical by `name` under `Intl.Collator('en')`, as the other catalogs (the contract test is the authority).
@@ -31,7 +31,7 @@ export interface PlaceTerritory {
   /** ISO 3166-1 alpha-2, upper case (XK is user-assigned). Never the code of a catalog country. */
   code: string;
   name: string;
-  /** Code of the sovereign or administering country, one of PLACE_COUNTRIES; null where the status is disputed and the catalog asserts none (TW, XK, EH). */
+  /** Code of the sovereign or administering country, one of PLACE_COUNTRIES; null where the status is disputed or absent and the catalog asserts none (TW, XK, EH, AQ). */
   sovereign: string | null;
   /** Decimal degrees, positive north, at most 4 decimals, a point ON or INSIDE the place. */
   lat: number;
@@ -43,6 +43,7 @@ export const PLACE_TERRITORIES: readonly PlaceTerritory[] = [
   { code: 'AX', name: 'Åland Islands', sovereign: 'FI', lat: 60.0973, lon: 19.9348 },
   { code: 'AS', name: 'American Samoa', sovereign: 'US', lat: -14.2756, lon: -170.702 },
   { code: 'AI', name: 'Anguilla', sovereign: 'GB', lat: 18.217, lon: -63.0578 },
+  { code: 'AQ', name: 'Antarctica', sovereign: null, lat: -78.0, lon: 0.0 },
   { code: 'AW', name: 'Aruba', sovereign: 'NL', lat: 12.5186, lon: -70.0358 },
   { code: 'BM', name: 'Bermuda', sovereign: 'GB', lat: 32.2942, lon: -64.7839 },
   { code: 'VG', name: 'British Virgin Islands', sovereign: 'GB', lat: 18.4286, lon: -64.6185 },

@@ -48,15 +48,15 @@ const territoryCodes = PLACE_TERRITORIES.map((t) => t.code);
 // ─── C1 catalog shape ────────────────────────────────────────────────────────────────────────
 
 describe('PL5-C1 the territories catalog', () => {
-  it('has exactly 46 entries with unique upper-case two-letter codes', () => {
-    expect(PLACE_TERRITORIES).toHaveLength(46);
-    expect(new Set(territoryCodes).size).toBe(46);
+  it('has exactly 47 entries with unique upper-case two-letter codes', () => {
+    expect(PLACE_TERRITORIES).toHaveLength(47);
+    expect(new Set(territoryCodes).size).toBe(47);
     for (const t of PLACE_TERRITORIES) expect(t.code).toMatch(/^[A-Z]{2}$/);
   });
 
   it('names are non-empty and unique ignoring case', () => {
     for (const t of PLACE_TERRITORIES) expect(t.name.length).toBeGreaterThan(0);
-    expect(new Set(PLACE_TERRITORIES.map((t) => t.name.toLowerCase())).size).toBe(46);
+    expect(new Set(PLACE_TERRITORIES.map((t) => t.name.toLowerCase())).size).toBe(47);
   });
 
   it.each(PLACE_TERRITORIES.map((t) => [t.code, t.name, t] as const))('%s %s shares no code with a Countries-catalog entry', (code) => {
@@ -69,8 +69,8 @@ describe('PL5-C1 the territories catalog', () => {
     }
   });
 
-  it('exactly TW, XK and EH have no sovereign', () => {
-    expect(PLACE_TERRITORIES.filter((t) => t.sovereign === null).map((t) => t.code).sort()).toEqual(['EH', 'TW', 'XK']);
+  it('exactly AQ, TW, XK and EH have no sovereign', () => {
+    expect(PLACE_TERRITORIES.filter((t) => t.sovereign === null).map((t) => t.code).sort()).toEqual(['AQ', 'EH', 'TW', 'XK']);
   });
 
   it('is in order by name under Intl.Collator("en")', () => {
@@ -115,8 +115,8 @@ describe('PL5-C1 the territories catalog', () => {
 // ─── C2 counts and sizes ─────────────────────────────────────────────────────────────────────
 
 describe('PL5-C2 counts and sizes', () => {
-  it('the territory count is 46 and the Countries count stays 195', () => {
-    expect(PLACE_TERRITORY_COUNT).toBe(46);
+  it('the territory count is 47 and the Countries count stays 195', () => {
+    expect(PLACE_TERRITORY_COUNT).toBe(47);
     expect(PLACE_TERRITORY_COUNT).toBe(PLACE_TERRITORIES.length);
     expect(PLACE_COUNTRY_COUNT).toBe(195);
     expect(PLACE_COUNTRIES).toHaveLength(195);
@@ -281,7 +281,8 @@ describe('PL5-C7 the territory city key', () => {
   });
 
   it('every territory code round-trips', () => {
-    for (const t of PLACE_TERRITORIES) {
+    // Antarctica (PL6) is a territory but not a city parent, so it has no key.
+    for (const t of PLACE_TERRITORIES.filter((x) => x.code !== 'AQ')) {
       const key = cityListKey('territory', t.code, t.lat, t.lon);
       expect(key.startsWith(`t:${t.code}:`)).toBe(true);
       expect(parseCityListKey(key)?.parentKind).toBe('territory');
@@ -573,6 +574,122 @@ describe('PL5-C14 labels', () => {
       planPlaceLabel({ kind: 'territory', code: 'GL', name: 'Zqtown' }),
     );
     for (const t of PLACE_TERRITORIES) expect(planPlaceLabel({ kind: 'territory', code: t.code })).toBe(t.name);
+  });
+});
+
+// ─── PL6 Antarctica (plan/tasks/PL6-travel-antarctica/SPEC.md "Named test cases") ────────────
+
+describe('PL6-C1 Antarctica in the catalog', () => {
+  const aq = PLACE_TERRITORIES.find((t) => t.code === 'AQ');
+
+  it('is present with no sovereign, and the null set is exactly AQ, EH, TW, XK', () => {
+    expect(PLACE_TERRITORIES).toHaveLength(47);
+    expect(aq).toBeDefined();
+    expect(aq?.name).toBe('Antarctica');
+    expect(aq?.sovereign).toBeNull();
+    expect(PLACE_TERRITORIES.filter((t) => t.sovereign === null).map((t) => t.code).sort()).toEqual(['AQ', 'EH', 'TW', 'XK']);
+  });
+
+  it('sits between Anguilla and Aruba in collator order', () => {
+    const names = PLACE_TERRITORIES.map((t) => t.name);
+    const i = names.indexOf('Antarctica');
+    expect(names[i - 1]).toBe('Anguilla');
+    expect(names[i + 1]).toBe('Aruba');
+  });
+
+  it('latitude is negative (south) and the coordinates are in range', () => {
+    expect(aq!.lat).toBeLessThan(0);
+    expect(aq!.lat).toBeLessThan(-70);
+    expect(aq!.lat).toBeGreaterThan(-89);
+    expect(Math.abs(aq!.lon)).toBeLessThanOrEqual(180);
+  });
+});
+
+describe('PL6-C2 counts', () => {
+  it('the territory count is 47, the Countries count stays 195, and AQ is in no other catalog', () => {
+    expect(PLACE_TERRITORY_COUNT).toBe(47);
+    expect(PLACE_COUNTRY_COUNT).toBe(195);
+    expect(PLACE_COUNTRIES.some((c) => c.code === 'AQ')).toBe(false);
+    expect(PLACE_STATES.some((s) => s.code === 'AQ')).toBe(false);
+    expect(isPlaceInCatalog('territory', 'AQ')).toBe(true);
+    expect(isPlaceInCatalog('country', 'AQ')).toBe(false);
+    expect(isPlaceInCatalog('state', 'AQ')).toBe(false);
+  });
+});
+
+describe('PL6-C3 Antarctica in a place request', () => {
+  const parse = (body: unknown) => TripItemPlaceRequestSchema.safeParse(body);
+
+  it('accepts the territory', () => {
+    expect(parse({ kind: 'territory', code: 'AQ' }).success).toBe(true);
+  });
+
+  it.each([
+    ['a country AQ', { kind: 'country', code: 'AQ' }],
+    ['a state AQ', { kind: 'state', code: 'AQ' }],
+    ['a named territory AQ', { kind: 'territory', code: 'AQ', name: 'Zqtown' }],
+  ])('refuses %s', (_label, body) => {
+    expect(parse(body).success).toBe(false);
+  });
+});
+
+describe('PL6-C4 Antarctica is not a city parent', () => {
+  it('the typed and listed request shapes refuse it', () => {
+    expect(TripCityTypedRequestSchema.safeParse({ parentKind: 'territory', code: 'AQ', name: 'Zqville' }).success).toBe(false);
+    expect(TripCitiesRequestSchema.safeParse([{ parentKind: 'territory', code: 'AQ', name: 'Zqville' }]).success).toBe(false);
+    expect(TripCitiesRequestSchema.safeParse([{ listKey: 't:AQ:-7800:0' }]).success).toBe(false);
+  });
+
+  it('cityListKey throws RangeError and parseCityListKey returns null', () => {
+    expect(() => cityListKey('territory', 'AQ', -78, 0)).toThrow(RangeError);
+    expect(parseCityListKey('t:AQ:-7800:0')).toBeNull();
+  });
+
+  it('every other territory stays a valid parent', () => {
+    for (const code of ['PF', 'PR']) {
+      expect(TripCityTypedRequestSchema.safeParse({ parentKind: 'territory', code, name: 'Zqville' }).success, code).toBe(true);
+    }
+    for (const t of PLACE_TERRITORIES.filter((x) => x.code !== 'AQ')) {
+      expect(parseCityListKey(cityListKey('territory', t.code, t.lat, t.lon)), t.code).not.toBeNull();
+    }
+  });
+});
+
+describe('PL6-C5 deriveTravelMap with Antarctica', () => {
+  it('a visit gives a territory fact, counts territories 1 and countries 0', () => {
+    const r = map([item({ id: 1, places: [{ kind: 'territory', code: 'AQ' }] })]);
+    expect(r.facts.map((f) => `${f.kind}:${f.code}:${f.status}`)).toEqual(['territory:AQ:visited']);
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, territories: 1, cities: 0 });
+  });
+
+  it('a planned Antarctica gives a planned fact and no count', () => {
+    const r = map([item({ id: 2, ...upcoming, places: [{ kind: 'territory', code: 'AQ' }] })]);
+    expect(r.facts.map((f) => `${f.kind}:${f.code}:${f.status}`)).toEqual(['territory:AQ:planned']);
+    expect(r.members[0]?.counts.territories).toBe(0);
+  });
+
+  it('a country or state code AQ yields nothing', () => {
+    for (const p of [{ kind: 'country', code: 'AQ' }, { kind: 'state', code: 'AQ' }] as const) {
+      const r = map([item({ id: 1, places: [p] })]);
+      expect(r.facts).toEqual([]);
+    }
+  });
+});
+
+describe('PL6-C6 the map response accepts an Antarctica fact in order', () => {
+  const fact = (kind: string, code: string) => ({ memberId: 1, kind, code, status: 'visited', itemId: 4, label: '2001' });
+  const ok = {
+    members: [{ id: 1, pinColor: 'blue', counts: { countries: 0, states: 0, parks: 0, territories: 2, cities: 0 } }],
+    facts: [fact('territory', 'AQ'), fact('territory', 'AW')],
+    cityFacts: [] as unknown[],
+  };
+
+  it('parses AQ before AW', () => {
+    expect(TravelMapResponseSchema.safeParse(ok).success).toBe(true);
+  });
+
+  it('refuses AQ as a country fact', () => {
+    expect(TravelMapResponseSchema.safeParse({ ...ok, facts: [fact('country', 'AQ')] }).success).toBe(false);
   });
 });
 

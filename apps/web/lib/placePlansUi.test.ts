@@ -100,10 +100,13 @@ const BEFORE: Record<string, string> = {
   // World null and 9 re-pinned 2026-12-30 for PL5: 35 territory outline elements, the new path data (Norway without
   // Svalbard and Jan Mayen, the carved and keyed territories out of otherLand) and the territory count in the World map's
   // accessible name. PL3-W1 strips exactly those and still matches its HEAD hashes.
-  'world null': 'c9254c072784095ac9b03784c706f6b11c58e39d52d49273ff8796928d4f2fa9',
+  // World null and 9 re-pinned 2026-12-30 for PL6: the Antarctica outline element and its path data, the taller viewBox,
+  // every pin's vertical percentage and the territory count's 47 in the accessible name. PL3-W1 masks exactly those and
+  // still matches the literals it measured on the tree before PL6's generator change.
+  'world null': '785318b1b63647d6fb09768b7ff46e7d7d02aefc4bdb3a24f67744622a49a90e',
   // World null and 9 re-pinned 2026-12-28: French Guiana left France's outline for otherLand (EXTENT_EXCLUDE).
   // Re-pinned 2026-12-26: a focused map draws no filled country/state pin (its fill marks them).
-  'world 9': '45f4a15a06e0a5e45b437a0078559a120fd913a4490d90fd357666297e8d9aeb',
+  'world 9': 'd84314d8d2602a996bf0bdfefd52512a75f68017a19d7c9045b73ad7455094b2',
   'us null': '3e56b27de05d66e2d6f64ab0f281b7c88e30f3b103eeadd7c7ca06568c5f8cb0',
   'us 9': 'd85bca28c15a08bb6819a0437e25e1c6629185714eb7bbfc67fffdcca03e2383',
 };

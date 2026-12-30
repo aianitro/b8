@@ -15,6 +15,7 @@
 // in its own array beside `places`, so every kind-keyed map, pin and fill in the code stays valid. A city is a name INSIDE a
 // parent: a catalog country (any country but the United States), a US state or (PL5) a catalog territory. `parentKind` says
 // which, because the code spaces collide (Illinois and Israel are both IL, Montserrat and Mississippi are both MS). A US city needs a state; `{ parentKind: 'country', code: 'US' }` is refused.
+// Antarctica (PL6) is a territory but NOT a city parent: the bundled data has no town there and the geocoder has no country code for it.
 //
 // THE SERVER DECIDES COORDINATES. A request carries either `{ listKey }` (a bundled city) or `{ parentKind, code, name }` (a
 // typed town); it can never carry `lat`, `lon`, `source` or `cityKey` (strict objects refuse them), so a client cannot put a pin
@@ -66,9 +67,10 @@ const CITY_NAME_MESSAGE = `must be 1 to ${PLACE_PLAN_NAME_MAX} characters with n
 /** The key's leading letter per parent kind: c country, s state, t territory (PL5). */
 const KEY_LETTER: Record<CityParentKind, 'c' | 's' | 't'> = { country: 'c', state: 's', territory: 't' };
 
-/** Whether (parentKind, code) is a legal parent of a city: in its catalog, and not the United States as a country. */
+/** Whether (parentKind, code) is a legal parent of a city: in its catalog, and neither the United States as a country nor Antarctica as a territory. */
 function parentIsValid(parentKind: CityParentKind, code: string): boolean {
   if (parentKind === 'country' && code === 'US') return false;
+  if (parentKind === 'territory' && code === 'AQ') return false;
   return isPlaceInCatalog(parentKind, code);
 }
 
@@ -199,7 +201,8 @@ export const TripCityListRequestSchema = z.strictObject({ listKey: CityListKeySc
 
 /**
  * `{ parentKind, code, name }`: a typed town inside a catalog country or US state. The United States is not a country parent
- * (the issue is on `parentKind`: a US city needs a state); a code outside the catalog of its kind is refused on `code`.
+ * (the issue is on `parentKind`: a US city needs a state); a code outside the catalog of its kind is refused on `code`, and so is
+ * Antarctica as a territory (PL6: no towns in the data, no geocoder country code). This check is its own, not `parentIsValid`.
  */
 export const TripCityTypedRequestSchema = z
   .strictObject({
@@ -210,6 +213,8 @@ export const TripCityTypedRequestSchema = z
   .superRefine((v, ctx) => {
     if (v.parentKind === 'country' && v.code === 'US') {
       ctx.addIssue({ code: 'custom', message: 'a US city needs a state', path: ['parentKind'] });
+    } else if (v.parentKind === 'territory' && v.code === 'AQ') {
+      ctx.addIssue({ code: 'custom', message: 'Antarctica is not a city parent', path: ['code'] });
     } else if (!isPlaceInCatalog(v.parentKind, v.code)) {
       ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
     }

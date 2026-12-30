@@ -5,7 +5,7 @@
 // counts in short form, "2 · 1 · 0", with the full sentence ("2 of 195 countries · 1 of 51 states ·
 // 0 of 63 parks") for assistive technology. PL4: a fourth count, cities, follows parks ("2 · 1 · 0 · 3",
 // "… · 3 cities"); a member with none shows 0. PL5: territories have their own count, placed directly after the countries
-// ("2 · 1 · 1 · 0 · 3", "2 of 195 countries · 1 of 46 territories · …"); the countries count never includes them. Three chips wrap to at most two lines at 390 px.
+// ("2 · 1 · 1 · 0 · 3", "2 of 195 countries · 1 of 47 territories · …"); the countries count never includes them. Three chips wrap to at most two lines at 390 px.
 // PWA1 (owner 2026-12-29): below `sm` the name is screen-reader only and the swatch carries the
 // member's initial in the palette's ink colour; from `sm` the chip is as before.
 // (PL1a: the 44 px swatch target makes each chip wider on a phone, so three chips with longer names

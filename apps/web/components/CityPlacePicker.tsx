@@ -22,13 +22,19 @@
 // never equals a country code, but the prefix keeps the two kinds apart in the one select without relying on that, and
 // leaves every country option exactly as it was.
 //
+// ANTARCTICA (PL6) is a territory but not a city parent: no town in the data, no geocoder country code. The group is the
+// catalog filtered by the contract's own typed-town schema, so the rule lives once, in `travelCities.ts`, and the picker
+// cannot offer a parent the route would refuse.
+//
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every button `min-h-11` on a phone, and
 // every row wraps inside its box (`min-w-0`, `break-words`), so nothing pushes a 390 px page sideways.
 
 import { useEffect, useRef, useState } from 'react';
 import { PLACE_COUNTRIES, PLACE_STATES } from '@b8/contracts/placesCatalog';
 import { PLACE_TERRITORIES } from '@b8/contracts/placesTerritories';
-import { CITY_SEARCH_QUERY_MAX, CITY_SEARCH_QUERY_MIN, type CitySearchResponse, type CitySearchResult } from '@b8/contracts/travelCities';
+import {
+  CITY_SEARCH_QUERY_MAX, CITY_SEARCH_QUERY_MIN, TripCityTypedRequestSchema, type CitySearchResponse, type CitySearchResult,
+} from '@b8/contracts/travelCities';
 import { tripRequest } from '@/lib/tripsClient';
 import { countryFlag } from '@/lib/places/flag';
 import { cityFlag, type FormCity } from '@/lib/travel/travelPage';
@@ -41,6 +47,13 @@ const WHITE_SPACE = new RegExp('\\p{White_Space}', 'gu');
 const SEARCH_PAUSE_MS = 250;
 /** The prefix of a territory's value in the parent choice (see the header). */
 export const TERRITORY_PARENT_PREFIX = 't:';
+/**
+ * The territories offered as a typed town's parent: those the contract accepts as one, asked with a stand-in name (see the
+ * header; PL6 leaves Antarctica out). Computed once, in catalog order.
+ */
+export const CITY_PARENT_TERRITORIES = PLACE_TERRITORIES.filter(
+  (t) => TripCityTypedRequestSchema.safeParse({ parentKind: 'territory', code: t.code, name: 'Town' }).success,
+);
 
 /**
  * The typed town as the form holds it, from the parent choice's value: a US state when the country is the United States,
@@ -167,7 +180,7 @@ export function CityTypedFields({ name, country, state, busy, error, onName, onC
             return <option key={c.code} value={c.code}>{flag === null ? c.name : `${flag} ${c.name}`}</option>;
           })}
           <optgroup label="Territories" data-city-territories="">
-            {PLACE_TERRITORIES.map((t) => {
+            {CITY_PARENT_TERRITORIES.map((t) => {
               const flag = countryFlag(t.code);
               return <option key={t.code} value={`${TERRITORY_PARENT_PREFIX}${t.code}`}>{flag === null ? t.name : `${flag} ${t.name}`}</option>;
             })}

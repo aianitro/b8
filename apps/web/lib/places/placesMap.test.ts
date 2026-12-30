@@ -104,7 +104,8 @@ describe('places map geometry (PL1-U1, U3)', () => {
 
   it('PL1-U3: each geometry module and the catalog stay under their byte budgets and hold no URL', () => {
     const size = (f: string) => Buffer.byteLength(readFileSync(f, 'utf8'));
-    expect(size(join(WEB, 'lib/places/mapWorld.ts'))).toBeLessThanOrEqual(480000);
+    // Re-pinned 480000 to 540000 by PL6 R13 (2026-12-30): Antarctica's full outline (owner D1).
+    expect(size(join(WEB, 'lib/places/mapWorld.ts'))).toBeLessThanOrEqual(540000);
     expect(size(join(WEB, 'lib/places/mapUs.ts'))).toBeLessThanOrEqual(300000);
     for (const f of ['mapWorldCities', 'mapUsCities']) expect(size(join(WEB, `lib/places/${f}.ts`))).toBeLessThanOrEqual(220000);
     expect(size(join(ROOT, 'packages/contracts/placesCatalog.ts'))).toBeLessThanOrEqual(80000);

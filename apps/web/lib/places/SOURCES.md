@@ -8,7 +8,7 @@ the end.
 
 | Package | Version | Licence | Data inside | Used for |
 |---|---|---|---|---|
-| `world-atlas` | 2.0.2 | ISC (Copyright 2013-2019 Michael Bostock) | Natural Earth admin-0 countries, Natural Earth version 4.1.0, as TopoJSON at 1:110m, 1:50m and 1:10m; Natural Earth data is public domain | since PL3, `countries-50m.json` projected into `mapWorld.ts` (every outline and `otherLand`); `countries-110m.json` only to fit the map's frame, so pins and the viewBox did not move; `countries-10m.json` only by `--verify` |
+| `world-atlas` | 2.0.2 | ISC (Copyright 2013-2019 Michael Bostock) | Natural Earth admin-0 countries, Natural Earth version 4.1.0, as TopoJSON at 1:110m, 1:50m and 1:10m; Natural Earth data is public domain | since PL3, `countries-50m.json` projected into `mapWorld.ts` (every outline and `otherLand`); `countries-110m.json` only to fit the map's scale and translate (without Antarctica), so pins did not move in map units; since PL6 the height ends 24 units below the 1:50m Antarctica; `countries-10m.json` only by `--verify` |
 | `us-atlas` | 3.0.1 | ISC (Copyright 2013-2019 Michael Bostock) | US Census Bureau cartographic boundary files, 2017 edition, at 1:10m (one to ten million), as TopoJSON; Census data is public domain | `states-10m.json` projected into `mapUs.ts` and used by `--verify` |
 | `topojson-client` | 3.1.0 | ISC (Copyright 2012-2019 Michael Bostock) | TopoJSON to GeoJSON | generator only |
 | `d3-geo` | 3.1.2 | ISC (Copyright 2010-2026 Mike Bostock) | Equal Earth and Albers USA projections, path generation | generator, and the projection comparison in `placesMap.test.ts` |
@@ -138,7 +138,7 @@ its answer is stored in the `geocode_cache` table, not in any file here.
 
 ## Territories (PL5, 2026-12-30)
 
-`packages/contracts/placesTerritories.ts` lists 46 inhabited territories as a place kind of their own
+`packages/contracts/placesTerritories.ts` lists 46 inhabited territories (47 entries since PL6, which adds Antarctica) as a place kind of their own
 (the Countries catalog is unchanged). Their outlines come from the same `world-atlas` 1:50m file, with
 no new source: a territory the atlas draws as a feature of its own is matched by the feature's name,
 and nine are carved out of a parent feature by `[lon, lat]` boxes before the parent is split by its
@@ -153,7 +153,7 @@ is below the step filter while another island survives (St. Helena: Ascension is
 Caicos: Grand Turk vanishes, the Caicos are drawn; Wallis and Futuna: Futuna is drawn), so their pin
 sits off the drawn piece; `territoryMap.test.ts` names the three.
 
-Points: the 46 points were checked with `--verify` against the 1:10m atlas (a carved territory
+Points: the 46 PL5 points were checked with `--verify` against the 1:10m atlas (a carved territory
 against its 1:10m parent restricted to the same boxes): 38 inside, 8 accepted outside as coastal
 capitals 0.2 to 2.1 km off the 1:10m outline (AW CX CC GL GP JE YT SJ, PL5 A1d). The Western Sahara
 point was moved at G1 to Tifariti, inside the 1:10m and 1:50m outlines (PL5 A1b).
@@ -161,3 +161,17 @@ point was moved at G1 to Tifariti, inside the 1:10m and 1:50m outlines (PL5 A1b)
 Cities: the city list keeps the extract's records whose ISO code is a territory, under the territory
 (key letter `t`); the generator prints the count (37 at PL5). Nuuk is not in the extract (it is below
 the population floor and not a national capital), so a town in Greenland is added as "not in the list".
+
+## Antarctica (PL6, 2026-12-30)
+
+Owner decisions D1 (draw the full outline) and D2 (count it with the territories): `AQ` "Antarctica" is the
+47th territory, with no sovereign asserted. Its outline is the whole 1:50m "Antarctica" feature of the same
+`world-atlas` file, at the same step as every other outline; no new source. The World frame keeps its scale,
+translate and width (still fitted to the 1:110m land without Antarctica), so nothing else moves in map units;
+only the height grows, to 24 units below the projected continent (499, from 449). Equal Earth draws the pole as
+a flat bottom edge, and that edge is part of the drawn shape. The feature reaches north to the South Orkney
+Islands (about 60.5 S), so the outline's northernmost vertex lies near the -60 parallel, not further south.
+
+Point: (-78, 0), a point inside the East Antarctic ice sheet in the middle of the drawn strip; not Natural Earth's
+label point and not a station. `--verify` finds it inside the 1:10m "Antarctica" feature. No bundled city lies in
+Antarctica, and it is not accepted as a city parent.

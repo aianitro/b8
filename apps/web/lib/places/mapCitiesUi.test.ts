@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { PlaceMember, PlaceVisit } from '@b8/contracts/places';
+import { PLACE_TERRITORY_COUNT, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
 import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/placesCatalog';
 import { PLACE_TERRITORIES } from '@b8/contracts/placesTerritories';
 import type { TravelMapFact } from '@b8/contracts/travel';
@@ -58,8 +58,10 @@ const withoutOpenParks = (html: string) => html.replace(OPEN_PARK_MARKUP, '');
 const HEAD_NORMALISED: Record<string, string> = {
   // World null and US null re-pinned 2026-12-29: one split glyph per place replaced the teardrop per member
   // (pin markup only; the outlines and the city layer are untouched by that change).
-  'world null': 'c41dfee01311a01237a381d601b79f2823b95b9c9d7d64aa73c985acf1b2d6d7',
-  'world 9': '48746c77b5363e8d6866050a2cd621bfd804ab17b90d18decf89e8a0face1626',
+  // World null and 9 re-pinned 2026-12-30 for PL6 (T10): measured with the PL6 viewBox and pin-top masks on the tree before
+  // PL6's generator change, and unchanged by it. The US literals are untouched.
+  'world null': '9f710f66cdd93616240487130e92bc99174bcf4d6704054e75ecbad316e2f513',
+  'world 9': '6d4da8037d96097326b70c43e85be4f143ec2254c63ef79e07a6513a8044f7c4',
   'us null': 'bfca1c13b601db047849bf4ee86fd69d8265b9d74dbaee05af2c283b1281c3d7',
   'us 9': 'c515ad4b1bd0c2446c08812a4698e814c3af26507ce0146a22e45a3bb9c48cd6',
 };
@@ -81,21 +83,36 @@ const PL3A_OUTLINES = /<path data-outline="(?:AG|GD|LC|LI|MT|PW|SC|TO|VC)"[^>]*?
 /**
  * PL5 (2026-12-30): the territory outlines the generator now keys on the World map, named here so a stray element cannot
  * hide (W1 asserts the set equals the territory keys of `mapWorld.outlines` and that exactly this many are stripped).
+ * PL6 (2026-12-30) adds Antarctica, `AQ`: 36 codes.
  */
 const PL5_TERRITORY_OUTLINE_CODES = [
-  'AI', 'AS', 'AW', 'AX', 'BM', 'BQ', 'CK', 'CW', 'CX', 'EH', 'FK', 'FO', 'GF', 'GG', 'GL', 'GP', 'GU', 'HK', 'IM', 'KY', 'MQ', 'NC',
+  'AI', 'AQ', 'AS', 'AW', 'AX', 'BM', 'BQ', 'CK', 'CW', 'CX', 'EH', 'FK', 'FO', 'GF', 'GG', 'GL', 'GP', 'GU', 'HK', 'IM', 'KY', 'MQ', 'NC',
   'NU', 'PF', 'PM', 'PR', 'RE', 'SH', 'SJ', 'TC', 'TW', 'VI', 'WF', 'XK', 'YT',
 ] as const;
 const PL5_TERRITORY_OUTLINES = new RegExp(`<path data-outline="(?:${PL5_TERRITORY_OUTLINE_CODES.join('|')})"[^>]*?(?:\\/>|><\\/path>)`, 'g');
 /**
  * PL5 R9: the World map's accessible name gains each member's territory count after the country count. The fixture has no
- * territory visit, so the part is always ", 0 of 46 territories"; stripping exactly that returns the label to HEAD's.
+ * territory visit, so the part is always ", 0 of <PLACE_TERRITORY_COUNT> territories" (47 since PL6 added Antarctica);
+ * stripping exactly that returns the label to HEAD's. The denominator is read from the contract, not typed, so the mask
+ * cannot hide a label whose count disagrees with the catalog.
  */
-const PL5_TERRITORY_LABEL = /, 0 of 46 territories/g;
+const PL5_TERRITORY_LABEL = new RegExp(`, 0 of ${PLACE_TERRITORY_COUNT} territories`, 'g');
+/**
+ * PL6 (2026-12-30): Antarctica made the World frame taller and only taller (width, scale and translate unchanged), so the
+ * viewBox height and every pin row's vertical percentage legitimately change while every map-unit position stays put. The
+ * two masks below replace exactly those numbers with placeholders: the main map's `viewBox="0 0 960 <h>"` (the pin glyphs'
+ * own `0 0 24 …` viewBoxes are not touched) and the percentage inside each `top:clamp(…px, X%, calc(…))`. The horizontal
+ * `left` percentages are NOT masked, because the width did not change. The literals below were measured with these masks on
+ * the tree before PL6's generator change (T10), so they prove the World markup moved nowhere else.
+ */
+const PL6_VIEWBOX = /viewBox="0 0 960 \d+"/g;
+const PL6_PIN_TOP = /(top:clamp\(\d+px, )-?[\d.]+%/g;
 const normalise = (html: string, view: 'world' | 'us' = 'world') => html.replace(LAYER, '')
   .replace(view === 'world' ? PL3A_OUTLINES : /(?!)/g, '')
   .replace(view === 'world' ? PL5_TERRITORY_OUTLINES : /(?!)/g, '')
   .replace(view === 'world' ? PL5_TERRITORY_LABEL : /(?!)/g, '')
+  .replace(view === 'world' ? PL6_VIEWBOX : /(?!)/g, 'viewBox="0 0 960 H"')
+  .replace(view === 'world' ? PL6_PIN_TOP : /(?!)/g, (_all: string, head: string) => `${head}T%`)
   .replace(/(<path data-outline="[A-Z]{2}" d=")[^"]*"/g, '$1"')
   .replace(/(<svg viewBox="[^"]*" aria-hidden="true" class="[^"]*"><path d=")[^"]*"/, '$1"');
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -195,6 +212,17 @@ describe('the city layer (PL3-W1 to W6)', () => {
     const html = render({ view: 'world', visits: VISITS, who: null });
     expect(sha(normalise(html.replace('fill="#e5e7eb"', 'fill="#e5e7ea"')))).not.toBe(HEAD_NORMALISED['world null']);
     expect(sha(normalise(html.replace('data-zoom-layer="" class="relative', 'data-zoom-layer="" class="absolute')))).not.toBe(HEAD_NORMALISED['world null']);
+    // PL6 controls on the masks. The Antarctica element left in (renamed out of the stripped set) fails the comparison; so
+    // does a pin's horizontal percentage or the pixel bound of its vertical clamp, which no mask covers. Only the number the
+    // pin-top mask names is free: changing it alone leaves the hash as it was, which proves the mask is that number and no more.
+    expect(html).toContain('<path data-outline="AQ"');
+    expect(sha(normalise(html.replace('<path data-outline="AQ"', '<path data-outline="ZQ"')))).not.toBe(HEAD_NORMALISED['world null']);
+    const top = /top:clamp\((\d+)px, ([\d.]+)%/.exec(html)!;
+    expect(sha(normalise(html.replace(top[0], `top:clamp(${top[1]}px, ${Number(top[2]) + 1}%`)))).toBe(HEAD_NORMALISED['world null']);
+    expect(sha(normalise(html.replace(top[0], `top:clamp(${Number(top[1]) + 1}px, ${top[2]}%`)))).not.toBe(HEAD_NORMALISED['world null']);
+    const left = /left:clamp\((\d+)px, ([\d.]+)%/.exec(html)!;
+    expect(sha(normalise(html.replace(left[0], `left:clamp(${left[1]}px, ${Number(left[2]) + 1}%`)))).not.toBe(HEAD_NORMALISED['world null']);
+    expect(sha(normalise(html.replace(/viewBox="0 0 960 \d+"/, 'viewBox="0 0 961 499"')))).not.toBe(HEAD_NORMALISED['world null']);
   });
 
   it('PL3-W2: the layer is decoration only, its names never leave it, and it starts level-less', () => {

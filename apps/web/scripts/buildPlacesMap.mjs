@@ -54,14 +54,24 @@
 // zoomed). The atlas keys by ISO numeric; the table below maps them, and the generator refuses to
 // run if a mapped id names a different country. Land the catalog does not list (Greenland, Western
 // Sahara, Taiwan, Kosovo and the like) is drawn as one unkeyed `otherLand` path so the map has no
-// holes; Antarctica is left out so the map does not spend a fifth of its height on it.
+// holes. Antarctica was left out until PL6; since PL6 (owner 2026-12-30, D1) it is drawn in full as
+// the territory outline `AQ` (see TERRITORIES below), never in otherLand.
 //
-// THE FRAME IS STILL FITTED TO THE 1:110m LAND. The projection's scale and translate and the map's
-// height come from fitting Equal Earth to the 1:110m land, exactly as before PL3, and only the
-// outlines are drawn from 1:50m. Fitting to the finer land would move the frame by a fraction of a
-// unit, which would move every pin's percentage position and the viewBox, and PL3 must leave every
-// byte of the page outside the outlines' path text and the city layer as it was (PL3-W1). The 1:50m
-// land fits inside the same frame to well under a unit.
+// THE FRAME'S SCALE, TRANSLATE AND WIDTH ARE STILL FITTED TO THE 1:110m LAND WITHOUT ANTARCTICA.
+// The projection's scale and translate come from fitting Equal Earth to the 1:110m land less
+// Antarctica, exactly as before PL3, and only the outlines are drawn from 1:50m. Fitting to the finer
+// land, or to land that includes Antarctica, would move the frame by a fraction of a unit, which would
+// move every outline, pin anchor and city in map units (PL3-W1, PL6-M2). The top padding is therefore
+// unchanged too: the northernmost land still sits PAD units below the top.
+//
+// THE HEIGHT (PL6). Until PL6 the height was the bottom of that same 1:110m land plus PAD. Since PL6
+// it is `ceil(bottom of the 1:50m Antarctica outline + PAD)`, so the frame grows downward only, by
+// about a ninth (the south pole projects to a flat edge about 474 units down; the old height was 449).
+// Map-unit positions do not move; every position given as a share of the height (a pin's `top`, a
+// city's `y`) does, by the ratio of the two heights. Equal Earth draws the pole as a flat line about
+// 550 units long, and that line is part of Antarctica's shape: d3's antimeridian clip closes the ring
+// along it, so the projected outline is the continent with a straight bottom edge, not a band across
+// the map.
 // US: exactly the 50 states and DC, keyed by USPS code, Alaska and Hawaii in d3's insets; the
 // territories in the atlas (PR, VI, GU, AS, MP) are not drawn.
 //
@@ -103,7 +113,8 @@
 //
 // ─── TERRITORIES (PL5, plan/tasks/PL5-travel-territories/SPEC.md R4, R5, R11) ───────────────────
 //
-// The 46 territories of `packages/contracts/placesTerritories.ts` are a kind of place of their own,
+// The 47 territories of `packages/contracts/placesTerritories.ts` (46 inhabited ones and, since PL6,
+// Antarctica) are a kind of place of their own,
 // beside the 195 countries. Each gets an outline keyed by its code in the same `outlines` map (a
 // territory code is never a country code, the contract test proves it), taken from the 1:50m atlas
 // in one of two ways: a territory the atlas draws as a feature of its own is matched by the
@@ -222,6 +233,8 @@ const TERRITORY_ATLAS_NAME = {
   PN: 'Pitcairn Is.', PR: 'Puerto Rico', SX: 'Sint Maarten', BL: 'St-Barthélemy', SH: 'Saint Helena',
   MF: 'St-Martin', PM: 'St. Pierre and Miquelon', TW: 'Taiwan', TC: 'Turks and Caicos Is.',
   VI: 'U.S. Virgin Is.', WF: 'Wallis and Futuna Is.', EH: 'W. Sahara',
+  // PL6: Antarctica, the whole feature, at the same scale and MIN_STEP as every other outline (owner D1).
+  AQ: 'Antarctica',
 };
 
 /**
@@ -432,15 +445,15 @@ function kmToEdge(geometry, lon, lat) {
 // ─── The two maps ─────────────────────────────────────────────────────────────────────────────
 
 function worldMap() {
-  // The frame (see the header): fitted to the 1:110m land, as before PL3, so pins and the viewBox
-  // do not move. Nothing of 1:110m is drawn.
+  // The frame (see the header): scale and translate fitted to the 1:110m land without Antarctica, as
+  // before PL3, so no outline, pin anchor or city moves in map units. Nothing of 1:110m is drawn. The
+  // height is NOT taken from this land any more: it is set below from the 1:50m Antarctica (PL6).
   const topo110 = require('world-atlas/countries-110m.json');
   const frameLand = feature(topo110, topo110.objects.countries).features.filter((f) => f.properties.name !== 'Antarctica');
   const projection = geoEqualEarth().fitWidth(WIDTH - 2 * PAD, { type: 'FeatureCollection', features: frameLand });
   const [tx, ty] = projection.translate();
   projection.translate([tx + PAD, ty + PAD]);
-  const [[, y0], [, y1]] = geoPath(projection).bounds({ type: 'FeatureCollection', features: frameLand });
-  const height = Math.ceil(y1 + PAD);
+  const [[, y0]] = geoPath(projection).bounds({ type: 'FeatureCollection', features: frameLand });
   if (Math.abs(y0 - PAD) > 1) fail(`world map top is ${y0}, expected ${PAD}`);
 
   const topo = require('world-atlas/countries-50m.json');
@@ -496,9 +509,16 @@ function worldMap() {
     byId.set(id, kept);
     if (away) detached.push(away);
   }
-  const land = all.filter((f) => f.properties.name !== 'Antarctica');
-  const bottom = geoPath(projection).bounds({ type: 'FeatureCollection', features: land })[1][1];
-  if (bottom > height) fail(`the 1:50m land reaches ${bottom}, below the frame's height ${height}`);
+  // PL6: Antarctica is a territory outline now (TERRITORY_ATLAS_NAME.AQ), so it is in `ownTerritory`
+  // and never reaches otherLand below. It is the lowest land, and the frame ends PAD units under it,
+  // rounded up once. The guard checks that no other land reaches lower, which would mean the frame cut it.
+  const land = all;
+  const antarctica = territoryFeatures.get('AQ');
+  if (!antarctica) fail('no 1:50m Antarctica feature for the territory AQ');
+  const bottom = geoPath(projection).bounds(antarctica)[1][1];
+  const height = Math.ceil(bottom + PAD);
+  const landBottom = geoPath(projection).bounds({ type: 'FeatureCollection', features: land })[1][1];
+  if (landBottom > bottom) fail(`the 1:50m land reaches ${landBottom}, below Antarctica's ${bottom}`);
   const outlines = {};
   for (const c of PLACE_COUNTRIES) {
     // Islets below MIN_STEP at this scale still vanish, and such a country keeps its pin from the catalog.
@@ -619,7 +639,8 @@ function build() {
     source: 'world-atlas countries-50m.json (Natural Earth 1:50m, public domain), Equal Earth projection',
     map: world,
     extraDoc: [
-      'The frame (scale, translate, height) is fitted to the land of the 1:110m atlas, as before PL3, so pins do not move.',
+      'The frame (scale, translate) is fitted to the land of the 1:110m atlas without Antarctica, as before PL3; since PL6 the',
+      `height ends ${PAD} units below the 1:50m Antarctica (outline AQ), so the map grows downward only (height ${world.height}).`,
       `Land not in the Countries catalog, drawn unkeyed as otherLand: ${world.otherNames.join(', ')}.`,
       `Also in otherLand, the pieces lying outside their country's 1:110m extent, of: ${world.detachedNames.join(', ')}.`,
       `Territory outlines (PL5), ${world.territoryOutlined.length}: ${world.territoryOutlined.join(' ')}.`,

@@ -6,7 +6,8 @@
 // SIZES AND MEMBERSHIP (SPEC.md S2 to S4, amendment A0):
 //   PLACE_COUNTRIES — 195 entries: the 193 UN member states plus the two UN observer states, VA (Holy
 //                     See) and PS (Palestine). Keyed by ISO 3166-1 alpha-2. NO territories or
-//                     dependencies: no PR, HK, GL, GU, AQ, EH, XK or TW. Great Britain is GB.
+//                     dependencies: no PR, HK, GL, GU, EH, XK or TW, and no AQ (territories, Antarctica included,
+//                     live in placesTerritories.ts). Great Britain is GB.
 //   PLACE_STATES    — 51 entries: the 50 states and DC, keyed by USPS code. NO territories (PR, GU, AS,
 //                     VI, MP are not here).
 //   PLACE_PARKS     — 63 entries: the officially designated National Parks only, keyed by the lowercase

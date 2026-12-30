@@ -54,12 +54,15 @@ describe('PL5-U1: the place picker offers Territory in catalog mode only', () =>
     expect([...html.matchAll(/<option value="(country|state|park|territory)"[^>]*>([^<]+)<\/option>/g)].map((m) => m[2]))
       .toEqual(['Country', 'US state', 'National park', 'Territory']);
   });
-  it('Territory lists the 46 territories with their flags, in catalog order', () => {
+  it('Territory lists the 47 territories with their flags, in catalog order', () => {
     const html = picker('catalog', 'territory');
     const opts = [...html.matchAll(/<option value="([A-Z]{2})">([^<]+)<\/option>/g)];
     expect(opts.map((m) => m[1])).toEqual(PLACE_TERRITORIES.map((t) => t.code));
     expect(opts.find((m) => m[1] === 'PF')?.[2]).toBe(`${flagOf('PF')} French Polynesia`);
     expect(opts).toHaveLength(PLACE_TERRITORY_COUNT);
+    // PL6: Antarctica sits right after Anguilla, with its flag.
+    expect(opts.map((m) => m[1]).indexOf('AQ')).toBe(opts.map((m) => m[1]).indexOf('AI') + 1);
+    expect(opts.find((m) => m[1] === 'AQ')?.[2]).toBe(`${flagOf('AQ')} Antarctica`);
   });
   it('the Country list holds no territory', () => {
     const html = picker('catalog', 'country');
@@ -81,10 +84,10 @@ describe('PL5-U2: the typed-place mode offers Country and State only', () => {
   });
 });
 
-describe('PL5-U3: countsText reads "N of 46 territories", right after the countries', () => {
+describe('PL5-U3: countsText reads "N of 47 territories", right after the countries', () => {
   it('a real count and a real 0', () => {
-    expect(countsText({ counts: counts(2) }).territories).toBe('2 of 46 territories');
-    expect(countsText({ counts: counts(0) }).territories).toBe('0 of 46 territories');
+    expect(countsText({ counts: counts(2) }).territories).toBe('2 of 47 territories');
+    expect(countsText({ counts: counts(0) }).territories).toBe('0 of 47 territories');
   });
   it('the other texts keep their wording, and territories is the key after countries', () => {
     const t = countsText({ counts: counts(2) });
@@ -98,11 +101,11 @@ describe('PL5-U4: chips and the map name show the territory count', () => {
   const members: PlaceMember[] = [{ id: 4, displayName: 'ZQPL5 Ann', pinColor: 'blue', counts: counts(2) }];
   it('the chip shows it after the countries, short and in full', () => {
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members }));
-    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">3 · 2 · 1 · 2 · 4<\/span><span data-counts="4" class="sr-only">3 of 195 countries · 2 of 46 territories · 1 of 51 states · 2 of 63 parks · 4 cities<\/span>/);
+    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">3 · 2 · 1 · 2 · 4<\/span><span data-counts="4" class="sr-only">3 of 195 countries · 2 of 47 territories · 1 of 51 states · 2 of 63 parks · 4 cities<\/span>/);
     expect(html).toContain('Counts are countries · territories · states · parks · cities.');
   });
   it('the World name carries it and the US name does not', () => {
-    expect(mapLabel('world', members)).toContain('3 of 195 countries, 2 of 46 territories');
+    expect(mapLabel('world', members)).toContain('3 of 195 countries, 2 of 47 territories');
     expect(mapLabel('us', members)).not.toContain('territor');
   });
 });
@@ -123,10 +126,12 @@ describe('PL5-U5: flag and label strings for a territory', () => {
 });
 
 describe('PL5-U6: City mode offers the territories as a third group of parents', () => {
-  it('the parent choice holds the countries, then a Territories group with every territory as t:<code>', () => {
+  // PL6: every territory but Antarctica, which is a territory and not a city parent.
+  it('the parent choice holds the countries, then a Territories group with every territory but AQ as t:<code>', () => {
     const html = typedFields('');
     const group = TERRITORY_GROUP.exec(html)?.[0] ?? '';
-    expect([...group.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1])).toEqual(PLACE_TERRITORIES.map((t) => `${TERRITORY_PARENT_PREFIX}${t.code}`));
+    expect([...group.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]))
+      .toEqual(PLACE_TERRITORIES.filter((t) => t.code !== 'AQ').map((t) => `${TERRITORY_PARENT_PREFIX}${t.code}`));
     expect(html.indexOf('<option value="ZW">')).toBeLessThan(html.indexOf('<optgroup label="Territories"'));
     expect(group).toContain(`<option value="t:PF">${flagOf('PF')} French Polynesia</option>`);
   });

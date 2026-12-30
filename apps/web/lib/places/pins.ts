@@ -166,8 +166,8 @@ export function farParksVisited(visits: readonly PlaceVisit[]): string[] {
 /**
  * "23 of 195 countries" and its siblings: the server's count against the catalog's size. PL4: cities, after parks, have no
  * catalog to count against, so they read "4 cities" (a real 0 reads "0 cities", never blank). PL5: territories have their
- * own count against their own catalog, "2 of 46 territories", shown directly after the countries; the countries text never
- * includes them.
+ * own count against their own catalog, "2 of 47 territories" since PL6 added Antarctica (the denominator is
+ * PLACE_TERRITORY_COUNT, never typed), shown directly after the countries; the countries text never includes them.
  */
 export function countsText(m: Pick<PlaceMember, 'counts'>): { countries: string; territories: string; states: string; parks: string; cities: string } {
   return {
