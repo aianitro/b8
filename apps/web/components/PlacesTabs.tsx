@@ -13,13 +13,23 @@
 // and it still carries `bucket` in its links because the URL keeps that parameter (the page ignores it).
 
 import Link from 'next/link';
+import type { ReactNode } from 'react';
+import { Globe } from 'lucide-react';
 import type { PlaceBucketKey, PlaceMapView } from '@b8/contracts/places';
 import { placesHref } from '@/lib/places/params';
+import { countryFlag } from '@/lib/places/flag';
 
+// PL1l: icons in place of the words — a globe for World, the US flag for US; the word stays as the
+// link's accessible name and hover title. The flag is the emoji from `countryFlag`, like the lists.
 const MAP_LABEL: Record<PlaceMapView, string> = { world: 'World', us: 'US' };
 
+const MAP_ICON: Record<PlaceMapView, ReactNode> = {
+  world: <Globe className="h-4 w-4" strokeWidth={1.75} aria-hidden />,
+  us: <span aria-hidden className="text-base leading-none">{countryFlag('US')}</span>,
+};
+
 const tab = (current: boolean) =>
-  `flex min-h-11 sm:min-h-8 items-center justify-center rounded-md px-3 text-sm font-medium ${current ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`;
+  `flex h-11 w-11 sm:h-7 sm:w-9 items-center justify-center rounded-full transition-colors ${current ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 opacity-60 grayscale hover:opacity-100 hover:grayscale-0 hover:text-gray-900'}`;
 
 export function PlacesMapSwitch({ map, bucket, who = null, tab: openTab, year }: {
   map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null;
@@ -27,10 +37,10 @@ export function PlacesMapSwitch({ map, bucket, who = null, tab: openTab, year }:
   tab?: 'upcoming' | 'ongoing' | 'past' | 'all'; year?: number | null;
 }) {
   return (
-    <nav aria-label="Map" className="mb-3 inline-grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1">
+    <nav aria-label="Map" className="mb-3 inline-grid grid-cols-2 gap-0.5 rounded-full bg-gray-100 p-0.5">
       {(['world', 'us'] as const).map((m) => (
-        <Link key={m} href={placesHref({ map: m, bucket, who, tab: openTab, year })} data-map-link={m} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
-          {MAP_LABEL[m]}
+        <Link key={m} aria-label={MAP_LABEL[m]} title={MAP_LABEL[m]} href={placesHref({ map: m, bucket, who, tab: openTab, year })} data-map-link={m} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
+          {MAP_ICON[m]}
         </Link>
       ))}
     </nav>
