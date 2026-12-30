@@ -11,6 +11,11 @@
 // is a point and fills nothing; a country visit fills nothing on the US map, and a state visit
 // nothing on the World map.
 //
+// TERRITORIES (PL5). On the World map a territory outline is filled exactly as a country is, by the same
+// ramp from the same count of members; the two kinds never share a code, so one map keyed by code holds
+// both. A visit to France fills `FR` only and a visit to French Guiana fills `GF` only: the fill is by the
+// visit's own (kind, code), never by a sovereign. Territory visits fill nothing on the US map.
+//
 // FOCUS (`who` a member's id). That member's visited regions are filled with their own pin colour and
 // everything else is land grey; the ramp is not used. Only their pins are drawn (`visitsShown`).
 //
@@ -68,8 +73,8 @@ export function fillStep(k: number, n: number): FillStep {
   return 2;
 }
 
-/** The kind of visit that fills a region in a view: countries on the World map, states on the US map. */
-const FILL_KIND: Record<PlaceMapView, PlaceKind> = { world: 'country', us: 'state' };
+/** The kinds of visit that fill a region in a view: countries and (PL5) territories on the World map, states on the US map. */
+const FILL_KINDS: Record<PlaceMapView, readonly PlaceKind[]> = { world: ['country', 'territory'], us: ['state'] };
 
 /**
  * How one outline is drawn. `visited` is `k` in Everyone view and 1 in focus view (for a region the
@@ -91,10 +96,10 @@ export function regionFills(
   visits: readonly PlaceVisit[], memberIds: readonly number[], view: PlaceMapView, who: number | null,
 ): Map<string, RegionFill> {
   const members = new Set(memberIds);
-  const kind = FILL_KIND[view];
+  const kinds = FILL_KINDS[view];
   const visitors = new Map<string, Set<number>>();
   for (const v of visits) {
-    if (v.kind !== kind || !members.has(v.memberId) || !isPlaceInCatalog(kind, v.code)) continue;
+    if (!kinds.includes(v.kind) || !members.has(v.memberId) || !isPlaceInCatalog(v.kind, v.code)) continue;
     if (who !== null && v.memberId !== who) continue;
     const ids = visitors.get(v.code) ?? new Set<number>();
     ids.add(v.memberId);
@@ -178,21 +183,38 @@ export interface MapFill {
   shown: readonly PlaceVisit[];
   /**
    * The visits that get a filled pin. Everyone view: `shown` itself. Focus view (owner 2026-12-26):
-   * parks only, since the member's countries and states are already filled in their colour.
+   * parks only, since the member's countries and states are already filled in their colour; and
+   * (PL5) a territory with no outline, which nothing else would mark.
    */
   pinned: readonly PlaceVisit[];
   label: string;
 }
 
-/** The fills, legend, pin visits and accessible name of a view, from the server's payload. */
-export function mapFill(view: PlaceMapView, members: readonly PlaceMember[], visits: readonly PlaceVisit[], who: number | null): MapFill {
+/**
+ * The fills, legend, pin visits and accessible name of a view, from the server's payload. `outlines`
+ * is the view's outline map (the component hands in its geometry's, this module imports none): a
+ * territory without an entry is pin-only and keeps its filled pin in focus view (PL5 R7). Left out,
+ * every territory counts as pin-only, so a territory can never vanish for want of the argument.
+ */
+export function mapFill(
+  view: PlaceMapView, members: readonly PlaceMember[], visits: readonly PlaceVisit[], who: number | null,
+  outlines?: Readonly<Record<string, string>>,
+): MapFill {
   const regions = regionFills(visits, members.map((m) => m.id), view, who);
   const shown = visitsShown(visits, who);
+  let pinned: readonly PlaceVisit[] = shown;
+  if (who !== null) {
+    const out: PlaceVisit[] = [];
+    for (const v of shown) {
+      if (v.kind === 'park' || (v.kind === 'territory' && !(outlines && Object.hasOwn(outlines, v.code)))) out.push(v);
+    }
+    pinned = out;
+  }
   return {
     regions,
     legend: who === null && regions.size > 0 ? legendFor(members.length) : [],
     shown,
-    pinned: who === null ? shown : visitsOfKind(shown, 'park'),
+    pinned,
     label: focusMapLabel(view, members, who),
   };
 }

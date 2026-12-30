@@ -15,11 +15,19 @@
 // is looked up once, on the server, when the item is saved; if that fails it is saved anyway and pinned on its state or
 // country, which the item page then says.
 //
+// TERRITORIES (PL5, plan/tasks/PL5-travel-territories/SPEC.md R10). A town in a territory (Papeete, San Juan) has the
+// territory as its parent. The search needs nothing new: the server's list holds those cities, labelled with the
+// territory's name. In the typed path the parent choice lists the territories as a third group, after the countries (and
+// the US state choice that the United States opens), as an `<optgroup>` whose values are `t:<CODE>`: a territory code
+// never equals a country code, but the prefix keeps the two kinds apart in the one select without relying on that, and
+// leaves every country option exactly as it was.
+//
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every button `min-h-11` on a phone, and
 // every row wraps inside its box (`min-w-0`, `break-words`), so nothing pushes a 390 px page sideways.
 
 import { useEffect, useRef, useState } from 'react';
 import { PLACE_COUNTRIES, PLACE_STATES } from '@b8/contracts/placesCatalog';
+import { PLACE_TERRITORIES } from '@b8/contracts/placesTerritories';
 import { CITY_SEARCH_QUERY_MAX, CITY_SEARCH_QUERY_MIN, type CitySearchResponse, type CitySearchResult } from '@b8/contracts/travelCities';
 import { tripRequest } from '@/lib/tripsClient';
 import { countryFlag } from '@/lib/places/flag';
@@ -31,6 +39,18 @@ const LABEL = 'text-xs font-medium text-gray-500';
 const WHITE_SPACE = new RegExp('\\p{White_Space}', 'gu');
 /** The pause after the last key before the search is asked. */
 const SEARCH_PAUSE_MS = 250;
+/** The prefix of a territory's value in the parent choice (see the header). */
+export const TERRITORY_PARENT_PREFIX = 't:';
+
+/**
+ * The typed town as the form holds it, from the parent choice's value: a US state when the country is the United States,
+ * a territory for a `t:` value, else a country. Null while a needed choice is missing.
+ */
+export function typedCity(name: string, country: string, state: string): FormCity | null {
+  if (country.startsWith(TERRITORY_PARENT_PREFIX)) return { name, parentKind: 'territory', code: country.slice(TERRITORY_PARENT_PREFIX.length) };
+  if (country === 'US') return state === '' ? null : { name, parentKind: 'state', code: state };
+  return country === '' ? null : { name, parentKind: 'country', code: country };
+}
 
 export default function CityPlacePicker({ busy, onAdd }: {
   busy: boolean;
@@ -77,10 +97,8 @@ export default function CityPlacePicker({ busy, onAdd }: {
     if (name.replace(WHITE_SPACE, '') === '') { setTypedError('Type the town name first.'); return; }
     if (country === '') { setTypedError('Choose its country.'); return; }
     if (country === 'US' && state === '') { setTypedError('Choose its US state.'); return; }
-    const city: FormCity = country === 'US'
-      ? { name: name.trim(), parentKind: 'state', code: state }
-      : { name: name.trim(), parentKind: 'country', code: country };
-    if (onAdd(city)) { setName(''); setState(''); }
+    const city = typedCity(name.trim(), country, state);
+    if (city !== null && onAdd(city)) { setName(''); setState(''); }
   }
 
   return (
@@ -126,7 +144,7 @@ export function CityResults({ results, busy, onPick }: { results: readonly CityS
 }
 
 /**
- * The "not in the list" fields: a town name and a country; the US state choice appears only when the country is the United
+ * The "not in the list" fields: a town name and a country or (PL5) a territory; the US state choice appears only when the country is the United
  * States, and then it is the parent (a US town is never sent with a country parent).
  */
 export function CityTypedFields({ name, country, state, busy, error, onName, onCountry, onState, onAdd }: {
@@ -148,6 +166,12 @@ export function CityTypedFields({ name, country, state, busy, error, onName, onC
             const flag = countryFlag(c.code);
             return <option key={c.code} value={c.code}>{flag === null ? c.name : `${flag} ${c.name}`}</option>;
           })}
+          <optgroup label="Territories" data-city-territories="">
+            {PLACE_TERRITORIES.map((t) => {
+              const flag = countryFlag(t.code);
+              return <option key={t.code} value={`${TERRITORY_PARENT_PREFIX}${t.code}`}>{flag === null ? t.name : `${flag} ${t.name}`}</option>;
+            })}
+          </optgroup>
         </select>
       </label>
       {country === 'US' ? (

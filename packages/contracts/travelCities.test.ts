@@ -535,14 +535,14 @@ describe('PL4-C8 a resolved city', () => {
     expect(r.facts).toEqual([
       { memberId: 1, kind: 'state', code: 'IL', status: 'visited', itemId: 1, label: 'May 1 – May 9, 2001', pinless: true },
     ]);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 0, cities: 1 });
-    expect(r.members[1]?.counts).toEqual({ countries: 0, states: 0, parks: 0, cities: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 0, territories: 0, cities: 1 });
+    expect(r.members[1]?.counts).toEqual({ countries: 0, states: 0, parks: 0, territories: 0, cities: 0 });
   });
 
   it('a city in a country parent is a country fact and a country count', () => {
     const fr = map([item({ id: 1, cities: [{ parentKind: 'country', code: 'FR', name: 'Zqville', lat: 48.5, lon: 2.5 }] })]);
     expect(fr.facts.map((f) => `${f.kind}:${f.code}:${f.pinless}`)).toEqual(['country:FR:true']);
-    expect(fr.members[0]?.counts).toEqual({ countries: 1, states: 0, parks: 0, cities: 1 });
+    expect(fr.members[0]?.counts).toEqual({ countries: 1, states: 0, parks: 0, territories: 0, cities: 1 });
     expect(fr.cityFacts[0]).toMatchObject({ parentKind: 'country', code: 'FR', name: 'Zqville' });
   });
 
@@ -568,7 +568,7 @@ describe('PL4-C9 an unresolved city', () => {
   });
 
   it('is counted as a visited city and as its parent', () => {
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 0, cities: 1 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 0, territories: 0, cities: 1 });
   });
 
   it('a planned unresolved city is not counted', () => {
@@ -617,7 +617,7 @@ describe('PL4-C10 pinless only when every support is a resolved city', () => {
     const r = map([item({ id: 1, cities: [zq, { ...zq, name: 'Zqville', lat: 40.5, lon: -88.5 }] })]);
     expect(pinless(r)?.pinless).toBe(true);
     expect(r.cityFacts).toHaveLength(2);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 0, cities: 2 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 0, territories: 0, cities: 2 });
   });
 
   it('the flag is per status: a visited city is pinless while the planned catalog parent is not', () => {
@@ -716,7 +716,7 @@ describe('PL4-C13 an orphan parent yields nothing', () => {
     const r = map([item({ id: 1, cities: [city as never] })]);
     expect(r.facts).toEqual([]);
     expect(r.cityFacts).toEqual([]);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, cities: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, territories: 0, cities: 0 });
   });
 
   it('an item with cities and no member, and an item with a member and no place, yield nothing', () => {
@@ -747,7 +747,7 @@ describe('PL4-C14 an item with no city produces what it produced before', () => 
   it('a typed place is not a city: not in cityFacts, not counted', () => {
     const r = map([item({ id: 1, places: [{ kind: 'state', code: 'IL', name: 'Zqville' }] })]);
     expect(r.cityFacts).toEqual([]);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 0, cities: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 0, territories: 0, cities: 0 });
     expect('pinless' in (r.facts[0] as object)).toBe(false);
   });
 
@@ -809,8 +809,8 @@ describe('PL4-C16 the map response schema with city facts', () => {
   const cityFact = { memberId: 1, name: 'Zqtown', parentKind: 'state', code: 'IL', lat: 41.5, lon: -87.5, status: 'visited', itemId: 4, label: '2001' };
   const ok = {
     members: [
-      { id: 1, pinColor: 'blue', counts: { countries: 0, states: 1, parks: 0, cities: 1 } },
-      { id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
+      { id: 1, pinColor: 'blue', counts: { countries: 0, states: 1, parks: 0, territories: 0, cities: 1 } },
+      { id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } },
     ],
     facts: [{ memberId: 1, kind: 'state', code: 'IL', status: 'visited', itemId: 4, label: '2001', pinless: true }],
     cityFacts: [cityFact] as unknown[],

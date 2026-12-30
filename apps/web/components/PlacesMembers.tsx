@@ -4,7 +4,8 @@
 // A6): each chip is the member's pin (colour only, as on the map), their name, and their three
 // counts in short form, "2 · 1 · 0", with the full sentence ("2 of 195 countries · 1 of 51 states ·
 // 0 of 63 parks") for assistive technology. PL4: a fourth count, cities, follows parks ("2 · 1 · 0 · 3",
-// "… · 3 cities"); a member with none shows 0. Three chips wrap to at most two lines at 390 px.
+// "… · 3 cities"); a member with none shows 0. PL5: territories have their own count, placed directly after the countries
+// ("2 · 1 · 1 · 0 · 3", "2 of 195 countries · 1 of 46 territories · …"); the countries count never includes them. Three chips wrap to at most two lines at 390 px.
 // PWA1 (owner 2026-12-29): below `sm` the name is screen-reader only and the swatch carries the
 // member's initial in the palette's ink colour; from `sm` the chip is as before.
 // (PL1a: the 44 px swatch target makes each chip wider on a phone, so three chips with longer names
@@ -98,9 +99,9 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
         href={placesHref({ map: view.map, bucket: view.bucket, tab: view.tab, year: view.year, who: focused ? null : member.id })}>
         <span className="sr-only min-w-0 max-w-[8rem] truncate text-sm font-medium text-gray-900 sm:not-sr-only">{member.displayName}</span>
         <span aria-hidden="true" className="whitespace-nowrap text-xs tabular-nums text-gray-500">
-          {member.counts.countries} · {member.counts.states} · {member.counts.parks} · {member.counts.cities}
+          {member.counts.countries} · {member.counts.territories} · {member.counts.states} · {member.counts.parks} · {member.counts.cities}
         </span>
-        <span data-counts={member.id} className="sr-only">{`${t.countries} · ${t.states} · ${t.parks} · ${t.cities}`}</span>
+        <span data-counts={member.id} className="sr-only">{`${t.countries} · ${t.territories} · ${t.states} · ${t.parks} · ${t.cities}`}</span>
       </Link>
       {busy ? <span className="sr-only">Saving…</span> : null}
     </li>
@@ -116,10 +117,10 @@ export default function PlacesMembers({ members, map = 'world', bucket = 'countr
   }
   return (
     <div className="mb-4">
-      <ul aria-label="Household members, with countries, states and parks visited" className="flex flex-wrap gap-2">
+      <ul aria-label="Household members, with countries, territories, states and parks visited" className="flex flex-wrap gap-2">
         {members.map((m) => <MemberChip key={m.id} member={m} members={members} view={{ map, bucket, who, tab, year }} onError={setError} />)}
       </ul>
-      <p className="mt-1 text-xs text-gray-400">Counts are countries · states · parks. Tap a person to show only their places, and the dot to change its colour.</p>
+      <p className="mt-1 text-xs text-gray-400">Counts are countries · territories · states · parks · cities. Tap a person to show only their places, and the dot to change its colour.</p>
       {error ? <p className="mt-1 text-red-500 text-sm">{error}</p> : null}
     </div>
   );

@@ -13,6 +13,11 @@
 // the item (its name, note, members, dates or money) can reach the geocoder: there is no parameter through which it could
 // be passed. The host is a constant here and nowhere else (acceptance #17), and it is not configurable.
 //
+// A TERRITORY PARENT (PL5, plan/tasks/PL5-travel-territories/SPEC.md R11) is asked exactly as a country is: `countrycodes`
+// is the territory's own code in lower case (`pf`, `pr`, `xk`), no `state` key is sent, and a result counts only when its
+// `address.country_code` is that same code. So a result in the sovereign country (`fr` for French Polynesia, `us` for
+// Puerto Rico) is refused: the town would pin far from the territory the person chose.
+//
 // ─── WHAT CAN GO WRONG, AND WHAT IS KEPT OF IT ─────────────────────────────────────────────────
 //
 // One request per lookup, never a retry. A redirect is not followed (`redirect: 'manual'`, and any non-200 is a failure),
@@ -89,7 +94,7 @@ function stateNameOf(parent: CityParent): string | null {
   return parent.parentKind === 'state' ? placeLookup('state', parent.code)?.name ?? null : null;
 }
 
-/** `countrycodes`: the parent country's code in lower case, `us` for a US state. */
+/** `countrycodes`: the parent country's or (PL5) territory's code in lower case, `us` for a US state. */
 function countryCodeOf(parent: CityParent): string {
   return parent.parentKind === 'state' ? 'us' : parent.code.toLowerCase();
 }

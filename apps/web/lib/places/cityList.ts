@@ -3,14 +3,17 @@
 // DO NOT EDIT BY HAND: `node apps/web/scripts/buildPlacesMap.mjs --check` regenerates this file and fails on any
 // difference. PL4 (plan/tasks/PL4-travel-cities/SPEC.md R3 to R6): the cities a travel item may name from the list.
 // SERVER ONLY: the search route and the item store read it; no client component may import it (acceptance #18).
-// 3078 records. US records: 281 kept (0 on the nearest state within 15 km),
-// 0 left out with no derivable state. Each row is [key, name, lat, lon, population], in key order.
+// 3115 records. US records: 281 kept (0 on the nearest state within 15 km),
+// 0 left out with no derivable state. Territory records (PL5, key letter t): 37.
+// Each row is [key, name, lat, lon, population], in key order.
 
 import { CITY_SEARCH_MAX_RESULTS, cityLabel, type CityParentKind, type CitySearchResult } from '@b8/contracts/travelCities';
 
 /** How many US records of the extract were kept and left out (PL4-L4 bounds the share left out). */
 export const CITY_LIST_US_KEPT = 281;
 export const CITY_LIST_US_DROPPED = 0;
+/** PL5: how many records name a territory as their parent (PL5-L5). */
+export const CITY_LIST_TERRITORY_KEPT = 37;
 
 const ROWS: readonly (readonly [key: string, name: string, lat: number, lon: number, pop: number])[] = [
   ["c:AD:4251:153", "Andorra", 42.5108, 1.5266, 53998],
@@ -3091,6 +3094,43 @@ const ROWS: readonly (readonly [key: string, name: string, lat: number, lon: num
   ["s:WI:4427:-8840", "Appleton", 44.2687, -88.4005, 203665],
   ["s:WI:4453:-8800", "Green Bay", 44.53, -88, 198611],
   ["s:WV:3835:-8163", "Charleston", 38.3497, -81.6327, 123799],
+  ["t:BM:3229:-6478", "Hamilton", 32.2942, -64.7839, 52320],
+  ["t:CW:1211:-6887", "Willemstad", 12.1123, -68.8724, 146813],
+  ["t:GP:1624:-6153", "Pointe-à-Pitre", 16.2415, -61.533, 145511],
+  ["t:GU:1347:14475", "Agana", 13.47, 144.75, 122411],
+  ["t:HK:2231:11418", "Hong Kong", 22.3069, 114.1831, 7206000],
+  ["t:MO:2219:11354", "Macau", 22.1891, 113.5444, 568700],
+  ["t:MQ:1461:-6108", "Fort-de-France", 14.6104, -61.08, 253995],
+  ["t:PF:-1753:-14957", "Papeete", -17.5334, -149.5667, 131695],
+  ["t:PR:1800:-6662", "Ponce", 18.0004, -66.6166, 160334],
+  ["t:PR:1820:-6714", "Mayagüez", 18.2015, -67.1397, 291339],
+  ["t:PR:1844:-6613", "San Juan", 18.44, -66.13, 2478905],
+  ["t:RE:-2088:5545", "St.-Denis", -20.8789, 55.4481, 190047],
+  ["t:TW:2263:12027", "Kaohsiung", 22.6333, 120.2666, 2769072],
+  ["t:TW:2268:12048", "Pingtung", 22.6817, 120.4817, 503530],
+  ["t:TW:2276:12114", "Taitung", 22.7554, 121.14, 175000],
+  ["t:TW:2300:12020", "Tainan", 23, 120.2, 1876312],
+  ["t:TW:2348:12044", "Chiayi", 23.4755, 120.4351, 500000],
+  ["t:TW:2371:12054", "Douliou", 23.7075, 120.5439, 106653],
+  ["t:TW:2392:12068", "Nantou", 23.9167, 120.6833, 165000],
+  ["t:TW:2398:12160", "Hualien", 23.9837, 121.6, 350468],
+  ["t:TW:2407:12051", "Changhua", 24.0734, 120.5134, 750000],
+  ["t:TW:2415:12068", "Taichung", 24.1521, 120.6817, 2629323],
+  ["t:TW:2457:12082", "Miaoli", 24.57, 120.82, 150000],
+  ["t:TW:2475:12175", "Yilan", 24.75, 121.75, 150000],
+  ["t:TW:2482:12098", "Hsinchu", 24.8168, 120.9767, 750000],
+  ["t:TW:2483:12101", "Zhubei", 24.8333, 121.0119, 200000],
+  ["t:TW:2492:12115", "Yangmei", 24.9167, 121.15, 175000],
+  ["t:TW:2494:12122", "Pingzhen", 24.9439, 121.2161, 201632],
+  ["t:TW:2496:12130", "Bade", 24.9575, 121.2989, 172065],
+  ["t:TW:2497:12122", "Zhongli", 24.965, 121.2168, 1632616],
+  ["t:TW:2499:12131", "Taoyuan", 24.9889, 121.3111, 500000],
+  ["t:TW:2501:12147", "New Taipei", 25.0128, 121.465, 3893740],
+  ["t:TW:2504:12157", "Taipei", 25.0358, 121.5683, 6900273],
+  ["t:TW:2513:12173", "Keelung", 25.1333, 121.7333, 500000],
+  ["t:XK:4223:2075", "Prizren", 42.2293, 20.7501, 171464],
+  ["t:XK:4266:2031", "Pec", 42.6603, 20.3107, 105163],
+  ["t:XK:4267:2117", "Pristina", 42.6667, 21.166, 465186],
 ];
 
 /** One bundled city: the list key (SPEC.md R3), the normalised name, the parent, the extract's coordinates, the population. */
@@ -3120,7 +3160,7 @@ export function foldCityName(raw: string): string {
 
 /** Every bundled city, in key order. */
 export const CITY_LIST: readonly BundledCity[] = ROWS.map(([key, name, lat, lon, pop]) => ({
-  key, name, parentKind: key.charAt(0) === 'c' ? 'country' : 'state', code: key.slice(2, 4), lat, lon, pop,
+  key, name, parentKind: key.charAt(0) === 'c' ? 'country' : key.charAt(0) === 's' ? 'state' : 'territory', code: key.slice(2, 4), lat, lon, pop,
 }));
 
 const BY_KEY = new Map(CITY_LIST.map((c) => [c.key, c]));

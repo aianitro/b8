@@ -25,6 +25,9 @@
 // chips after the places, with the parent's flag and label, and their own list in the request (`cities`), sent only when
 // it changed, exactly as `places` is. A city already on the item is refused here before any request.
 //
+// TERRITORIES (PL5). The place picker's Kind offers Territory beside Country, US state and National park, in "From the
+// list" only; a territory chip reads its name with its own flag. A town in a territory is added in City mode.
+//
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every button `min-h-11` on a phone.
 
 import { useState, useTransition } from 'react';
@@ -149,7 +152,8 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   function switchMode(next: PlanPlaceMode) {
     setMode(next);
     setCode('');
-    if (next === 'typed' && kind === 'park') setKind('country');
+    // A park or (PL5) a territory is never the parent of a typed place.
+    if (next === 'typed' && (kind === 'park' || kind === 'territory')) setKind('country');
   }
 
   function addPlace() {

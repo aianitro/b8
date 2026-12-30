@@ -65,8 +65,8 @@ function countingProblems(file: string, text: string): string[] {
 }
 
 const MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 0, cities: 0 } },
-  { id: 9, displayName: 'ZQPL1 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 1, cities: 0 } },
+  { id: 4, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 0, territories: 0, cities: 0 } },
+  { id: 9, displayName: 'ZQPL1 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 1, territories: 0, cities: 0 } },
 ];
 const VISITS: PlaceVisit[] = [
   { memberId: 4, kind: 'country', code: 'FR', year: 2001 },
@@ -129,14 +129,14 @@ describe('places UI', () => {
     expect(countingProblems('x.tsx', 'const n = rows.reduce((a) => a + 1, 0);')).toEqual(['x.tsx: .reduce(']);
     // The counts shown are the payload's, as text.
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS }));
-    expect(html.replace(/<[^>]+>/g, '')).toContain('2 of 195 countries · 1 of 51 states · 0 of 63 parks');
-    expect(html.replace(/<[^>]+>/g, '')).toContain('1 of 195 countries · 0 of 51 states · 1 of 63 parks');
-    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">2 · 1 · 0 · 0<\/span><span data-counts="4" class="sr-only">2 of 195 countries · 1 of 51 states · 0 of 63 parks · 0 cities<\/span>/);
+    expect(html.replace(/<[^>]+>/g, '')).toContain('2 of 195 countries · 0 of 46 territories · 1 of 51 states · 0 of 63 parks');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('1 of 195 countries · 0 of 46 territories · 0 of 51 states · 1 of 63 parks');
+    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">2 · 0 · 1 · 0 · 0<\/span><span data-counts="4" class="sr-only">2 of 195 countries · 0 of 46 territories · 1 of 51 states · 0 of 63 parks · 0 cities<\/span>/);
   });
 
   it('PL1-UI6: the test seams and the map\'s accessible name are rendered', () => {
     const world = renderToStaticMarkup(createElement(PlacesMap, { view: 'world', members: MEMBERS, visits: VISITS }));
-    expect(world).toMatch(/<div data-map="world" role="img" aria-label="World map of countries visited\. ZQPL1 Alice: 2 of 195 countries\. ZQPL1 Bob: 1 of 195 countries\."/);
+    expect(world).toMatch(/<div data-map="world" role="img" aria-label="World map of countries visited\. ZQPL1 Alice: 2 of 195 countries, 0 of 46 territories\. ZQPL1 Bob: 1 of 195 countries, 0 of 46 territories\."/);
     const pins = [...world.matchAll(/<span data-pin="" data-member="(\d+)" data-kind="(\w+)" data-code="(\w+)" data-fill="(#[0-9a-f]+)" style="background-color:(#[0-9a-f]+)" class="([^"]+)"><\/span>/g)];
     expect(pins.map((p) => `${p[1]} ${p[3]}`)).toEqual(['4 FR', '9 FR', '4 JP']);
     expect(pins.map((p) => p[4])).toEqual([PIN_PALETTE[0].hex, PIN_PALETTE[1].hex, PIN_PALETTE[0].hex]);

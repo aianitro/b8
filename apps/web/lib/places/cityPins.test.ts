@@ -20,7 +20,7 @@ import { pinnedVisits, travelHollowPins, travelVisits } from '../travel/travelMa
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
-const counts = { countries: 0, states: 0, parks: 0, cities: 0 };
+const counts = { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 };
 const MEMBERS: PlaceMember[] = [
   { id: 4, displayName: 'ZQPL4 Alice', pinColor: 'blue', counts },
   { id: 9, displayName: 'ZQPL4 Bob', pinColor: 'orange', counts },

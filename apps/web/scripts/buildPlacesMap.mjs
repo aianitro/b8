@@ -100,6 +100,29 @@
 // every record); two records with one key fail the run. The coordinates are the extract's own, not
 // re-rounded. The module's functions (search, lookup by key, the typed-name match) are emitted from
 // the fixed text CITY_LIST_CODE below, so the whole file is generated and `--check` covers it.
+//
+// ─── TERRITORIES (PL5, plan/tasks/PL5-travel-territories/SPEC.md R4, R5, R11) ───────────────────
+//
+// The 46 territories of `packages/contracts/placesTerritories.ts` are a kind of place of their own,
+// beside the 195 countries. Each gets an outline keyed by its code in the same `outlines` map (a
+// territory code is never a country code, the contract test proves it), taken from the 1:50m atlas
+// in one of two ways: a territory the atlas draws as a feature of its own is matched by the
+// feature's NAME (TERRITORY_ATLAS_NAME; several have no numeric id, Kosovo among them), and a
+// territory the atlas draws inside another feature (French Guiana inside France, Svalbard inside
+// Norway, Christmas Island and the Cocos Islands sharing "Indian Ocean Ter.") is CARVED out of that
+// feature by boxes (TERRITORY_CARVE), with the rule `withoutBoxes` uses: a polygon is carved when
+// its whole [lon, lat] box lies inside one of the territory's boxes. The carve happens on the 1:50m
+// feature BEFORE the country's pieces are split by its 1:110m extent, so a carved piece is in the
+// territory's outline only, never in the country's and never in otherLand. A carve box that matches
+// no polygon, a polygon two territories both claim, or a carve that empties a catalog country fails
+// the run. Every other piece of every country is untouched, so the 195 country outlines are the same
+// strings as before PL5, with ONE exception the owner chose (PL5 A1a): Norway, whose 1:50m feature
+// draws Svalbard and Jan Mayen, now ends at the mainland and its coastal islands, as PL3b did for
+// France and French Guiana. A territory whose every ring falls under MIN_STEP is pin-only, exactly
+// like a microstate; the list is printed into the module's header and on every run.
+//
+// The city list keeps a non-US record whose ISO code is a territory code, as a city of that
+// territory (key letter `t`), and prints how many it kept.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -116,6 +139,7 @@ const require = createRequire(import.meta.url);
 // Node runs the catalog and the runtime projection as TypeScript by stripping their types; both are
 // erasable-syntax-only modules (interfaces, consts and functions), which is what makes that possible.
 const { PLACE_COUNTRIES, PLACE_STATES, PLACE_PARKS } = await import(join(ROOT, 'packages/contracts/placesCatalog.ts'));
+const { PLACE_TERRITORIES } = await import(join(ROOT, 'packages/contracts/placesTerritories.ts'));
 const { projectWorld, projectUs } = await import(join(WEB, 'lib/places/projection.ts'));
 const { CITY_ZOOMS } = await import(join(WEB, 'lib/places/zoomRules.ts'));
 const { placeCities } = await import(join(WEB, 'lib/places/cityLayer.ts'));
@@ -183,6 +207,41 @@ const ATLAS_NAME = {
   MM: 'Myanmar', MK: 'Macedonia', ST: 'São Tomé and Principe', SB: 'Solomon Is.', SS: 'S. Sudan',
   KN: 'St. Kitts and Nevis', LC: 'Saint Lucia', VC: 'St. Vin. and Gren.', TT: 'Trinidad and Tobago', TR: 'Turkey',
   US: 'United States of America', VA: 'Vatican', CV: 'Cabo Verde', CZ: 'Czechia',
+};
+
+/**
+ * PL5: the atlas's own name of each territory drawn as a feature of its own. The 1:50m and the 1:10m
+ * atlases name them alike, so the one table serves the outlines and `--verify`. Matched by name, not
+ * by numeric id: Kosovo has none, and an id can repeat (see the Australia note in `worldMap`).
+ */
+const TERRITORY_ATLAS_NAME = {
+  AX: 'Åland', AS: 'American Samoa', AI: 'Anguilla', AW: 'Aruba', BM: 'Bermuda', VG: 'British Virgin Is.',
+  KY: 'Cayman Is.', CK: 'Cook Is.', CW: 'Curaçao', FK: 'Falkland Is.', FO: 'Faeroe Is.', PF: 'Fr. Polynesia',
+  GL: 'Greenland', GU: 'Guam', GG: 'Guernsey', HK: 'Hong Kong', IM: 'Isle of Man', JE: 'Jersey', XK: 'Kosovo',
+  MO: 'Macao', MS: 'Montserrat', NC: 'New Caledonia', NU: 'Niue', NF: 'Norfolk Island', MP: 'N. Mariana Is.',
+  PN: 'Pitcairn Is.', PR: 'Puerto Rico', SX: 'Sint Maarten', BL: 'St-Barthélemy', SH: 'Saint Helena',
+  MF: 'St-Martin', PM: 'St. Pierre and Miquelon', TW: 'Taiwan', TC: 'Turks and Caicos Is.',
+  VI: 'U.S. Virgin Is.', WF: 'Wallis and Futuna Is.', EH: 'W. Sahara',
+};
+
+/**
+ * PL5: the territories the atlas draws inside another feature, carved out of it by [lon, lat] boxes
+ * (`[lonMin, latMin, lonMax, latMax]`, as EXTENT_EXCLUDE). `from` is the atlas name of the feature.
+ * The boxes are SPEC.md's, unchanged: each was checked against both atlas scales (every polygon it
+ * takes is one of the territory's islands and nothing else). Svalbard's box ends at 81 N and starts
+ * at 74 N, so Bear Island is in it and Norway's North Cape (71.2 N) is not; Jan Mayen's box lies
+ * entirely in the sea west of Norway.
+ */
+const TERRITORY_CARVE = {
+  BQ: { from: 'Netherlands', boxes: [[-69.2, 11.9, -67.9, 12.5], [-63.4, 17.2, -62.8, 17.7]] }, // Bonaire; Sint Eustatius and Saba
+  CX: { from: 'Indian Ocean Ter.', boxes: [[105.0, -11.0, 106.5, -10.0]] },
+  CC: { from: 'Indian Ocean Ter.', boxes: [[96.0, -13.0, 97.5, -11.5]] },
+  GF: { from: 'France', boxes: [[-55, 1, -51, 6.5]] }, // the box EXTENT_EXCLUDE already uses
+  GP: { from: 'France', boxes: [[-62.0, 15.7, -60.9, 16.6]] },
+  MQ: { from: 'France', boxes: [[-61.3, 14.3, -60.7, 14.95]] },
+  YT: { from: 'France', boxes: [[44.9, -13.1, 45.4, -12.5]] },
+  RE: { from: 'France', boxes: [[55.0, -21.5, 56.0, -20.7]] },
+  SJ: { from: 'Norway', boxes: [[9, 74, 35, 81], [-10, 70.5, -7, 71.5]] }, // Svalbard and Bear Island; Jan Mayen
 };
 
 // Before PL3 fifteen microstates and small island states were drawn pin-only. Since PL3a (owner
@@ -272,6 +331,43 @@ function withoutBoxes(geometry, boxes) {
   return { type: 'MultiPolygon', coordinates: kept };
 }
 
+/** Whether a polygon's whole [lon, lat] box lies inside one of `boxes` (the rule of `withoutBoxes`). */
+function polygonInBoxes(poly, boxes) {
+  const b = lonLatBox({ type: 'Polygon', coordinates: poly });
+  return !!b && boxes.some(([x0, y0, x1, y1]) => b[0] >= x0 && b[1] >= y0 && b[2] <= x1 && b[3] <= y1);
+}
+
+/**
+ * PL5: the atlas features with every territory of TERRITORY_CARVE cut out of its parent. Returns the
+ * features with each parent replaced by what is left of it (dropped when nothing is), and the carved
+ * pieces per territory code, as features of their own. Fails on a parent the atlas lacks, a box that
+ * takes nothing, a polygon two territories claim, and a catalog country emptied by its carves.
+ */
+function carveTerritories(features, countryNames) {
+  const carved = new Map();
+  const byParent = new Map();
+  for (const [code, { from, boxes }] of Object.entries(TERRITORY_CARVE)) {
+    byParent.set(from, [...(byParent.get(from) ?? []), [code, boxes]]);
+  }
+  const out = [];
+  for (const f of features) {
+    const cuts = byParent.get(f.properties.name);
+    if (!cuts) { out.push(f); continue; }
+    byParent.delete(f.properties.name);
+    let rest = polygonsOf(f.geometry);
+    for (const [code, boxes] of cuts) {
+      const mine = rest.filter((p) => polygonInBoxes(p, boxes));
+      if (!mine.length) fail(`the carve boxes of ${code} match no polygon of ${f.properties.name}`);
+      rest = rest.filter((p) => !mine.includes(p));
+      carved.set(code, { type: 'Feature', id: undefined, properties: { name: f.properties.name }, geometry: { type: 'MultiPolygon', coordinates: mine } });
+    }
+    if (!rest.length && countryNames.has(f.properties.name)) fail(`the territory carves empty the country ${f.properties.name}`);
+    if (rest.length) out.push({ ...f, geometry: { type: 'MultiPolygon', coordinates: rest } });
+  }
+  if (byParent.size) fail(`no atlas feature named ${[...byParent.keys()].join(', ')} to carve from`);
+  return { features: out, carved };
+}
+
 /**
  * A 1:50m country split into the polygons that touch its 1:110m extent (padded by `EXTENT_SLACK`) and
  * those that lie wholly outside it. A `null` extent (antimeridian) keeps everything.
@@ -348,7 +444,26 @@ function worldMap() {
   if (Math.abs(y0 - PAD) > 1) fail(`world map top is ${y0}, expected ${PAD}`);
 
   const topo = require('world-atlas/countries-50m.json');
-  const all = feature(topo, topo.objects.countries).features;
+  const atlas = feature(topo, topo.objects.countries).features;
+  // PL5: the territories first. A carved one leaves its parent here, before anything below reads the
+  // parent, so the piece can never also land in the country's outline or in otherLand (see the header).
+  const countryNames = new Set(PLACE_COUNTRIES.map((c) => ATLAS_NAME[c.code] ?? c.name));
+  const { features: all, carved } = carveTerritories(atlas, countryNames);
+  const territoryFeatures = new Map(carved);
+  const ownTerritory = new Set();
+  for (const t of PLACE_TERRITORIES) {
+    if (TERRITORY_CARVE[t.code]) continue;
+    const name = TERRITORY_ATLAS_NAME[t.code];
+    if (!name) fail(`territory ${t.code} is in neither TERRITORY_ATLAS_NAME nor TERRITORY_CARVE`);
+    const same = all.filter((f) => f.properties.name === name);
+    if (same.length !== 1) fail(`territory ${t.code}: ${same.length} 1:50m features named "${name}", expected 1`);
+    territoryFeatures.set(t.code, same[0]);
+    ownTerritory.add(same[0]);
+  }
+  const territoryCodes = new Set(PLACE_TERRITORIES.map((t) => t.code));
+  for (const code of [...Object.keys(TERRITORY_ATLAS_NAME), ...Object.keys(TERRITORY_CARVE)]) {
+    if (!territoryCodes.has(code)) fail(`${code} is in a territory table but not in PLACE_TERRITORIES`);
+  }
   const wanted = new Map(PLACE_COUNTRIES.map((c) => [ISO_NUMERIC[c.code], c]));
   if (wanted.size !== PLACE_COUNTRIES.length || PLACE_COUNTRIES.some((c) => !ISO_NUMERIC[c.code])) fail('ISO_NUMERIC does not cover the Countries catalog one to one');
   // A numeric id can repeat in the finer atlases (036 is Australia and also the Ashmore and Cartier
@@ -392,14 +507,26 @@ function worldMap() {
     const d = pathText(f, projection, MIN_STEP.world);
     if (d) outlines[c.code] = d;
   }
-  const other = [...land.filter((f) => !wanted.has(f.id)), ...detached];
+  // PL5: a territory's outline, or nothing when every ring falls under MIN_STEP (pin-only).
+  const territoryOutlined = [];
+  const territoryPinOnly = [];
+  for (const t of PLACE_TERRITORIES) {
+    const d = pathText(territoryFeatures.get(t.code), projection, MIN_STEP.world);
+    if (d) { outlines[t.code] = d; territoryOutlined.push(t.code); } else territoryPinOnly.push(t.code);
+  }
+  // Unkeyed: land no country takes and no territory takes. A pin-only territory's feature is left out
+  // too: its rings vanish under MIN_STEP either way, and it belongs to no unkeyed land.
+  const unkeyed = land.filter((f) => !wanted.has(f.id) && !ownTerritory.has(f));
+  const other = [...unkeyed, ...detached];
   const otherLand = pathText({ type: 'FeatureCollection', features: other }, projection, MIN_STEP.world);
   return {
     projection,
     params: { scale: projection.scale(), translate: projection.translate() },
     width: WIDTH, height, outlines, otherLand,
-    otherNames: land.filter((f) => !wanted.has(f.id)).map((f) => f.properties.name).sort(),
+    otherNames: unkeyed.map((f) => f.properties.name).sort(),
     detachedNames: detached.map((f) => f.properties.name).sort(),
+    territoryOutlined: territoryOutlined.sort(byCode),
+    territoryPinOnly: territoryPinOnly.sort(byCode),
   };
 }
 
@@ -433,7 +560,7 @@ function usMap() {
 /** The hand-written runtime projection must agree with d3's for every catalog point. */
 function crossCheck(world, us) {
   let worst = 0;
-  for (const c of PLACE_COUNTRIES) {
+  for (const c of [...PLACE_COUNTRIES, ...PLACE_TERRITORIES]) {
     const a = world.projection([c.lon, c.lat]);
     const b = projectWorld(world.params, c.lat, c.lon);
     worst = Math.max(worst, Math.hypot(a[0] - b[0], a[1] - b[1]));
@@ -495,6 +622,8 @@ function build() {
       'The frame (scale, translate, height) is fitted to the land of the 1:110m atlas, as before PL3, so pins do not move.',
       `Land not in the Countries catalog, drawn unkeyed as otherLand: ${world.otherNames.join(', ')}.`,
       `Also in otherLand, the pieces lying outside their country's 1:110m extent, of: ${world.detachedNames.join(', ')}.`,
+      `Territory outlines (PL5), ${world.territoryOutlined.length}: ${world.territoryOutlined.join(' ')}.`,
+      `Territories pin-only (no ring survives MIN_STEP), ${world.territoryPinOnly.length}: ${world.territoryPinOnly.join(' ')}.`,
     ],
     extra: [`  otherLand: '${world.otherLand}',`],
   });
@@ -662,7 +791,9 @@ function keyHundredths(degrees) {
 /** The records of the city list, with the US state derivation's counts (see the header). */
 function cityListRecords(extract, us) {
   const countries = new Set(PLACE_COUNTRIES.map((c) => c.code));
+  const territories = new Set(PLACE_TERRITORIES.map((t) => t.code));
   const records = [];
+  let territoryKept = 0;
   let usKept = 0;
   let usDropped = 0;
   let usSnapped = 0;
@@ -691,17 +822,23 @@ function cityListRecords(extract, us) {
     } else if (countries.has(r.iso)) {
       parentKind = 'country';
       code = r.iso;
+    } else if (territories.has(r.iso)) {
+      // PL5: a city of a territory (San Juan, Hong Kong, Nuuk, Papeete), keyed `t:`. Territory and
+      // country codes are disjoint, so no record moves between the two branches.
+      parentKind = 'territory';
+      code = r.iso;
+      territoryKept += 1;
     } else {
       continue; // a parent the catalog does not have: not offered
     }
-    const key = `${parentKind === 'country' ? 'c' : 's'}:${code}:${keyHundredths(r.lat)}:${keyHundredths(r.lon)}`;
+    const key = `${{ country: 'c', state: 's', territory: 't' }[parentKind]}:${code}:${keyHundredths(r.lat)}:${keyHundredths(r.lon)}`;
     records.push({ key, name, lat: r.lat, lon: r.lon, pop: r.pop });
   }
   records.sort((a, b) => byCode(a.key, b.key));
   for (let i = 1; i < records.length; i++) {
     if (records[i].key === records[i - 1].key) fail(`two city list records share the key ${records[i].key}`);
   }
-  return { records, usKept, usDropped, usSnapped };
+  return { records, usKept, usDropped, usSnapped, territoryKept };
 }
 
 /**
@@ -736,7 +873,7 @@ export function foldCityName(raw: string): string {
 
 /** Every bundled city, in key order. */
 export const CITY_LIST: readonly BundledCity[] = ROWS.map(([key, name, lat, lon, pop]) => ({
-  key, name, parentKind: key.charAt(0) === 'c' ? 'country' : 'state', code: key.slice(2, 4), lat, lon, pop,
+  key, name, parentKind: key.charAt(0) === 'c' ? 'country' : key.charAt(0) === 's' ? 'state' : 'territory', code: key.slice(2, 4), lat, lon, pop,
 }));
 
 const BY_KEY = new Map(CITY_LIST.map((c) => [c.key, c]));
@@ -794,13 +931,16 @@ function cityListModuleText(list) {
     '// difference. PL4 (plan/tasks/PL4-travel-cities/SPEC.md R3 to R6): the cities a travel item may name from the list.',
     '// SERVER ONLY: the search route and the item store read it; no client component may import it (acceptance #18).',
     `// ${list.records.length} records. US records: ${list.usKept} kept (${list.usSnapped} on the nearest state within ${STATE_SNAP_KM} km),`,
-    `// ${list.usDropped} left out with no derivable state. Each row is [key, name, lat, lon, population], in key order.`,
+    `// ${list.usDropped} left out with no derivable state. Territory records (PL5, key letter t): ${list.territoryKept}.`,
+    '// Each row is [key, name, lat, lon, population], in key order.',
     '',
     "import { CITY_SEARCH_MAX_RESULTS, cityLabel, type CityParentKind, type CitySearchResult } from '@b8/contracts/travelCities';",
     '',
     '/** How many US records of the extract were kept and left out (PL4-L4 bounds the share left out). */',
     `export const CITY_LIST_US_KEPT = ${list.usKept};`,
     `export const CITY_LIST_US_DROPPED = ${list.usDropped};`,
+    '/** PL5: how many records name a territory as their parent (PL5-L5). */',
+    `export const CITY_LIST_TERRITORY_KEPT = ${list.territoryKept};`,
     '',
     'const ROWS: readonly (readonly [key: string, name: string, lat: number, lon: number, pop: number])[] = [',
     ...list.records.map((r) => `  [${JSON.stringify(r.key)}, ${JSON.stringify(r.name)}, ${r.lat}, ${r.lon}, ${r.pop}],`),
@@ -832,6 +972,17 @@ function verify() {
     const f = FIPS[primary] ? stateById.get(FIPS[primary]) : byIdName(territory[primary]);
     rows.push({ kind: 'park', code: p.code, inside: contains(f.geometry, p.lon, p.lat), km: kmToEdge(f.geometry, p.lon, p.lat), against: `${primary} ${f.properties.name}` });
   }
+  // PL5: a territory against its own 1:10m feature, or, when carved, against its 1:10m parent
+  // restricted to the same carve boxes (so a point on the parent's mainland is still outside).
+  for (const t of PLACE_TERRITORIES) {
+    const carve = TERRITORY_CARVE[t.code];
+    const name = carve ? carve.from : TERRITORY_ATLAS_NAME[t.code];
+    const f = countries.find((g) => g.properties.name === name);
+    if (!f) fail(`--verify: no 1:10m feature named "${name}" for territory ${t.code}`);
+    const geometry = carve ? { type: 'MultiPolygon', coordinates: polygonsOf(f.geometry).filter((p) => polygonInBoxes(p, carve.boxes)) } : f.geometry;
+    if (!polygonsOf(geometry).length) fail(`--verify: the carve boxes of ${t.code} match no 1:10m polygon of ${name}`);
+    rows.push({ kind: 'territory', code: t.code, inside: contains(geometry, t.lon, t.lat), km: kmToEdge(geometry, t.lon, t.lat), against: `10m ${name}${carve ? ' (carve boxes)' : ''}` });
+  }
   return rows;
 }
 
@@ -854,6 +1005,16 @@ const ACCEPTED_OUTSIDE = {
   'park bisc': 'inside the NPS unit boundary, which is mostly water; off the Census Florida shoreline',
   'park jeff': 'inside the NPS unit boundary on the river front; just off the Census Missouri outline',
   'park isro': 'inside the NPS unit boundary, an island in Lake Superior; off the Census Michigan outline',
+  // PL5 A1d: each point is the main settlement's public coordinate, on a coast the 1:10m outline draws
+  // a little inland; measured 0.2 to 2.1 km off at G1, and inside the territory's carve box or feature box.
+  'territory AW': 'coastal capital just offshore of the 1:10m outline: Oranjestad',
+  'territory CX': 'coastal capital just offshore of the 1:10m outline: Flying Fish Cove',
+  'territory CC': 'coastal capital just offshore of the 1:10m outline: West Island',
+  'territory GL': 'coastal capital just offshore of the 1:10m outline: Nuuk',
+  'territory GP': 'coastal capital just offshore of the 1:10m outline: Basse-Terre',
+  'territory JE': 'coastal capital just offshore of the 1:10m outline: St Helier',
+  'territory YT': 'coastal capital just offshore of the 1:10m outline: Mamoudzou',
+  'territory SJ': 'coastal capital just offshore of the 1:10m outline: Longyearbyen',
 };
 
 const mode = process.argv[2];
@@ -865,7 +1026,7 @@ if (mode === '--verify') {
     console.log(`${why ? 'ACCEPTED' : 'OUTSIDE'} ${r.kind} ${r.code} ${r.km.toFixed(1)} km from ${r.against}${why ? ` (${why})` : ''}`);
   }
   const by = (k) => rows.filter((r) => r.kind === k);
-  for (const k of ['country', 'state', 'park']) console.log(`${k}: ${by(k).length} checked, ${by(k).filter((r) => r.inside).length} inside`);
+  for (const k of ['country', 'state', 'park', 'territory']) console.log(`${k}: ${by(k).length} checked, ${by(k).filter((r) => r.inside).length} inside`);
   const unexpected = outside.filter((r) => !ACCEPTED_OUTSIDE[`${r.kind} ${r.code}`]);
   const stale = Object.keys(ACCEPTED_OUTSIDE).filter((k) => !outside.some((r) => `${r.kind} ${r.code}` === k));
   if (unexpected.length || stale.length) {
@@ -886,7 +1047,10 @@ if (mode === '--extract-cities') {
 
 const { world, us, worldText, usText, worst, worldCities, usCities, worldCitiesText, usCitiesText, cityList, cityListText } = build();
 // SPEC.md asks for this count on every run: the US records left out of the city list for want of a state.
-console.log(`buildPlacesMap: city list ${cityList.records.length} records; US records ${cityList.usKept} kept, ${cityList.usDropped} dropped with no derivable state (${cityList.usSnapped} placed on the nearest state within ${STATE_SNAP_KM} km)`);
+console.log(`buildPlacesMap: city list ${cityList.records.length} records; US records ${cityList.usKept} kept, ${cityList.usDropped} dropped with no derivable state (${cityList.usSnapped} placed on the nearest state within ${STATE_SNAP_KM} km); territory records ${cityList.territoryKept} kept`);
+// PL5 (SPEC.md R5) asks for the territory outlines and the pin-only list on every run.
+console.log(`buildPlacesMap: territory outlines ${world.territoryOutlined.length}: ${world.territoryOutlined.join(' ')}`);
+console.log(`buildPlacesMap: territories pin-only ${world.territoryPinOnly.length}: ${world.territoryPinOnly.join(' ')}`);
 const outputs = [
   ['lib/places/mapWorld.ts', WORLD_OUT, worldText],
   ['lib/places/mapUs.ts', US_OUT, usText],

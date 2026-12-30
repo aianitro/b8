@@ -330,7 +330,7 @@ describe('PL4-I13 and I14: the map', () => {
       { memberId: bob, kind: 'state', code: 'IL', status: 'visited', itemId: past.id, label: '2001', pinless: true },
       { memberId: bob, kind: 'state', code: 'OH', status: 'visited', itemId: past.id, label: '2001' },
     ]);
-    expect(map.members.find((m) => m.id === bob)?.counts).toEqual({ countries: 0, states: 2, parks: 0, cities: 2 });
+    expect(map.members.find((m) => m.id === bob)?.counts).toEqual({ countries: 0, states: 2, parks: 0, territories: 0, cities: 2 });
   }, 30_000);
   it('PL4-I14: an existing typed place is not a city', async () => {
     caseId = 'I14';

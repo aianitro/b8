@@ -3012,16 +3012,22 @@ CREATE TABLE fare_search_usage (
 -- United States) or of a US state. For a city place_code is the PARENT's code, parent_kind says whether that code is a country
 -- or a state (Illinois and Israel are both IL), and place_name is the city's name (required). The five columns after
 -- place_name are set ONLY on a city row; on every other row they are NULL.
---   parent_kind — 'country' or 'state'.
+--   parent_kind — 'country', 'state' or (PL5) 'territory'.
 --   lat, lon    — decimal degrees, latitude first, north and east positive. NULL means UNRESOLVED (no coordinates known),
 --                 never 0: (0, 0) is a real spot in the ocean. Both NULL or both set; NULL exactly when geo_source = 'unresolved'.
 --   geo_source  — 'list' (bundled Natural Earth list), 'geocoded' (a validated geocoder answer), 'unresolved'.
 --   city_key    — the bundled-list key, set exactly when geo_source = 'list'; the stored city keeps its own copy of name, parent
 --                 and coordinates even if the list is regenerated and loses the key.
+--
+-- PL5 (migrations/1795000000000_trip_territories.sql has the argument): place_kind 'territory' is a catalog TERRITORY
+-- (placesTerritories.ts: Puerto Rico, Greenland, French Polynesia and so on), a kind of its own, never a country. Its place_code
+-- is the territory's two-letter code in upper case, place_name is NULL (trip_places_name_parent_kind deliberately does not list
+-- it, so a typed name on a territory is rejected), and the five city columns are NULL. A city's parent_kind may now be
+-- 'territory'; its list key then starts with 't'.
 CREATE TABLE trip_places (
   trip_id     INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
   place_kind  TEXT NOT NULL
-                CONSTRAINT trip_places_kind_check CHECK (place_kind IN ('country', 'state', 'park', 'city')),
+                CONSTRAINT trip_places_kind_check CHECK (place_kind IN ('country', 'state', 'park', 'city', 'territory')),
   place_code  TEXT NOT NULL,
   place_name  TEXT,
   parent_kind  TEXT,
@@ -3031,10 +3037,11 @@ CREATE TABLE trip_places (
   city_key     TEXT,
   CONSTRAINT trip_places_code_shape CHECK (
     CASE place_kind
-      WHEN 'country' THEN place_code ~ '^[A-Z]{2}$'
-      WHEN 'state'   THEN place_code ~ '^[A-Z]{2}$'
-      WHEN 'park'    THEN place_code ~ '^[a-z]{4}$'
-      WHEN 'city'    THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'country'   THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'state'     THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'park'      THEN place_code ~ '^[a-z]{4}$'
+      WHEN 'city'      THEN place_code ~ '^[A-Z]{2}$'
+      WHEN 'territory' THEN place_code ~ '^[A-Z]{2}$'
       ELSE false
     END),
   CONSTRAINT trip_places_name_parent_kind CHECK (place_name IS NULL OR place_kind IN ('country', 'state', 'city')),
@@ -3049,7 +3056,7 @@ CREATE TABLE trip_places (
     CASE
       WHEN place_kind = 'city' THEN
         place_name IS NOT NULL
-        AND parent_kind IS NOT NULL AND parent_kind IN ('country', 'state')
+        AND parent_kind IS NOT NULL AND parent_kind IN ('country', 'state', 'territory')
         AND geo_source IS NOT NULL AND geo_source IN ('list', 'geocoded', 'unresolved')
         AND ((geo_source = 'unresolved') = (lat IS NULL))
         AND ((lat IS NULL) = (lon IS NULL))
@@ -3062,8 +3069,8 @@ CREATE TABLE trip_places (
     AND (lon IS NULL OR lon BETWEEN -180 AND 180)),
   CONSTRAINT trip_places_city_key_shape CHECK (
     city_key IS NULL
-    OR (city_key ~ '^[cs]:[A-Z]{2}:-?[0-9]{1,5}:-?[0-9]{1,6}$'
-        AND left(city_key, 1) = COALESCE(CASE parent_kind WHEN 'country' THEN 'c' WHEN 'state' THEN 's' END, '?')
+    OR (city_key ~ '^[cst]:[A-Z]{2}:-?[0-9]{1,5}:-?[0-9]{1,6}$'
+        AND left(city_key, 1) = COALESCE(CASE parent_kind WHEN 'country' THEN 'c' WHEN 'state' THEN 's' WHEN 'territory' THEN 't' END, '?')
         AND substring(city_key FROM 3 FOR 2) = place_code))
 );
 
@@ -3078,7 +3085,7 @@ CREATE UNIQUE INDEX trip_places_trip_place_key
 -- item, member, note or money column on purpose: the cache survives the deletion of every item and holds no household data.
 CREATE TABLE geocode_cache (
   parent_kind  TEXT NOT NULL
-                 CONSTRAINT geocode_cache_parent_kind_check CHECK (parent_kind IN ('country', 'state')),
+                 CONSTRAINT geocode_cache_parent_kind_check CHECK (parent_kind IN ('country', 'state', 'territory')),
   parent_code  TEXT NOT NULL
                  CONSTRAINT geocode_cache_parent_code_shape CHECK (parent_code ~ '^[A-Z]{2}$'),
   name_key     TEXT NOT NULL

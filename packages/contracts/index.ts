@@ -68,6 +68,8 @@ export * from './trips';
 // CONTRACT_SCHEMAS.
 export * from './places';
 export * from './placesCatalog';
+// PL5. The territories catalog (data only), a kind of its own beside the three catalogs above.
+export * from './placesTerritories';
 // PL2. Planned visits: per-route request/response surface plus pure date functions, like places: not in
 // CONTRACT_SCHEMAS.
 export * from './placePlans';

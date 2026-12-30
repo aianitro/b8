@@ -38,9 +38,9 @@ const linkHref = (html: string, label: string) => {
 
 const SELECT_FILE = 'components/TravelYearSelect.tsx';
 const MEMBERS = [
-  { id: 1, displayName: 'ZQTV Ann', pinColor: 'blue' as const, counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
-  { id: 2, displayName: 'ZQTV Bob', pinColor: 'orange' as const, counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
-  { id: 3, displayName: 'ZQTV Cy', pinColor: 'green' as const, counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
+  { id: 1, displayName: 'ZQTV Ann', pinColor: 'blue' as const, counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } },
+  { id: 2, displayName: 'ZQTV Bob', pinColor: 'orange' as const, counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } },
+  { id: 3, displayName: 'ZQTV Cy', pinColor: 'green' as const, counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } },
 ];
 const ROLL = (year: number): TripRollupResponse => ({ year, planned: '0.00', tripCount: 0, budget: null, gap: null });
 

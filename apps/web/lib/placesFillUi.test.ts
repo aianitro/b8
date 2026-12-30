@@ -26,9 +26,9 @@ const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
 const hexOf = (key: string) => PIN_PALETTE.find((c) => c.key === key)!.hex;
 
 const MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL1A Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 1, cities: 0 } },
-  { id: 9, displayName: 'ZQPL1A Bob', pinColor: 'orange', counts: { countries: 3, states: 0, parks: 1, cities: 0 } },
-  { id: 12, displayName: 'ZQPL1A Cleo', pinColor: 'green', counts: { countries: 2, states: 0, parks: 0, cities: 0 } },
+  { id: 4, displayName: 'ZQPL1A Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 1, territories: 0, cities: 0 } },
+  { id: 9, displayName: 'ZQPL1A Bob', pinColor: 'orange', counts: { countries: 3, states: 0, parks: 1, territories: 0, cities: 0 } },
+  { id: 12, displayName: 'ZQPL1A Cleo', pinColor: 'green', counts: { countries: 2, states: 0, parks: 0, territories: 0, cities: 0 } },
 ];
 const v = (memberId: number, kind: PlaceKind, code: string): PlaceVisit => ({ memberId, kind, code, year: null });
 const VISITS: PlaceVisit[] = [
@@ -98,7 +98,7 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
 
   it('PL1a-W3: focus on one member fills only their regions in their colour, draws only their park pins, and names them', () => {
     const world = render({ view: 'world', who: 9 });
-    expect(world).toMatch(/<div data-map="world" role="img" aria-label="World map of countries visited\. Focused on ZQPL1A Bob\. ZQPL1A Bob: 3 of 195 countries\." data-who="9"/);
+    expect(world).toMatch(/<div data-map="world" role="img" aria-label="World map of countries visited\. Focused on ZQPL1A Bob\. ZQPL1A Bob: 3 of 195 countries, 0 of 46 territories\." data-who="9"/);
     for (const c of ['FR', 'DE', 'ES']) {
       const p = pathOf(world, c);
       expect(p).toContain(`fill="${hexOf('orange')}"`);
@@ -155,7 +155,7 @@ describe('places fill UI (PL1a-W1 to W8)', () => {
     const none = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS, map: 'us', bucket: 'states' }));
     for (const id of [4, 9, 12]) expect(none).toMatch(new RegExp(`<a data-chip-link="${id}" class="[^"]*" href="/travel\\?map=us&amp;who=${id}">`));
     expect(none).not.toMatch(/aria-current|data-focused/);
-    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">3 · 0 · 1 · 0<\/span><span data-counts="9" class="sr-only">3 of 195 countries · 0 of 51 states · 1 of 63 parks · 0 cities<\/span>/);
+    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">3 · 0 · 0 · 1 · 0<\/span><span data-counts="9" class="sr-only">3 of 195 countries · 0 of 46 territories · 0 of 51 states · 1 of 63 parks · 0 cities<\/span>/);
     // Rendered with members only (PL1's call), it defaults to World, Countries, Everyone.
     const bare = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS }));
     expect(bare).toContain('href="/travel?map=world&amp;who=4"');

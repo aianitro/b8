@@ -18,6 +18,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { PlaceMember, PlaceVisit } from '@b8/contracts/places';
 import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/placesCatalog';
+import { PLACE_TERRITORIES } from '@b8/contracts/placesTerritories';
 import type { TravelMapFact } from '@b8/contracts/travel';
 import PlacesMap from '@/components/PlacesMap';
 import { mapWorld } from './mapWorld';
@@ -36,9 +37,9 @@ const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
 
 const MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL3 Alice', pinColor: 'blue', counts: { countries: 1, states: 1, parks: 1, cities: 0 } },
-  { id: 9, displayName: 'ZQPL3 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 0, cities: 0 } },
-  { id: 12, displayName: 'ZQPL3 Cleo', pinColor: 'green', counts: { countries: 1, states: 0, parks: 0, cities: 0 } },
+  { id: 4, displayName: 'ZQPL3 Alice', pinColor: 'blue', counts: { countries: 1, states: 1, parks: 1, territories: 0, cities: 0 } },
+  { id: 9, displayName: 'ZQPL3 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 0, territories: 0, cities: 0 } },
+  { id: 12, displayName: 'ZQPL3 Cleo', pinColor: 'green', counts: { countries: 1, states: 0, parks: 0, territories: 0, cities: 0 } },
 ];
 const VISITS: PlaceVisit[] = [
   { memberId: 4, kind: 'country', code: 'FR', year: null },
@@ -77,8 +78,24 @@ const PL3A_OUTLINES = /<path data-outline="(?:AG|GD|LC|LI|MT|PW|SC|TO|VC)"[^>]*?
  * below, so PL3a can add exactly those elements and nothing else. World only: on the US map SC and MT
  * are South Carolina and Montana.
  */
+/**
+ * PL5 (2026-12-30): the territory outlines the generator now keys on the World map, named here so a stray element cannot
+ * hide (W1 asserts the set equals the territory keys of `mapWorld.outlines` and that exactly this many are stripped).
+ */
+const PL5_TERRITORY_OUTLINE_CODES = [
+  'AI', 'AS', 'AW', 'AX', 'BM', 'BQ', 'CK', 'CW', 'CX', 'EH', 'FK', 'FO', 'GF', 'GG', 'GL', 'GP', 'GU', 'HK', 'IM', 'KY', 'MQ', 'NC',
+  'NU', 'PF', 'PM', 'PR', 'RE', 'SH', 'SJ', 'TC', 'TW', 'VI', 'WF', 'XK', 'YT',
+] as const;
+const PL5_TERRITORY_OUTLINES = new RegExp(`<path data-outline="(?:${PL5_TERRITORY_OUTLINE_CODES.join('|')})"[^>]*?(?:\\/>|><\\/path>)`, 'g');
+/**
+ * PL5 R9: the World map's accessible name gains each member's territory count after the country count. The fixture has no
+ * territory visit, so the part is always ", 0 of 46 territories"; stripping exactly that returns the label to HEAD's.
+ */
+const PL5_TERRITORY_LABEL = /, 0 of 46 territories/g;
 const normalise = (html: string, view: 'world' | 'us' = 'world') => html.replace(LAYER, '')
   .replace(view === 'world' ? PL3A_OUTLINES : /(?!)/g, '')
+  .replace(view === 'world' ? PL5_TERRITORY_OUTLINES : /(?!)/g, '')
+  .replace(view === 'world' ? PL5_TERRITORY_LABEL : /(?!)/g, '')
   .replace(/(<path data-outline="[A-Z]{2}" d=")[^"]*"/g, '$1"')
   .replace(/(<svg viewBox="[^"]*" aria-hidden="true" class="[^"]*"><path d=")[^"]*"/, '$1"');
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -127,7 +144,9 @@ function drawnRows(html: string, geo: PlaceMapGeometry): { x: number; y: number;
   return parts.map((p) => {
     const [kind, code] = p.slice(0, p.indexOf('"')).split(/-(.+)/);
     const n = (p.match(/data-pin=""|data-plan-pin=""/g) ?? []).length;
-    const list: readonly { code: string; lat: number; lon: number }[] = kind === 'country' ? PLACE_COUNTRIES : kind === 'state' ? PLACE_STATES : PLACE_PARKS;
+    // PL5: a `territory-<code>` row looks its place up in the territory catalog.
+    const list: readonly { code: string; lat: number; lon: number }[] = kind === 'country' ? PLACE_COUNTRIES : kind === 'state' ? PLACE_STATES
+      : kind === 'territory' ? PLACE_TERRITORIES : PLACE_PARKS;
     const place = list.find((c) => c.code === code)!;
     const anchor = geo.view === 'world' ? projectWorld(geo.projection, place.lat, place.lon) : projectUs(geo.projection, place.lat, place.lon)!;
     return { x: anchor[0], y: anchor[1], n };
@@ -164,6 +183,11 @@ describe('the city layer (PL3-W1 to W6)', () => {
         const firstRow = html.indexOf('data-pin-row');
         expect(firstRow === -1 || firstRow > at + layer.length).toBe(true);
         expect((html.match(PL3A_OUTLINES) ?? []).length, `${view} ${who} PL3a outlines`).toBe(view === 'world' ? 9 : 2); // US: the SC and MT states
+        if (view === 'world') {
+          // PL5: exactly one stripped element per territory outline of the geometry, and no other.
+          expect((html.match(PL5_TERRITORY_OUTLINES) ?? []).length, `${view} ${who} PL5 outlines`).toBe(PL5_TERRITORY_OUTLINE_CODES.length);
+          expect(Object.keys(mapWorld.outlines).filter((k) => !PLACE_COUNTRIES.some((c) => c.code === k)).sort()).toEqual([...PL5_TERRITORY_OUTLINE_CODES]);
+        }
         expect(sha(normalise(withoutOpenParks(html), view)), `${view} ${who}`).toBe(HEAD_NORMALISED[`${view} ${who}`]);
       }
     }

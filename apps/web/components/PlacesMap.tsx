@@ -83,6 +83,15 @@
 // tooltip names the city ('Zqtown, Illinois') with one line per member linking the item. A parent supported only by
 // resolved cities is shaded but draws no pin of its own (`pinless`, `pinnedVisits`).
 
+// TERRITORIES (PL5, plan/tasks/PL5-travel-territories/SPEC.md R5 to R8). The World geometry's `outlines` also holds one
+// outline per territory that survives the generator's step filter, keyed by the territory's code, which is never a
+// country's. Each is drawn, filled and tipped by exactly the code above: `mapFill` fills countries and territories alike,
+// the pins draw a territory's row as `territory-<code>`, and the outline tip names it. A territory with no outline is
+// pin-only, and in focus view it keeps its filled pin (the geometry's outlines are handed to `mapFill` for that), because
+// nothing else would mark it. For the same reason a pin-only territory known only through a city (a pinless fact) keeps
+// its pin row, filled or hollow, at every zoom: the outlines also go to `pinnedVisits` and `travelHollowPins` (G3 B1).
+// The US view draws no territory at all.
+
 import { Fragment, type CSSProperties } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
 import type { PlaceMapView } from '@b8/contracts/places';
@@ -183,8 +192,8 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
   cityFacts?: readonly TravelMapCityFact[];
 }) {
   const geo = view === 'us' ? mapUs : mapWorld;
-  const fill = mapFill(view, members, visits, who);
-  const rows = layoutPlanPins(geo, pinnedVisits(fill.pinned, facts), travelHollowPins(facts, who));
+  const fill = mapFill(view, members, visits, who, geo.outlines);
+  const rows = layoutPlanPins(geo, pinnedVisits(fill.pinned, facts, geo.outlines), travelHollowPins(facts, who, geo.outlines));
   const cityRows = layoutCityPins(geo, cityFacts, who);
   const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));

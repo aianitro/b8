@@ -72,8 +72,9 @@
 //      with `went: true` on such an item stores went true and needs_confirm false in one statement ("Yes").
 //      Past = NOT needsConfirm AND (undated OR period end before today OR went); the pure rule is `tripIsPast` in
 //      travel.ts. An item with `needsConfirm` is Upcoming, so its places are planned, never visited.
-//   5. `places`: any number (at most `TRIP_MAX_PLACES`), each a catalog country, US state or national park, or a typed
-//      name INSIDE a catalog country or state (`name`, the parent in `kind` and `code`; a park never has one). Ordered by
+//   5. `places`: any number (at most `TRIP_MAX_PLACES`), each a catalog country, US state, national park or territory (PL5: a
+//      territory is a catalog place of its own kind, never counted as a country and never typed), or a typed
+//      name INSIDE a catalog country or state (`name`, the parent in `kind` and `code`; a park or territory never has one). Ordered by
 //      `compareTripItemPlaces`. An item with no place is valid and contributes nothing to the map.
 //   6. `memberIds`: the household members who went, ascending and distinct, at most `TRIP_MAX_MEMBERS`; empty is valid.
 // On a write, `places` and `memberIds` REPLACE the stored list wholesale; an absent key leaves it unchanged and an empty
@@ -269,7 +270,8 @@ function compareCodePoints(a: string, b: string): number {
   return 0;
 }
 
-const PLACE_KIND_ORDER: readonly PlaceKind[] = ['country', 'state', 'park'];
+// PL5: territory sorts last, matching PLACE_KINDS; the store's ORDER BY must agree.
+const PLACE_KIND_ORDER: readonly PlaceKind[] = ['country', 'state', 'park', 'territory'];
 
 export interface TripItemPlaceKey {
   kind: PlaceKind;
@@ -279,7 +281,7 @@ export interface TripItemPlaceKey {
 }
 
 /**
- * The total order of an item's `places`: kind (country, state, park), then code in byte order (so `DC` before `De`), then
+ * The total order of an item's `places`: kind (country, state, park, territory), then code in byte order (so `DC` before `De`), then
  * the name (no name BEFORE any named place; named places by code point order, not locale order and not case-folded). The
  * store's ORDER BY must equal this (`COLLATE "C"`). Two places that compare 0 are the same place.
  */
@@ -300,13 +302,16 @@ function itemPlaceKey(p: TripItemPlaceKey): string {
   return `${p.kind}\u0000${p.code}\u0000${name}`;
 }
 
-/** The two per-place rules, shared by the request and the response schema: catalog membership, no typed name on a park. */
+/**
+ * The two per-place rules, shared by the request and the response schema: catalog membership, no typed name on a park or a
+ * territory (PL5: a town in a territory is a City, never a typed place).
+ */
 function itemPlaceProblems(
   v: TripItemPlaceKey,
   add: (message: string, path: string) => void,
 ): void {
   if (!isPlaceInCatalog(v.kind, v.code)) add('is not in that catalog', 'code');
-  if (v.name !== undefined && v.kind === 'park') add('a typed place needs a country or state', 'kind');
+  if (v.name !== undefined && (v.kind === 'park' || v.kind === 'territory')) add('a typed place needs a country or state', 'kind');
 }
 
 /** A typed place name in a request: refused unless `normalizePlanName` accepts it; parsed to the normalised form. */

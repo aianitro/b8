@@ -18,8 +18,9 @@
 // A VISIT shape (`PlaceVisit`) is the fact the map draws: `year` is the year of FIRST visit (a whole number), or `null`
 // meaning "visited, year unknown". It is never 0.
 //
-// COUNTS are integers computed by the server, so a member with no visits has `0`, `0`, `0`, `0` (a real count, never null);
-// the fourth, `cities` (PL4), counts distinct visited cities (see travelCities.ts and travel.ts).
+// COUNTS are integers computed by the server, so a member with no visits has `0` in every key (a real count, never null);
+// `territories` (PL5) counts distinct visited territories (placesTerritories.ts: a kind of its own, never counted as a country),
+// and `cities` (PL4) counts distinct visited cities (see travelCities.ts and travel.ts).
 //
 // ORDER. `members` are in `id` ascending order.
 //
@@ -33,11 +34,16 @@
 import { z } from 'zod';
 import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from './placesCatalog';
 import type { PlaceCountry, PlacePark, PlaceState } from './placesCatalog';
+import { PLACE_TERRITORIES } from './placesTerritories';
+import type { PlaceTerritory } from './placesTerritories';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────────────────
 
-/** The three things a visit can name. Also the order `visits` is sorted in. */
-export const PLACE_KINDS = ['country', 'state', 'park'] as const;
+/**
+ * The four things a visit can name. Also the order `visits` is sorted in. PL5 APPENDED `territory`: the relative order of the
+ * first three must never change, several sorts compare `indexOf`, so a territory sorts last.
+ */
+export const PLACE_KINDS = ['country', 'state', 'park', 'territory'] as const;
 export const PlaceKindSchema = z.enum(PLACE_KINDS);
 export type PlaceKind = z.infer<typeof PlaceKindSchema>;
 
@@ -57,6 +63,8 @@ export type PlaceMapView = (typeof PLACE_MAP_VIEWS)[number];
 export const PLACE_COUNTRY_COUNT = 195;
 export const PLACE_STATE_COUNT = 51;
 export const PLACE_PARK_COUNT = 63;
+/** PL5: the territories catalog. Never derived from a combined list: PLACE_COUNTRY_COUNT stays 195. */
+export const PLACE_TERRITORY_COUNT = PLACE_TERRITORIES.length;
 
 /** The map's land fill and the page background, which every pin fill must contrast with. */
 export const PLACE_MAP_LAND_FILL = '#e5e7eb';
@@ -114,12 +122,13 @@ export const PIN_PALETTE: readonly PinPaletteEntry[] = [
 
 // ─── Catalog lookups ─────────────────────────────────────────────────────────────────────────
 
-type PlaceEntryByKind ={ country: PlaceCountry; state: PlaceState; park: PlacePark };
+type PlaceEntryByKind = { country: PlaceCountry; state: PlaceState; park: PlacePark; territory: PlaceTerritory };
 
 const BY_CODE: { [K in PlaceKind]: ReadonlyMap<string, PlaceEntryByKind[K]> } = {
   country: new Map(PLACE_COUNTRIES.map((e) => [e.code, e] as const)),
   state: new Map(PLACE_STATES.map((e) => [e.code, e] as const)),
   park: new Map(PLACE_PARKS.map((e) => [e.code, e] as const)),
+  territory: new Map(PLACE_TERRITORIES.map((e) => [e.code, e] as const)),
 };
 
 /** The catalog entry for (kind, code), or `undefined`. Case-sensitive: `fr` is not `FR`. */
@@ -153,6 +162,8 @@ export const PlaceCountsSchema = z.strictObject({
   countries: z.number().int().nonnegative(),
   states: z.number().int().nonnegative(),
   parks: z.number().int().nonnegative(),
+  // PL5: distinct VISITED territory codes; a real 0 when none, never absent. Never part of `countries`.
+  territories: z.number().int().nonnegative(),
   // PL4: distinct VISITED cities (resolved or not); a real 0 when none, never absent.
   cities: z.number().int().nonnegative(),
 });

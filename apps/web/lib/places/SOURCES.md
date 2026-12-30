@@ -135,3 +135,29 @@ contract's typed names are (NFC, one space, trimmed), and invisible format chara
 (the extract writes both Granadas with a trailing left-to-right mark). A typed town that the list
 does not hold is looked up on OpenStreetMap Nominatim once, at save (`lib/places/geocode.ts`);
 its answer is stored in the `geocode_cache` table, not in any file here.
+
+## Territories (PL5, 2026-12-30)
+
+`packages/contracts/placesTerritories.ts` lists 46 inhabited territories as a place kind of their own
+(the Countries catalog is unchanged). Their outlines come from the same `world-atlas` 1:50m file, with
+no new source: a territory the atlas draws as a feature of its own is matched by the feature's name,
+and nine are carved out of a parent feature by `[lon, lat]` boxes before the parent is split by its
+1:110m extent (French Guiana, Guadeloupe, Martinique, Mayotte and Réunion out of France; the
+Caribbean Netherlands out of the Netherlands; Svalbard and Jan Mayen out of Norway; Christmas Island
+and the Cocos Islands out of "Indian Ocean Ter."). The boxes are the spec's, unchanged; each takes
+only its territory's islands at both scales. Norway's outline therefore ends at the mainland and its
+coastal islands (owner decision PL5 A1a); every other country outline is byte-identical. Thirty-five
+territories keep at least one ring above the step filter and get an outline; eleven are pin-only
+(BL CC JE MF MO MP MS NF PN SX VG). For three outlined territories the island of the main settlement
+is below the step filter while another island survives (St. Helena: Ascension is drawn; Turks and
+Caicos: Grand Turk vanishes, the Caicos are drawn; Wallis and Futuna: Futuna is drawn), so their pin
+sits off the drawn piece; `territoryMap.test.ts` names the three.
+
+Points: the 46 points were checked with `--verify` against the 1:10m atlas (a carved territory
+against its 1:10m parent restricted to the same boxes): 38 inside, 8 accepted outside as coastal
+capitals 0.2 to 2.1 km off the 1:10m outline (AW CX CC GL GP JE YT SJ, PL5 A1d). The Western Sahara
+point was moved at G1 to Tifariti, inside the 1:10m and 1:50m outlines (PL5 A1b).
+
+Cities: the city list keeps the extract's records whose ISO code is a territory, under the territory
+(key letter `t`); the generator prints the count (37 at PL5). Nuuk is not in the extract (it is below
+the population floor and not a national capital), so a town in Greenland is added as "not in the list".

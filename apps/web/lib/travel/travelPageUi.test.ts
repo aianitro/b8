@@ -319,7 +319,7 @@ describe('TB-S6: no sideways scroll at 390 px (static)', () => {
     expect(head).toMatch(/<h1 className="[^"]*break-words/);
   });
   it('wraps the chip row', () => {
-    const html = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS.map((m) => ({ ...m, counts: { countries: 0, states: 0, parks: 0, cities: 0 } })) }));
+    const html = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS.map((m) => ({ ...m, counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } })) }));
     expect(html).toMatch(/<ul aria-label="[^"]*" class="flex flex-wrap/);
   });
 });

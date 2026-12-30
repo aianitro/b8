@@ -142,7 +142,7 @@ describe('TV1-C4 map derivation (Q9)', () => {
   it('a place on an upcoming item only: planned only, and not counted as visited', () => {
     const r = map([item({ id: 2, ...upcoming })]);
     expect(r.facts.map((f) => f.status)).toEqual(['planned']);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, cities: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, territories: 0, cities: 0 });
   });
 
   it('a member not on the item gets no fact', () => {
@@ -211,13 +211,13 @@ describe('TV1-C4 map derivation (Q9)', () => {
   it('an orphan code yields no fact and no count', () => {
     const r = map([item({ id: 1, places: [{ kind: 'country', code: 'ZZ' }, { kind: 'state', code: 'ZZ' }] })]);
     expect(r.facts).toEqual([]);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, cities: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 0, territories: 0, cities: 0 });
   });
 
   it('a state and a country with one code are two places', () => {
     const r = map([item({ id: 1, places: [{ kind: 'country', code: 'DE' }, { kind: 'state', code: 'DE' }] })]);
     expect(r.facts.map((f) => `${f.kind}:${f.code}`)).toEqual(['country:DE', 'state:DE']);
-    expect(r.members[0]?.counts).toEqual({ countries: 1, states: 1, parks: 0, cities: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 1, states: 1, parks: 0, territories: 0, cities: 0 });
   });
 
   it('a code of the wrong kind is an orphan (a state code listed as a country)', () => {
@@ -288,12 +288,12 @@ describe('TV1-C5 counts', () => {
     const r = map([
       item({ id: 1, places: [{ kind: 'country', code: 'JP' }, { kind: 'country', code: 'FR' }, { kind: 'state', code: 'TX' }] }),
     ]);
-    expect(r.members[0]?.counts).toEqual({ countries: 2, states: 1, parks: 0, cities: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 2, states: 1, parks: 0, territories: 0, cities: 0 });
   });
 
   it('a member with none gets zeros, not absent keys', () => {
     const r = map([item({ id: 1 })]);
-    expect(r.members[1]).toEqual({ id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, cities: 0 } });
+    expect(r.members[1]).toEqual({ id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } });
   });
 
   it('the same country on three items counts once', () => {
@@ -306,7 +306,7 @@ describe('TV1-C5 counts', () => {
       item({ id: 1, places: [{ kind: 'park', code: 'yell' }, { kind: 'park', code: 'zion' }] }),
       item({ id: 2, ...upcoming, places: [{ kind: 'country', code: 'FR' }] }),
     ]);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 2, cities: 0 });
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 2, territories: 0, cities: 0 });
   });
 
   it('a pending "Did you go?" item and an item that has not happened are not counted', () => {
@@ -409,7 +409,7 @@ describe('TV1-C6 the migration name table agrees with the catalog (A0e)', () => 
 
 describe('TV1-C7 the map response schema', () => {
   const ok = {
-    members: [{ id: 1, pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0, cities: 0 } }],
+    members: [{ id: 1, pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0, territories: 0, cities: 0 } }],
     facts: [{ memberId: 1, kind: 'country', code: 'JP', status: 'visited', itemId: 4, label: '2019' }],
     cityFacts: [] as unknown[],
   };
@@ -443,9 +443,9 @@ describe('TV1-C7 the map response schema', () => {
 
   it('a count is a non-negative integer, never absent or null', () => {
     for (const bad of [-1, 1.5, null, '1']) {
-      expect(TravelMapResponseSchema.safeParse({ ...ok, members: [{ ...(ok.members[0] as object), counts: { countries: bad, states: 0, parks: 0, cities: 0 } }] }).success).toBe(false);
+      expect(TravelMapResponseSchema.safeParse({ ...ok, members: [{ ...(ok.members[0] as object), counts: { countries: bad, states: 0, parks: 0, territories: 0, cities: 0 } }] }).success).toBe(false);
     }
-    expect(TravelMapResponseSchema.safeParse({ ...ok, members: [{ id: 1, pinColor: 'blue', counts: { countries: 0, states: 0, parks: 0 } }] }).success).toBe(false);
+    expect(TravelMapResponseSchema.safeParse({ ...ok, members: [{ id: 1, pinColor: 'blue', counts: { countries: 0, states: 0, parks: 0, cities: 0 } }] }).success).toBe(false);
   });
 
   it('a fact refuses a status outside visited and planned, a zero id and a year in place of the label', () => {
@@ -464,7 +464,7 @@ describe('TV1-C7 the map response schema', () => {
   });
 
   it('members must ascend, facts must be in the fixed order and distinct, and a fact must name a listed member', () => {
-    const two = { id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, cities: 0 } };
+    const two = { id: 2, pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } };
     expect(TravelMapResponseSchema.safeParse({ ...ok, members: [two, ok.members[0]] }).success).toBe(false);
     expect(TravelMapResponseSchema.safeParse({ ...ok, members: [ok.members[0], ok.members[0]] }).success).toBe(false);
     const fr = { ...(ok.facts[0] as object), code: 'FR' };

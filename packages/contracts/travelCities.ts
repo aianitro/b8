@@ -13,8 +13,8 @@
 //
 // A CITY IS NOT A CATALOG PLACE. `PlaceKind`, `PLACE_KINDS` and `isPlaceInCatalog` do not know cities and must not: a city lives
 // in its own array beside `places`, so every kind-keyed map, pin and fill in the code stays valid. A city is a name INSIDE a
-// parent: a catalog country (any country but the United States) or a US state. `parentKind` says which, because the two code
-// spaces collide (Illinois and Israel are both IL). A US city needs a state; `{ parentKind: 'country', code: 'US' }` is refused.
+// parent: a catalog country (any country but the United States), a US state or (PL5) a catalog territory. `parentKind` says
+// which, because the code spaces collide (Illinois and Israel are both IL, Montserrat and Mississippi are both MS). A US city needs a state; `{ parentKind: 'country', code: 'US' }` is refused.
 //
 // THE SERVER DECIDES COORDINATES. A request carries either `{ listKey }` (a bundled city) or `{ parentKind, code, name }` (a
 // typed town); it can never carry `lat`, `lon`, `source` or `cityKey` (strict objects refuse them), so a client cannot put a pin
@@ -22,7 +22,7 @@
 // item response (`TripCitySchema` has no coordinate and no key); only `GET /travel/map` carries them (travel.ts).
 //
 // THE LIST KEY (R3). `c:<ISO2>:<lat x 100>:<lon x 100>` for a city in a country, `s:<STATE>:<lat x 100>:<lon x 100>` for a US
-// city. The two numbers are the latitude and longitude times 100 rounded half away from zero to an integer, sign kept, no
+// city, `t:<CODE>:<lat x 100>:<lon x 100>` for a city in a territory (PL5). The two numbers are the latitude and longitude times 100 rounded half away from zero to an integer, sign kept, no
 // padding, and negative zero written 0. The key never contains the name. The rounding is done on the decimal text of the number
 // (not on a float product), so 1.005 gives 101 and -1.005 gives -101.
 //
@@ -46,8 +46,8 @@ export const CITY_SEARCH_MAX_RESULTS = 8;
 export const CITY_SEARCH_QUERY_MIN = 2;
 export const CITY_SEARCH_QUERY_MAX = 60;
 
-/** The two kinds of parent a city can sit in; also the order cities sort in (country before state). */
-export const CITY_PARENT_KINDS = ['country', 'state'] as const;
+/** The three kinds of parent a city can sit in (PL5 added territory); also the order cities sort in (country, state, territory). */
+export const CITY_PARENT_KINDS = ['country', 'state', 'territory'] as const;
 export const CityParentKindSchema = z.enum(CITY_PARENT_KINDS);
 export type CityParentKind = z.infer<typeof CityParentKindSchema>;
 
@@ -57,11 +57,14 @@ export const CitySourceSchema = z.enum(CITY_SOURCES);
 export type CitySource = z.infer<typeof CitySourceSchema>;
 
 /** The shape of a list key; `parseCityListKey` also checks the canonical numbers, the catalog and the ranges. */
-export const CITY_LIST_KEY_PATTERN = /^[cs]:[A-Z]{2}:-?[0-9]{1,5}:-?[0-9]{1,6}$/;
+export const CITY_LIST_KEY_PATTERN = /^[cst]:[A-Z]{2}:-?[0-9]{1,5}:-?[0-9]{1,6}$/;
 
 const CITY_NAME_MESSAGE = `must be 1 to ${PLACE_PLAN_NAME_MAX} characters with no control or invisible characters`;
 
 // ─── Pure functions ──────────────────────────────────────────────────────────────────────────
+
+/** The key's leading letter per parent kind: c country, s state, t territory (PL5). */
+const KEY_LETTER: Record<CityParentKind, 'c' | 's' | 't'> = { country: 'c', state: 's', territory: 't' };
 
 /** Whether (parentKind, code) is a legal parent of a city: in its catalog, and not the United States as a country. */
 function parentIsValid(parentKind: CityParentKind, code: string): boolean {
@@ -99,11 +102,11 @@ export function cityListKey(parentKind: CityParentKind, code: string, lat: numbe
   if (!Number.isFinite(lat) || Math.abs(lat) > 90) throw new RangeError('latitude must be a number from -90 to 90');
   if (!Number.isFinite(lon) || Math.abs(lon) > 180) throw new RangeError('longitude must be a number from -180 to 180');
   if (!parentIsValid(parentKind, code)) throw new RangeError('the parent is not in its catalog');
-  return `${parentKind === 'country' ? 'c' : 's'}:${code}:${hundredths(lat)}:${hundredths(lon)}`;
+  return `${KEY_LETTER[parentKind]}:${code}:${hundredths(lat)}:${hundredths(lon)}`;
 }
 
 /** The numbers of a canonical key text: an integer with no sign for zero, no leading zero, no `-0`. */
-const KEY_PARTS = /^([cs]):([A-Z]{2}):(-?(?:0|[1-9][0-9]{0,4})):(-?(?:0|[1-9][0-9]{0,5}))$/;
+const KEY_PARTS = /^([cst]):([A-Z]{2}):(-?(?:0|[1-9][0-9]{0,4})):(-?(?:0|[1-9][0-9]{0,5}))$/;
 
 /**
  * The parts of a list key, or `null` when `key` is not exactly what `cityListKey` writes: a different shape, `-0`, a leading
@@ -116,7 +119,7 @@ export function parseCityListKey(
   if (typeof key !== 'string') return null;
   const m = KEY_PARTS.exec(key);
   if (m === null) return null;
-  const parentKind: CityParentKind = m[1] === 'c' ? 'country' : 'state';
+  const parentKind: CityParentKind = m[1] === 'c' ? 'country' : m[1] === 's' ? 'state' : 'territory';
   const code = m[2] as string;
   const latText = m[3] as string;
   const lonText = m[4] as string;

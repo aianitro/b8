@@ -6,7 +6,8 @@
 export const PLAN_PLACE_EVENT = 'b8:travel-plan-place';
 
 export interface PlanPlaceDetail {
-  kind: 'country' | 'state';
+  /** PL5: a territory outline nobody went to offers the same "Plan a trip". */
+  kind: 'country' | 'state' | 'territory';
   code: string;
 }
 

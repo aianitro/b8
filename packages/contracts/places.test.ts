@@ -175,7 +175,8 @@ describe('PL1-C6 code check', () => {
 
 describe('PL1-C7 responses are strict', () => {
   // PL4: `cities` joined the counts and is required (a member with none has a real 0, never an absent key).
-  const counts = { countries: 1, states: 0, parks: 2, cities: 0 };
+  // PL5: `territories` joined them and is required too.
+  const counts = { countries: 1, states: 0, parks: 2, territories: 0, cities: 0 };
 
   it('accepts well-formed payloads', () => {
     expect(PlaceCountsSchema.safeParse(counts).success).toBe(true);
@@ -188,10 +189,14 @@ describe('PL1-C7 responses are strict', () => {
       expect(PlaceCountsSchema.safeParse({ ...counts, parks: bad }).success).toBe(false);
       expect(PlaceCountsSchema.safeParse({ ...counts, cities: bad }).success).toBe(false);
     }
-    expect(PlaceCountsSchema.safeParse({ countries: 0, states: 0, parks: 0, cities: 0 }).success).toBe(true);
+    expect(PlaceCountsSchema.safeParse({ countries: 0, states: 0, parks: 0, territories: 0, cities: 0 }).success).toBe(true);
+    for (const bad of [null, '1', -1, 1.5]) {
+      expect(PlaceCountsSchema.safeParse({ ...counts, territories: bad }).success).toBe(false);
+    }
   });
-  it('cities is required: the old three-key shape is refused', () => {
+  it('cities and territories are required: the old shapes are refused', () => {
     expect(PlaceCountsSchema.safeParse({ countries: 0, states: 0, parks: 0 }).success).toBe(false);
+    expect(PlaceCountsSchema.safeParse({ countries: 0, states: 0, parks: 0, cities: 0 }).success).toBe(false);
   });
   it('the palette has 8 entries in the S7 order with unique keys and hexes', () => {
     expect(PIN_PALETTE.map((p) => p.key)).toEqual(['blue', 'orange', 'green', 'violet', 'red', 'teal', 'gold', 'pink']);

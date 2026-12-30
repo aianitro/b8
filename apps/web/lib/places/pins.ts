@@ -18,13 +18,15 @@
 // past the edge of the drawing; the component keeps its centre at least half a row from each edge
 // with a CSS `clamp()`, so the row moves inward whole, keeping its order and its spacing.
 //
-// WHICH PLACES A VIEW DRAWS. The world view draws country pins only. The US view draws state pins
+// WHICH PLACES A VIEW DRAWS. The world view draws country pins and (PL5) territory pins, a territory's
+// row keyed `territory-<code>` with the country's circle, so Montserrat's row never meets Mississippi's
+// `state-MS`; the US view draws no territory, the five US territories included. The US view draws state pins
 // (circles) and park pins (squares). A park whose primary state is not one of the 50 states and DC
 // (American Samoa, the Virgin Islands) gets no pin there, and is named by the note under the map
 // instead (S9); the Albers USA projection would also put such a point on no part of the map.
 
 import {
-  PLACE_KINDS, PLACE_PARK_COUNT, PLACE_STATE_COUNT, PLACE_COUNTRY_COUNT, placeLookup,
+  PLACE_KINDS, PLACE_PARK_COUNT, PLACE_STATE_COUNT, PLACE_COUNTRY_COUNT, PLACE_TERRITORY_COUNT, placeLookup,
   type PlaceKind, type PlaceMember, type PlaceVisit,
 } from '@b8/contracts/places';
 import { PLACE_PARKS } from '@b8/contracts/placesCatalog';
@@ -71,11 +73,11 @@ export function parkOnUsMap(code: string): boolean {
 /** The anchor of a place in a view, or `null` when that view does not draw it. */
 export function anchorOf(geo: PlaceMapGeometry, kind: PlaceKind, code: string): [number, number] | null {
   if (geo.view === 'world') {
-    if (kind !== 'country') return null;
-    const c = placeLookup('country', code);
+    if (kind !== 'country' && kind !== 'territory') return null;
+    const c = kind === 'country' ? placeLookup('country', code) : placeLookup('territory', code);
     return c ? projectWorld(geo.projection, c.lat, c.lon) : null;
   }
-  if (kind === 'country') return null;
+  if (kind === 'country' || kind === 'territory') return null;
   if (kind === 'park' && !parkOnUsMap(code)) return null;
   const p = kind === 'state' ? placeLookup('state', code) : placeLookup('park', code);
   return p ? projectUs(geo.projection, p.lat, p.lon) : null;
@@ -83,7 +85,7 @@ export function anchorOf(geo: PlaceMapGeometry, kind: PlaceKind, code: string): 
 
 /**
  * Every pin row of a view for the visits given: one row per place the view draws, its members in id
- * order. The output is ordered by kind (country, state, park), then code.
+ * order. The output is ordered by kind (country, state, park, territory), then code.
  */
 export function layoutPins(geo: PlaceMapGeometry, visits: readonly PlaceVisit[]): PinRow[] {
   const byPlace = new Map<string, { kind: PlaceKind; code: string; ids: number[] }>();
@@ -146,11 +148,14 @@ export function farParksVisited(visits: readonly PlaceVisit[]): string[] {
 
 /**
  * "23 of 195 countries" and its siblings: the server's count against the catalog's size. PL4: cities, after parks, have no
- * catalog to count against, so they read "4 cities" (a real 0 reads "0 cities", never blank).
+ * catalog to count against, so they read "4 cities" (a real 0 reads "0 cities", never blank). PL5: territories have their
+ * own count against their own catalog, "2 of 46 territories", shown directly after the countries; the countries text never
+ * includes them.
  */
-export function countsText(m: Pick<PlaceMember, 'counts'>): { countries: string; states: string; parks: string; cities: string } {
+export function countsText(m: Pick<PlaceMember, 'counts'>): { countries: string; territories: string; states: string; parks: string; cities: string } {
   return {
     countries: `${m.counts.countries} of ${PLACE_COUNTRY_COUNT} countries`,
+    territories: `${m.counts.territories} of ${PLACE_TERRITORY_COUNT} territories`,
     states: `${m.counts.states} of ${PLACE_STATE_COUNT} states`,
     parks: `${m.counts.parks} of ${PLACE_PARK_COUNT} parks`,
     cities: m.counts.cities === 1 ? '1 city' : `${m.counts.cities} cities`,
@@ -161,7 +166,7 @@ export function countsText(m: Pick<PlaceMember, 'counts'>): { countries: string;
 export function mapLabel(view: PlaceMapGeometry['view'], members: readonly PlaceMember[]): string {
   const who = members.map((m) => {
     const t = countsText(m);
-    return view === 'world' ? `${m.displayName}: ${t.countries}` : `${m.displayName}: ${t.states}, ${t.parks}`;
+    return view === 'world' ? `${m.displayName}: ${t.countries}, ${t.territories}` : `${m.displayName}: ${t.states}, ${t.parks}`;
   });
   const title = view === 'world' ? 'World map of countries visited' : 'US map of states and national parks visited';
   return who.length ? `${title}. ${who.join('. ')}.` : `${title}. No household members yet.`;

@@ -255,11 +255,11 @@ describe('TB-U6: the map adaptation (Q17)', () => {
     expect(PIN_PALETTE.find((c) => c.key === MEMBERS[2].pinColor)?.key).toBe('green');
   });
   it('shows the answer\'s counts verbatim on the chips, a member with none as 0 · 0 · 0', () => {
-    const lone = travelMembers({ members: [{ id: 9, pinColor: 'pink', counts: { countries: 0, states: 0, parks: 0, cities: 0 } }], facts: [], cityFacts: [] }, [{ id: 9, displayName: 'ZQTV Cy' }]);
+    const lone = travelMembers({ members: [{ id: 9, pinColor: 'pink', counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } }], facts: [], cityFacts: [] }, [{ id: 9, displayName: 'ZQTV Cy' }]);
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members: lone }));
-    expect(html).toContain('>0 · 0 · 0 · 0<');
+    expect(html).toContain('>0 · 0 · 0 · 0 · 0<');
     const all = renderToStaticMarkup(createElement(PlacesMembers, { members: MEMBERS }));
-    for (const m of MAP.members) expect(all).toContain(`>${m.counts.countries} · ${m.counts.states} · ${m.counts.parks} · ${m.counts.cities}<`);
+    for (const m of MAP.members) expect(all).toContain(`>${m.counts.countries} · ${m.counts.territories} · ${m.counts.states} · ${m.counts.parks} · ${m.counts.cities}<`);
   });
   it('leaves out a member the names read does not hold', () => {
     expect(travelMembers(MAP, NAMES.slice(0, 2)).map((m) => m.id)).toEqual([1, 2]);

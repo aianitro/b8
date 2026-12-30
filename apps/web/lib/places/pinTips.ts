@@ -21,5 +21,5 @@ export interface PinTip {
   place: string;
   lines: PinTipLine[];
   /** An outline nobody went to or plans: the tip offers "Plan a trip" with this place (owner 2026-12-29). */
-  plan?: { kind: 'country' | 'state'; code: string };
+  plan?: { kind: 'country' | 'state' | 'territory'; code: string };
 }

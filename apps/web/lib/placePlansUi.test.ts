@@ -73,8 +73,8 @@ function countingProblems(file: string, text: string): string[] {
 
 // The PL1-UI6 fixture, verbatim.
 const MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 0, cities: 0 } },
-  { id: 9, displayName: 'ZQPL1 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 1, cities: 0 } },
+  { id: 4, displayName: 'ZQPL1 Alice', pinColor: 'blue', counts: { countries: 2, states: 1, parks: 0, territories: 0, cities: 0 } },
+  { id: 9, displayName: 'ZQPL1 Bob', pinColor: 'orange', counts: { countries: 1, states: 0, parks: 1, territories: 0, cities: 0 } },
 ];
 const VISITS: PlaceVisit[] = [
   { memberId: 4, kind: 'country', code: 'FR', year: 2001 },
@@ -97,17 +97,20 @@ const BEFORE: Record<string, string> = {
   // World re-pinned again for PL3a (2026-12-26): nine new country outlines; PL3-W1 strips exactly those
   // nine elements and still matches the tree before PL3.
   // World null and US null re-pinned 2026-12-29: one split glyph per place replaced the teardrop per member.
-  'world null': '0cff348a62472b1f9fd9e00906100b1d9ae9a508fea73181bd49304d720be227',
+  // World null and 9 re-pinned 2026-12-30 for PL5: 35 territory outline elements, the new path data (Norway without
+  // Svalbard and Jan Mayen, the carved and keyed territories out of otherLand) and the territory count in the World map's
+  // accessible name. PL3-W1 strips exactly those and still matches its HEAD hashes.
+  'world null': 'c9254c072784095ac9b03784c706f6b11c58e39d52d49273ff8796928d4f2fa9',
   // World null and 9 re-pinned 2026-12-28: French Guiana left France's outline for otherLand (EXTENT_EXCLUDE).
   // Re-pinned 2026-12-26: a focused map draws no filled country/state pin (its fill marks them).
-  'world 9': '4651fb40b0d6c1ef499c44c227a69ba3b3b7eef25eeda514cc4ba8170e4385a9',
+  'world 9': '45f4a15a06e0a5e45b437a0078559a120fd913a4490d90fd357666297e8d9aeb',
   'us null': '3e56b27de05d66e2d6f64ab0f281b7c88e30f3b103eeadd7c7ca06568c5f8cb0',
   'us 9': 'd85bca28c15a08bb6819a0437e25e1c6629185714eb7bbfc67fffdcca03e2383',
 };
 
 const PL2_MEMBERS: PlaceMember[] = [
-  { id: 4, displayName: 'ZQPL2 Alice', pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0, cities: 0 } },
-  { id: 9, displayName: 'ZQPL2 Bob', pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, cities: 0 } },
+  { id: 4, displayName: 'ZQPL2 Alice', pinColor: 'blue', counts: { countries: 1, states: 0, parks: 0, territories: 0, cities: 0 } },
+  { id: 9, displayName: 'ZQPL2 Bob', pinColor: 'orange', counts: { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 } },
 ];
 /**
  * The travel facts equivalent to a set of plans (TV1d): one `planned` fact per plan member and place,

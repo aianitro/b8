@@ -7,7 +7,7 @@ import { mapUs } from './mapUs';
 import { outlineTips } from './outlineTips';
 import { travelVisits } from '@/lib/travel/travelMap';
 
-const counts = { countries: 0, states: 0, parks: 0, cities: 0 };
+const counts = { countries: 0, states: 0, parks: 0, territories: 0, cities: 0 };
 const MEMBERS: PlaceMember[] = [
   { id: 4, displayName: 'ZQ Alice', pinColor: 'blue', counts },
   { id: 9, displayName: 'ZQ Bob', pinColor: 'orange', counts },

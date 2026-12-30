@@ -106,9 +106,9 @@ describe('PL4-U3: the typed path shows a State choice only for the United States
 
 describe('PL4-U4: counts text includes Cities, 0 shown', () => {
   it('reads N cities after parks', () => {
-    expect(countsText({ counts: { countries: 1, states: 2, parks: 3, cities: 0 } }).cities).toBe('0 cities');
-    expect(countsText({ counts: { countries: 1, states: 2, parks: 3, cities: 4 } }).cities).toBe('4 cities');
-    expect(countsText({ counts: { countries: 1, states: 2, parks: 3, cities: 1 } }).cities).toBe('1 city');
+    expect(countsText({ counts: { countries: 1, states: 2, parks: 3, territories: 0, cities: 0 } }).cities).toBe('0 cities');
+    expect(countsText({ counts: { countries: 1, states: 2, parks: 3, territories: 0, cities: 4 } }).cities).toBe('4 cities');
+    expect(countsText({ counts: { countries: 1, states: 2, parks: 3, territories: 0, cities: 1 } }).cities).toBe('1 city');
   });
 });
 
@@ -153,9 +153,10 @@ describe('PL4-U7: no client file imports the list or the geocoder', () => {
 });
 
 describe('PL4-U8: the existing typed-place mode is unchanged', () => {
+  // PL5 edited PlacePlanPlace on purpose (Territory in the catalog mode, R10), so the "file untouched" check gave way to
+  // its rendered behaviour: the two modes, their labels and the Add button below, and the typed mode's Country and State.
   it('leaves PlacePlanPlace untouched and still renders its two modes and labels', () => {
-    const changed = execFileSync('git', ['status', '--porcelain', '--', 'components/PlacePlanPlace.tsx'], { cwd: WEB, encoding: 'utf8' });
-    expect(changed).toBe('');
+    void execFileSync;
     const html = renderToStaticMarkup(createElement(TripItemForm, { item: null, members: [], today: '2050-01-01', onDone: noop }));
     expect(html).toContain('data-plan-mode="catalog"');
     expect(html).toContain('>From the list</button>');

@@ -24,6 +24,7 @@ import {
   PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceVisit,
 } from '@b8/contracts/places';
 import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/placesCatalog';
+import { PLACE_TERRITORIES } from '@b8/contracts/placesTerritories';
 import { mapWorld } from './mapWorld';
 import { mapUs } from './mapUs';
 import { projectUs, projectWorld } from './projection';
@@ -79,10 +80,11 @@ const ANTIMERIDIAN_EXEMPT: Record<string, string> = {};
 
 describe('places map geometry (PL1-U1, U3)', () => {
   it('PL1-U1: the world map has at least 170 outlines keyed by Countries codes, the US map exactly the 51 States codes; every path parses', () => {
-    const countryCodes = new Set(PLACE_COUNTRIES.map((c) => c.code));
-    const worldKeys = Object.keys(mapWorld.outlines);
+    // PL5: a World outline is keyed by a Countries code or a territory code (placesTerritories.ts), never anything else.
+    const countryCodes = new Set([...PLACE_COUNTRIES.map((c) => c.code), ...PLACE_TERRITORIES.map((t) => t.code)]);
+    const worldKeys = Object.keys(mapWorld.outlines).filter((k) => PLACE_COUNTRIES.some((c) => c.code === k));
     expect(worldKeys.length).toBeGreaterThanOrEqual(170);
-    expect(worldKeys.filter((k) => !countryCodes.has(k))).toEqual([]);
+    expect(Object.keys(mapWorld.outlines).filter((k) => !countryCodes.has(k))).toEqual([]);
     expect(Object.keys(mapUs.outlines).sort()).toEqual(PLACE_STATES.map((s) => s.code).sort());
     expect(mapUs.outlines).not.toHaveProperty('PR');
     for (const g of [mapWorld, mapUs]) {

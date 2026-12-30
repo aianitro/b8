@@ -381,3 +381,67 @@ describe('PL4-G20: the global fetch is read at call time', () => {
     expect(await geocodeCity(IL, 'Zqtown', { timer: never })).toEqual({ outcome: 'transient', failure: 'network' });
   });
 });
+
+// ─── PL5-G1 to PL5-G3 (plan/tasks/PL5-travel-territories/SPEC.md R11): a territory parent ───────────────────────────────
+
+const PF: CityParent = { parentKind: 'territory', code: 'PF' };
+const MONTSERRAT: CityParent = { parentKind: 'territory', code: 'MS' };
+/** A result inside French Polynesia for a fabricated town; `address` changes any part of the address. */
+const inPolynesia = (address: Record<string, unknown> = {}) => result({ lat: '-17.5401', lon: '-149.5701' }, {
+  state: undefined, 'ISO3166-2-lvl4': undefined, country: 'French Polynesia', country_code: 'pf', ...address,
+});
+
+describe('PL5-G1: the query keys for a territory parent', () => {
+  it('sends countrycodes as the territory code in lower case and no state key', () => {
+    const url = new URL(geocodeRequestUrl(PF, 'Zqtown'));
+    expect([...url.searchParams.keys()].sort()).toEqual(['accept-language', 'addressdetails', 'city', 'countrycodes', 'format', 'limit']);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      format: 'jsonv2', addressdetails: '1', limit: '5', 'accept-language': 'en', countrycodes: 'pf', city: 'Zqtown',
+    });
+  });
+  it('Montserrat is ms, never Mississippi: no state key, the territory code', () => {
+    const url = new URL(geocodeRequestUrl(MONTSERRAT, 'Zqville'));
+    expect(url.searchParams.get('countrycodes')).toBe('ms');
+    expect(url.searchParams.has('state')).toBe(false);
+  });
+  it('Kosovo is asked as xk', () => {
+    expect(new URL(geocodeRequestUrl({ parentKind: 'territory', code: 'XK' }, 'Zqtown')).searchParams.get('countrycodes')).toBe('xk');
+  });
+  it('one stubbed request carries exactly those keys', async () => {
+    const f = stub(() => json([inPolynesia()]));
+    const out = await geocodeCity(PF, 'Zqtown', { fetch: f, timer: never });
+    expect(f.calls).toHaveLength(1);
+    expect(new URL(f.calls[0].url).searchParams.has('state')).toBe(false);
+    expect(out).toMatchObject({ outcome: 'found' });
+  });
+});
+
+describe('PL5-G2: a result is accepted only when its country_code is the territory code', () => {
+  it('accepts pf for French Polynesia', () => {
+    expect(acceptGeocodeResult(inPolynesia(), PF, 'Zqtown')).toEqual({ lat: -17.5401, lon: -149.5701 });
+  });
+  it('refuses the sovereign (fr) and the United States (us)', () => {
+    expect(acceptGeocodeResult(inPolynesia({ country_code: 'fr', country: 'France' }), PF, 'Zqtown')).toBeNull();
+    expect(acceptGeocodeResult(result(), PF, 'Zqtown')).toBeNull();
+  });
+  it('a Puerto Rico parent refuses a us answer and accepts pr', () => {
+    const PR: CityParent = { parentKind: 'territory', code: 'PR' };
+    expect(acceptGeocodeResult(result(), PR, 'Zqtown')).toBeNull();
+    expect(acceptGeocodeResult(result({}, { country_code: 'pr', state: undefined, 'ISO3166-2-lvl4': undefined }), PR, 'Zqtown')).not.toBeNull();
+  });
+});
+
+describe('PL5-G3: the cache key carries the parent kind territory', () => {
+  it('writes and reads under (territory, PF, name), never under a country or state of the same code', async () => {
+    const cache = memoryCache();
+    const { gate } = fakeGate();
+    const f = stub(() => json([inPolynesia()]));
+    const [first] = await lookupUnlistedCities([{ ...PF, name: 'Zqtown' }], { cache, gate, fetch: f, timer: never });
+    expect(first).toEqual({ source: 'geocoded', lat: -17.5401, lon: -149.5701 });
+    expect([...cache.rows.keys()]).toEqual(['territory PF zqtown']);
+    expect(await cache.read({ parentKind: 'state', code: 'PF' }, 'Zqtown')).toBeNull();
+    // A second lookup is answered from the cache: no further request.
+    await lookupUnlistedCities([{ ...PF, name: 'ZQTOWN' }], { cache, gate, fetch: f, timer: never });
+    expect(f.calls).toHaveLength(1);
+  });
+});

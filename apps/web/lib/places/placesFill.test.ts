@@ -185,16 +185,16 @@ describe('places fill (PL1a-U1 to U8)', () => {
 
   it('PL1a-U8: the Everyone label is PL1\'s byte for byte; the focused label names the member and gives only their counts', () => {
     const members: PlaceMember[] = [
-      { id: 4, displayName: 'ZQPL1A Alice', pinColor: 'blue', counts: { countries: 1, states: 0, parks: 2, cities: 0 } },
-      { id: 9, displayName: 'ZQPL1A Bob', pinColor: 'orange', counts: { countries: 2, states: 1, parks: 0, cities: 0 } },
+      { id: 4, displayName: 'ZQPL1A Alice', pinColor: 'blue', counts: { countries: 1, states: 0, parks: 2, territories: 0, cities: 0 } },
+      { id: 9, displayName: 'ZQPL1A Bob', pinColor: 'orange', counts: { countries: 2, states: 1, parks: 0, territories: 0, cities: 0 } },
     ];
-    const worldHead = 'World map of countries visited. ZQPL1A Alice: 1 of 195 countries. ZQPL1A Bob: 2 of 195 countries.';
+    const worldHead = 'World map of countries visited. ZQPL1A Alice: 1 of 195 countries, 0 of 46 territories. ZQPL1A Bob: 2 of 195 countries, 0 of 46 territories.';
     const usHead = 'US map of states and national parks visited. ZQPL1A Alice: 0 of 51 states, 2 of 63 parks. ZQPL1A Bob: 1 of 51 states, 0 of 63 parks.';
     expect(mapLabel('world', members)).toBe(worldHead);
     expect(mapLabel('us', members)).toBe(usHead);
     expect(focusMapLabel('world', members, null)).toBe(worldHead);
     expect(focusMapLabel('us', members, 77)).toBe(usHead);
-    expect(focusMapLabel('world', members, 9)).toBe('World map of countries visited. Focused on ZQPL1A Bob. ZQPL1A Bob: 2 of 195 countries.');
+    expect(focusMapLabel('world', members, 9)).toBe('World map of countries visited. Focused on ZQPL1A Bob. ZQPL1A Bob: 2 of 195 countries, 0 of 46 territories.');
     expect(focusMapLabel('us', members, 9)).toBe('US map of states and national parks visited. Focused on ZQPL1A Bob. ZQPL1A Bob: 1 of 51 states, 0 of 63 parks.');
   });
 });

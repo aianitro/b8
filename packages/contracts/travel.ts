@@ -22,8 +22,8 @@
 // counted as a second place. A place whose code is not in the catalog (an orphan) yields no fact and no count. Each fact
 // names the item and that item's period label; for a place on several items of the same status the earliest dated item
 // wins, an undated item only when no dated one exists, and its `label` is then null (never 0, never "Date unknown").
-// COUNTS are the number of distinct catalog places VISITED, per kind; a member with none has 0, 0, 0 (a real count, never
-// absent). There is no "first-visit year" any more: the label is the item's own period.
+// COUNTS are the number of distinct catalog places VISITED, per kind; a member with none has 0 in every key (a real count,
+// never absent). There is no "first-visit year" any more: the label is the item's own period.
 //
 // CITIES (PL4, plan/tasks/PL4-travel-cities/SPEC.md R14, stated once). A city (travelCities.ts) is a name inside a catalog
 // country or US state. For each member, each city identity (`cityIdentity`) and each status, a RESOLVED city (it has
@@ -37,7 +37,13 @@
 // place ("Kyoto" inside a country, TV1a) is not a city: it is not in `cityFacts` and not in `counts.cities`.
 // `GET /travel/map` still takes no parameter; the person filter, the year and the tab are the page's.
 //
-// ORDER. `members` ascend by id. `facts` are ordered by member id, then kind (country, state, park), then code in byte
+// TERRITORIES (PL5, plan/tasks/PL5-travel-territories/SPEC.md R2, R13). A territory (placesTerritories.ts) is a catalog place of
+// its own kind, `territory`: it yields a regular fact like a country, and `counts.territories` is the number of distinct
+// territory codes VISITED, a real 0 when none; it is never part of `counts.countries`. A city whose parent is a territory is
+// treated exactly as a city in a country (its parent fact is `pinless` under the same rule, the city counts in `counts.cities`).
+// A territory code outside the catalog yields nothing. The US map view ignores territory facts (the page's rule, not this file's).
+//
+// ORDER. `members` ascend by id. `facts` are ordered by member id, then kind (country, state, park, territory), then code in byte
 // order, then status (visited before planned). `cityFacts` are ordered by member id, then `compareTripCities` of (parent kind,
 // parent code, name), then status (visited before planned).
 //
@@ -361,11 +367,12 @@ export function deriveTravelMap(input: {
   cityFacts.sort(compareCityFacts);
 
   const outMembers: TravelMapMember[] = members.map((m) => {
-    const counts = { countries: 0, states: 0, parks: 0, cities: visitedCities.get(m.id)?.size ?? 0 };
+    const counts = { countries: 0, states: 0, parks: 0, territories: 0, cities: visitedCities.get(m.id)?.size ?? 0 };
     for (const f of facts) {
       if (f.memberId !== m.id || f.status !== 'visited') continue;
       if (f.kind === 'country') counts.countries += 1;
       else if (f.kind === 'state') counts.states += 1;
+      else if (f.kind === 'territory') counts.territories += 1;
       else counts.parks += 1;
     }
     return { id: m.id, pinColor: m.pinColor, counts };
