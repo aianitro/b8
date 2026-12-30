@@ -4,9 +4,8 @@
 //
 // Every outline of the view gets a tip, visited or not, so the name alone answers "what is this?". The lines come from
 // every shown visit of the view's region kind, not only the pinned ones: in focus view a filled region draws no pin
-// (PL1j) and a region supported only by a city draws none either (PL4), yet both were visited. The lines carry no
-// `itemId`: an outline tip follows the pointer and takes no pointer itself, so it holds no link (the pin tips and the
-// lists below the map do).
+// (PL1j) and a region supported only by a city draws none either (PL4), yet both were visited. Each line keeps its
+// fact's `itemId`, so the tip links it to `/travel/<id>` as a pin's tip does (owner 2026-12-29).
 
 import { placeLookup, type PlaceMapView, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
 import type { TravelMapFact } from '@b8/contracts/travel';
@@ -28,8 +27,7 @@ export function outlineTips(view: PlaceMapView, geo: PlaceMapGeometry, members: 
   const byRow = travelPinTips(layoutPlanPins(geo, visitsOfKind(shown, kind), hollow), members, facts);
   const out: Record<string, PinTip> = {};
   for (const code of Object.keys(geo.outlines)) {
-    const lines = (byRow[`${kind}-${code}`]?.lines ?? []).map(({ itemId: _drop, ...line }) => line);
-    out[outlineTipKey(code)] = { place: placeLookup(kind, code)?.name ?? code, lines };
+    out[outlineTipKey(code)] = { place: placeLookup(kind, code)?.name ?? code, lines: byRow[`${kind}-${code}`]?.lines ?? [] };
   }
   return out;
 }

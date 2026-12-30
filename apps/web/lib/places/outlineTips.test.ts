@@ -29,11 +29,12 @@ describe('outline tooltips', () => {
     expect(t['outline-JP'].lines).toEqual([]);
   });
 
-  it('lists who went and who plans to, with no link', () => {
+  it('lists who went and who plans to, each line linking its travel item', () => {
     const t = outlineTips('world', mapWorld, MEMBERS, shown(null), FACTS, null);
     expect(said(t, 'outline-FR')).toEqual(['ZQ Alice: Visited 2001']);
     expect(t['outline-DE'].lines.map((l) => l.planned)).toEqual([true]);
-    expect(Object.values(t).flatMap((x) => x.lines).some((l) => 'itemId' in l)).toBe(false);
+    expect(t['outline-FR'].lines.map((l) => l.itemId)).toEqual([5]);
+    expect(t['outline-DE'].lines.map((l) => l.itemId)).toEqual([1]);
   });
 
   it('keeps a focused member\'s filled region in its tip though it draws no pin', () => {

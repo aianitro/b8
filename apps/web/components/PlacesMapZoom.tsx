@@ -33,9 +33,10 @@
 // tip, so it can cross the gap from pin to tip; a press on the tip never counts as "tapping elsewhere".
 //
 // OUTLINE TIPS (owner 2026-12-29). Off any pin, hovering a country (World) or a state (US) shows its tip,
-// keyed `outline-<code>` from the outline's `data-outline`, just above the pointer and following it; a tap
-// with no pin in reach shows it above the tap. It takes no pointer and holds no link, so it never blocks
-// the map. A pin's tip outranks it: while one is shown (or lingering for the pointer) no outline tip opens.
+// keyed `outline-<code>` from the outline's `data-outline`, just above the point where the pointer met it;
+// a tap with no pin in reach shows it above the tap. Its lines link their travel items like a pin's, so it
+// stays where it opened and leaves as a pin's does: moving off the region waits `HIDE_DELAY`, cancelled on
+// the tip, and only then can the next region's tip open. Moving onto a pin switches to the pin's tip at once.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -48,7 +49,6 @@ const TAP_REACH = 24;
 const TIP_GAP = 6;
 const HIDE_DELAY = 300;
 const OUTLINE = 'outline-';
-const POINT_GAP = 14;
 /**
  * A drawn pin: a place's one split glyph (or its hidden per-member markers), or, since PL4, a city's
  * diamond, whose row is keyed and tipped like any other.
@@ -67,7 +67,6 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
   const shownKey = useRef<string | null>(null);
   /** Where an outline tip points, in the wrapper box's pixels. */
   const point = useRef({ x: 0, y: 0 });
-  const isOutline = tipKey !== null && tipKey.startsWith(OUTLINE);
   useLayoutEffect(() => { shownKey.current = tipKey; }, [tipKey]);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keepTip = useCallback(() => {
@@ -128,9 +127,9 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
     if (!el || !box.current) return;
     const w = box.current.getBoundingClientRect().width;
     const { x, y } = point.current;
-    const above = y - POINT_GAP - el.offsetHeight;
+    const above = y - TIP_GAP - el.offsetHeight;
     el.style.left = `${clamp(x - el.offsetWidth / 2, 0, Math.max(0, w - el.offsetWidth))}px`;
-    el.style.top = `${above >= 0 ? above : y + POINT_GAP}px`;
+    el.style.top = `${above >= 0 ? above : y + TIP_GAP}px`;
   }, []);
 
   // Above the row's pins, or below when there is no room, kept within the map's width.
@@ -178,15 +177,12 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
       // tip lingers briefly so the pointer can reach it.
       if (target.closest(PIN) && key !== null) { keepTip(); setTipKey(key); return; }
       const shown = shownKey.current;
-      if (shown === null || shown.startsWith(OUTLINE)) {
-        const next = outlineKey(target);
-        keepTip();
-        setPoint(e);
-        if (next === shown) placeAtPoint();
-        else setTipKey(next);
+      const region = outlineKey(target);
+      if (shown === null) {
+        if (region !== null) { setPoint(e); setTipKey(region); }
         return;
       }
-      if (key === shown) keepTip();
+      if (key === shown || region === shown) keepTip();
       else if (hideTimer.current === null) hideTipSoon();
     };
     let mouse = true;
@@ -208,7 +204,6 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
       setTipKey(next);
     };
     const onLeave = (e: PointerEvent) => {
-      if (e.pointerType === 'mouse' && shownKey.current?.startsWith(OUTLINE)) { keepTip(); setTipKey(null); return; }
       if (e.pointerType === 'mouse' && !tipBox.current?.contains(e.relatedTarget as Node | null)) hideTipSoon();
     };
     const onAnyDown = (e: PointerEvent) => {
@@ -336,7 +331,7 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
         <div ref={tipBox} data-pin-tip={tipKey}
           onPointerEnter={(e) => { if (e.pointerType === 'mouse') keepTip(); }}
           onPointerLeave={(e) => { if (e.pointerType === 'mouse') hideTipSoon(); }}
-          className={`${isOutline ? 'pointer-events-none ' : ''}absolute left-0 top-0 z-20 w-max max-w-[min(16rem,100%)] rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600 shadow-md`}>
+          className="absolute left-0 top-0 z-20 w-max max-w-[min(16rem,100%)] rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600 shadow-md">
           <p className="font-medium text-gray-900">{tip.place}</p>
           {tip.lines.map((l) => {
             const body = (
