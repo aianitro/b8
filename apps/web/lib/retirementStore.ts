@@ -1,0 +1,203 @@
+// Retirement projection (RT1) — THE STORE. Every read and write of the two retirement tables
+// (migrations/1795100000000_retirement_projection.sql) goes through this file: the household's one settings row, the set
+// of linked accounts, the accounts the picker may offer, and each linked account's latest balance reading. The page and
+// the route both call `loadRetirement`, so they cannot disagree about which accounts count or which reading is current.
+//
+// ─── "LATEST" IS THE SHARED REDUCER, NEVER A QUERY SHAPE ──────────────────────────────────────
+//
+// `account_valuations` is append-only. The current reading of an account is a DERIVED read: every reading of every linked
+// account is fetched with no ordering at all and reduced by `latestValuationByAccount` (lib/domain/valuation.ts), the one
+// newest-wins reducer the dashboard, net worth and properties already use. Nothing here sorts, limits or picks a first
+// row, so a back-dated reading entered later (a higher id, a later arrival) can never pose as current, and there is no
+// second reducer to drift from the first. Every source counts (manual, Plaid, derived): filtering on one would miss the
+// others.
+//
+// The reducer is run twice over the same rows. Once with each reading's value in integer cents, which is the value. Once
+// with each reading's instant in milliseconds, which is, by the reducer's own definition, the instant of the winning
+// reading; its calendar day is then looked up among the rows with exactly that instant. Both answers therefore describe
+// the same reading without this file ever choosing one.
+//
+// A ledger-mode account's running balance (its yearly starting balance plus its transactions) is NOT a reading and is never
+// read here: a linked account with no valuation row reports `null`, which the page shows as "—".
+//
+// ─── MONEY ────────────────────────────────────────────────────────────────────────────────────
+//
+// A reading arrives as Postgres's own text for the NUMERIC(14,2) value and becomes integer cents by an exact decimal
+// parse (`numericToCents`), per account, before anything adds it; the starting value is then a sum of integers.
+//
+// ─── WHICH ACCOUNTS ───────────────────────────────────────────────────────────────────────────
+//
+// The picker offers, and the save accepts, an account of type `investment` that is not a liability and whose subtype is a
+// retirement subtype (`isRetirementSubtype`, owner decision A0-1: a brokerage, a stock plan or an account with no subtype
+// is not retirement money). SQL applies the type and the liability flag; the subtype list has one home, the contract, so it
+// is applied in JS. The check is made at WRITE time only (see the migration header): an account linked while eligible
+// stays linked, and its reading still counts, if its subtype changes later.
+//
+// ─── THE SAVE IS ONE TRANSACTION ──────────────────────────────────────────────────────────────
+//
+// Upsert the settings row, delete the old links, insert the new set: in that order, in one transaction, after every rule
+// has been checked inside it. The settings row is never deleted (its ON DELETE CASCADE would take the links with it), and a
+// refused or failed save rolls back, leaving the previous settings and links exactly as they were.
+//
+// ─── NO CLOCK BUT THE DATABASE'S ──────────────────────────────────────────────────────────────
+//
+// "Birth is not after today" is judged against CURRENT_DATE read inside the saving transaction. No JS clock is read.
+//
+// ─── NO LEDGER DATA ───────────────────────────────────────────────────────────────────────────
+//
+// The two retirement tables, `accounts` (id, name, type, subtype, the liability flag) and `account_valuations`. No
+// `transactions` row, category or gift is read, so the page and the route are numeric-only surfaces.
+
+import db from './db';
+import { latestValuationByAccount } from './domain/valuation';
+import { numericToCents } from './domain/retirementProjection';
+import {
+  isRetirementSubtype,
+  type RetirementAccountChoice,
+  type RetirementReading,
+  type RetirementSettings,
+  type RetirementSettingsRequest,
+  type RetirementSettingsResponse,
+} from '@b8/contracts/retirement';
+
+type Queryable = { query: typeof db.query };
+
+/** Why a save was refused. The route turns each into a fixed sentence that echoes nothing of the input. */
+export type RetirementSaveRefusal = 'BIRTH_AFTER_TODAY' | 'ACCOUNT_NOT_ELIGIBLE';
+
+export type RetirementSaveResult = { ok: true; value: RetirementSettingsResponse } | { ok: false; refusal: RetirementSaveRefusal };
+
+/** A refusal carried out of the transaction so it rolls back and the route still answers 400. */
+class Refusal extends Error {
+  constructor(readonly refusal: RetirementSaveRefusal) { super('refused'); }
+}
+
+async function inTransaction<T>(begin: string, work: (q: Queryable) => Promise<T>): Promise<T> {
+  const client = await db.connect();
+  try {
+    await client.query(begin);
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** The database's date as 'YYYY-MM-DD'. The page and the save both read "today" here, never from a JS clock. */
+export async function databaseToday(q: Queryable = db): Promise<string> {
+  return (await q.query<{ d: string }>(`SELECT CURRENT_DATE::text AS d`)).rows[0].d;
+}
+
+/** The accounts the picker may offer, by name. */
+async function eligibleAccounts(q: Queryable): Promise<RetirementAccountChoice[]> {
+  const rows = (
+    await q.query<{ id: string; name: string; type: string; subtype: string | null }>(
+      `SELECT id, name, type, subtype FROM accounts
+        WHERE type = 'investment' AND NOT is_liability
+        ORDER BY name, id`
+    )
+  ).rows;
+  return rows.filter((r) => isRetirementSubtype(r.subtype)).map((r) => ({ id: r.id, name: r.name, type: r.type, subtype: r.subtype }));
+}
+
+/** The latest reading of every linked account, null where an account has none (see the header). */
+async function linkedReadings(q: Queryable, accountIds: readonly string[]): Promise<RetirementReading[]> {
+  if (accountIds.length === 0) return [];
+  const rows = (
+    await q.query<{ account_id: string; value: string; valued_at: Date; valued_on: string }>(
+      `SELECT account_id, value::text AS value, valued_at, (valued_at::date)::text AS valued_on
+         FROM account_valuations
+        WHERE account_id IN (SELECT account_id FROM retirement_accounts)`
+    )
+  ).rows;
+  const usable = rows.flatMap((r) => {
+    const valueCents = numericToCents(r.value);
+    return valueCents === null ? [] : [{ ...r, valueCents }];
+  });
+  const valueOf = latestValuationByAccount(usable.map((r) => ({ accountId: r.account_id, value: r.valueCents, valuedAt: r.valued_at })));
+  const instantOf = latestValuationByAccount(usable.map((r) => ({ accountId: r.account_id, value: r.valued_at.getTime(), valuedAt: r.valued_at })));
+  return accountIds.map((accountId) => {
+    const valueCents = valueOf.get(accountId);
+    const instant = instantOf.get(accountId);
+    if (valueCents === undefined || instant === undefined) return { accountId, valueCents: null, valuedAt: null };
+    const day = usable.find((r) => r.account_id === accountId && r.valued_at.getTime() === instant)!.valued_on;
+    return { accountId, valueCents, valuedAt: day };
+  });
+}
+
+async function readAll(q: Queryable): Promise<RetirementSettingsResponse> {
+  const settingsRow = (
+    await q.query<{ birth_year: number; birth_month: number; retirement_age: number; withdrawal_age: number; growth_bp: number }>(
+      `SELECT birth_year, birth_month, retirement_age, withdrawal_age, growth_bp FROM retirement_settings`
+    )
+  ).rows[0];
+  const accounts = await eligibleAccounts(q);
+  if (settingsRow === undefined) return { settings: null, accounts, readings: [] };
+  const accountIds = (await q.query<{ account_id: string }>(`SELECT account_id FROM retirement_accounts ORDER BY account_id`)).rows.map(
+    (r) => r.account_id
+  );
+  const settings: RetirementSettings = {
+    birthYear: Number(settingsRow.birth_year),
+    birthMonth: Number(settingsRow.birth_month),
+    retirementAge: Number(settingsRow.retirement_age),
+    withdrawalAge: Number(settingsRow.withdrawal_age),
+    growthBp: Number(settingsRow.growth_bp),
+    accountIds,
+  };
+  return { settings, accounts, readings: await linkedReadings(q, accountIds) };
+}
+
+/** `GET /retirement` and the page: the settings (or null), the eligible accounts and each linked account's reading. */
+export async function loadRetirement(): Promise<RetirementSettingsResponse> {
+  return inTransaction('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', readAll);
+}
+
+/**
+ * `PUT /retirement`: replaces the settings and the link set, or refuses with nothing written. The body has already passed
+ * the contract schema (bounds, distinct ids, age order); the two rules that need the database are judged here, inside the
+ * transaction that writes.
+ */
+export async function saveRetirement(body: RetirementSettingsRequest): Promise<RetirementSaveResult> {
+  try {
+    const value = await inTransaction('BEGIN', async (q) => {
+      const [todayYear, todayMonth] = (await databaseToday(q)).split('-').map(Number);
+      if (body.birthYear * 12 + body.birthMonth > todayYear * 12 + todayMonth) throw new Refusal('BIRTH_AFTER_TODAY');
+
+      if (body.accountIds.length > 0) {
+        // FOR KEY SHARE holds each account until commit, so one cannot be deleted between this check and the link insert.
+        const found = (
+          await q.query<{ id: string; subtype: string | null }>(
+            `SELECT id, subtype FROM accounts
+              WHERE id = ANY($1::text[]) AND type = 'investment' AND NOT is_liability
+              FOR KEY SHARE`,
+            [body.accountIds]
+          )
+        ).rows.filter((r) => isRetirementSubtype(r.subtype));
+        if (found.length !== body.accountIds.length) throw new Refusal('ACCOUNT_NOT_ELIGIBLE');
+      }
+
+      await q.query(
+        `INSERT INTO retirement_settings (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp)
+         VALUES (TRUE, $1, $2, $3, $4, $5)
+         ON CONFLICT (singleton) DO UPDATE SET
+           birth_year = EXCLUDED.birth_year, birth_month = EXCLUDED.birth_month,
+           retirement_age = EXCLUDED.retirement_age, withdrawal_age = EXCLUDED.withdrawal_age,
+           growth_bp = EXCLUDED.growth_bp`,
+        [body.birthYear, body.birthMonth, body.retirementAge, body.withdrawalAge, body.growthBp]
+      );
+      await q.query(`DELETE FROM retirement_accounts`);
+      if (body.accountIds.length > 0) {
+        await q.query(`INSERT INTO retirement_accounts (account_id) SELECT unnest($1::text[])`, [body.accountIds]);
+      }
+      return readAll(q);
+    });
+    return { ok: true, value };
+  } catch (err) {
+    if (err instanceof Refusal) return { ok: false, refusal: err.refusal };
+    throw err;
+  }
+}

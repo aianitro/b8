@@ -76,6 +76,9 @@ export * from './placePlans';
 // FW1. Fare watching for planned visits: per-route request/response surface plus pure planner, cadence, parser and
 // deal functions, like placePlans: not in CONTRACT_SCHEMAS.
 export * from './fares';
+// RT1. Retirement projection settings: per-route request/response surface plus the percent parser, like fares: not in
+// CONTRACT_SCHEMAS.
+export * from './retirement';
 // TV1a. The travel item's derived rules and the map: per-route response surface plus pure functions, like placePlans: not in
 // CONTRACT_SCHEMAS.
 export * from './travel';

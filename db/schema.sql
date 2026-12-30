@@ -3114,3 +3114,39 @@ CREATE TABLE trip_members (
 
 -- Serves the member-deletion cascade and the per-member map derivation.
 CREATE INDEX trip_members_member_idx ON trip_members (member_id);
+
+-- Retirement projection (RT1, migration 1795100000000). The household's projection inputs: a singleton, as fare_settings. No
+-- row means "not set" and the page shows its empty state. Stores NO money and NO derived value: growth_bp is a rate in whole
+-- basis points (700 = 7.00 percent), and the starting value is always a derived read of the latest account_valuations reading
+-- of each linked account through the shared reducer. Birth is month granularity (the day is not stored). The contract's
+-- defaults (ages 60 and 65, 700 basis points) are not column defaults: a row exists only once the household has saved.
+-- "Birth not after today" reads CURRENT_DATE and is the route's rule, not a CHECK.
+CREATE TABLE retirement_settings (
+  singleton        BOOLEAN PRIMARY KEY DEFAULT TRUE
+                     CONSTRAINT retirement_settings_singleton_check CHECK (singleton),
+  birth_year       INTEGER NOT NULL
+                     CONSTRAINT retirement_settings_birth_year_range CHECK (birth_year BETWEEN 1900 AND 2200),
+  birth_month      INTEGER NOT NULL
+                     CONSTRAINT retirement_settings_birth_month_range CHECK (birth_month BETWEEN 1 AND 12),
+  retirement_age   INTEGER NOT NULL
+                     CONSTRAINT retirement_settings_retirement_age_range CHECK (retirement_age BETWEEN 18 AND 100),
+  withdrawal_age   INTEGER NOT NULL
+                     CONSTRAINT retirement_settings_withdrawal_age_range CHECK (withdrawal_age BETWEEN 18 AND 100),
+  growth_bp        INTEGER NOT NULL
+                     CONSTRAINT retirement_settings_growth_bp_range CHECK (growth_bp BETWEEN 0 AND 2500),
+  -- Equal ages are allowed; retiring after the first withdrawal is not.
+  CONSTRAINT retirement_settings_age_order CHECK (retirement_age <= withdrawal_age)
+);
+
+-- The accounts whose latest readings are summed into the starting value. The singleton column (always true) ties every link
+-- to the one settings row, so no link can exist without it and removing it removes every link. account_id is the key, so an
+-- account links once; ON UPDATE CASCADE as account_valuations (Plaid may re-key an id), ON DELETE CASCADE so a deleted account
+-- leaves no dangling link. Eligibility (investment, not a liability, retirement subtype) and the cap of 20 are checked at
+-- WRITE time by the route only: an account's type and subtype can change later, and a linked account whose subtype leaves the
+-- list stays linked and is still summed.
+CREATE TABLE retirement_accounts (
+  account_id  TEXT PRIMARY KEY REFERENCES accounts(id) ON UPDATE CASCADE ON DELETE CASCADE,
+  singleton   BOOLEAN NOT NULL DEFAULT TRUE
+                CONSTRAINT retirement_accounts_singleton_check CHECK (singleton)
+                REFERENCES retirement_settings(singleton) ON DELETE CASCADE
+);

@@ -173,6 +173,10 @@ export const ROUTES: Surface[] = [
   // Travel cities (PL4). The city search reads the generated bundled-city list only, no database row at all, and answers
   // a key, a name, a parent and a label per city: nothing here can carry a gift or a figure.
   { file: 'app/api/v1/travel/cities/search/route.ts', classes: ['no-transaction-data'] },
+  // Retirement projection (RT1). The household's projection inputs, the retirement accounts the picker offers and each
+  // linked account's latest balance reading: accounts and their valuations, never a ledger row, so the figures are the
+  // same for every viewer and nothing here can carry a gift.
+  { file: 'app/api/v1/retirement/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/rollup/route.ts', classes: ['numeric-only'] },
   { file: 'app/api/v1/trips/[id]/route.ts', classes: ['text-bearing'], scenario: 'X1' },
@@ -207,6 +211,8 @@ export const PAGES: Surface[] = [
   { file: 'app/properties/[id]/page.tsx', classes: ['text-bearing'], scenario: 'H2' },
   { file: 'app/properties/page.tsx', classes: ['numeric-only'] },
   { file: 'app/receipts/page.tsx', classes: ['text-bearing'], scenario: 'H2' },
+  // Retirement projection (RT1): account balance readings projected by age; no ledger row is read.
+  { file: 'app/retirement/page.tsx', classes: ['numeric-only'] },
   { file: 'app/rules/page.tsx', classes: ['text-bearing'], scenario: 'H6' },
   { file: 'app/sandbox/page.tsx', classes: ['numeric-only'] },
   // Since UX2 the giver's held rows carry a mark naming the recipient and the reveal date. H24 proves

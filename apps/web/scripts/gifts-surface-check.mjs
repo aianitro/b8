@@ -180,6 +180,8 @@ const PAGES = {
   'app/properties/page.tsx': { cls: 'numeric-only', url: () => '/properties' },
   'app/properties/[id]/page.tsx': { cls: 'text-bearing', url: (w) => `/properties/${w.property}` },
   'app/receipts/page.tsx': { cls: 'text-bearing', url: () => '/receipts' },
+  // RT1: the retirement projection, account valuations only (its empty state on the check's database).
+  'app/retirement/page.tsx': { cls: 'numeric-only', url: () => '/retirement' },
   'app/rules/page.tsx': { cls: 'text-bearing', url: () => '/rules' },
   'app/sandbox/page.tsx': { cls: 'numeric-only', url: () => '/sandbox' },
   'app/transactions/page.tsx': { cls: 'text-bearing', url: () => '/transactions' },

@@ -1,0 +1,278 @@
+// RT1 — the retirement route through the real handler, store and Postgres (RT1-I1 to RT1-I14,
+// plan/tasks/RT1-retirement-projection/SPEC.md and GATES.md A0-1): the settings round trip, the eligible accounts (only an
+// investment account that is not a liability, with a retirement subtype), each linked account's latest reading by date
+// through the shared reducer, null where there is none (never a ledger running balance), refusals that echo nothing and
+// write nothing, an atomic replace, a linked account that goes away, and auth and scope.
+//
+// TIER 2, collected by `vitest.integration.config.mts` with the scratch-database guard. The owner signs in through the real
+// passkey path and a read-scope token is minted, as in `fares.test.ts`.
+//
+// NO JS CLOCK: valuation instants are literal timestamps, and "this month" is read from SQL where a test needs it.
+//
+// EVERYTHING IS FABRICATED: `zqrt1_` account ids, `ZQRT1` names, canary tokens and masks, round cents.
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { NextRequest } from 'next/server';
+import db from '@/lib/db';
+import { createPersonalToken } from '@/lib/authSession';
+import { RetirementSettingsResponseSchema, type RetirementSettingsResponse } from '@b8/contracts/retirement';
+import { startingValue } from '@/lib/domain/retirementProjection';
+import { bearer, bootstrapOwner, cookie, ORIGIN, resetAuth, type EnrolledUser } from '../auth/secondUserTestKit';
+import * as route from './route';
+
+const TOKEN_CANARY = 'ZQRT1TOKENCANARY';
+const PERSIST_CANARY = 'ZQRT1PERSISTCANARY';
+const MASK_CANARY = '0417';
+
+const q = (text: string, values: unknown[] = []) => db.query(text, values);
+
+type Who = EnrolledUser | { bearer: string } | null;
+const auth = (who: Who) => (who === null ? {} : 'bearer' in who ? bearer(who.bearer) : cookie(who.token));
+type Answer = { status: number; text: string; body: { success: boolean; data?: unknown; error?: { code: string; message: string } } };
+
+function req(method: string, who: Who, body?: unknown): NextRequest {
+  const headers: Record<string, string> = { host: 'localhost:3000', ...auth(who) };
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  return new NextRequest(`${ORIGIN}/api/v1/retirement`, {
+    method, headers, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  } as ConstructorParameters<typeof NextRequest>[1]);
+}
+async function read(r: Response): Promise<Answer> {
+  const text = await r.text();
+  return { status: r.status, text, body: JSON.parse(text) };
+}
+const get = async (who: Who = owner) => read(await route.GET(req('GET', who)));
+const put = async (body: unknown, who: Who = owner) => read(await route.PUT(req('PUT', who, body)));
+const data = (a: Answer) => RetirementSettingsResponseSchema.parse(a.body.data) as RetirementSettingsResponse;
+
+/** Both tables, as text, for "nothing changed" comparisons. */
+const stored = async () => ({
+  settings: (await q('SELECT row_to_json(s)::text AS r FROM retirement_settings s')).rows.map((r) => r.r),
+  links: (await q('SELECT account_id FROM retirement_accounts ORDER BY account_id')).rows.map((r) => r.account_id),
+});
+
+const SETTINGS = { birthYear: 1980, birthMonth: 6, retirementAge: 60, withdrawalAge: 65, growthBp: 700 };
+
+async function account(id: string, over: { type?: string; subtype?: string | null; liability?: boolean; mode?: string } = {}) {
+  await q(
+    `INSERT INTO accounts (id, name, type, subtype, is_liability, valuation_mode, access_token, persistent_account_id, mask, landscape)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'capital')`,
+    [id, `ZQRT1 ${id}`, over.type ?? 'investment', over.subtype === undefined ? '401k' : over.subtype, over.liability ?? false,
+      over.mode ?? 'valuation', TOKEN_CANARY, PERSIST_CANARY, MASK_CANARY]
+  );
+}
+const valuation = (accountId: string, value: string, valuedAt: string) =>
+  q(`INSERT INTO account_valuations (account_id, value, source, valued_at) VALUES ($1, $2, 'manual', $3)`, [accountId, value, valuedAt]);
+
+let owner: EnrolledUser;
+let readTok: { bearer: string };
+
+const clear = async () => {
+  await q('DELETE FROM retirement_settings'); // cascades to retirement_accounts
+  await q(`DELETE FROM transactions WHERE account_id LIKE 'zqrt1\\_%'`);
+  await q(`DELETE FROM account_balances WHERE account_id LIKE 'zqrt1\\_%'`);
+  await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt1\\_%'`);
+  await q(`DELETE FROM accounts WHERE id LIKE 'zqrt1\\_%'`);
+};
+
+beforeAll(async () => {
+  await resetAuth();
+  owner = await bootstrapOwner();
+  readTok = { bearer: (await createPersonalToken({ label: 'zqrt1 read', scope: 'read', userId: owner.userId })).token };
+});
+beforeEach(clear);
+afterEach(clear);
+afterAll(async () => {
+  await clear();
+  await resetAuth();
+});
+
+describe('retirement route (RT1-I)', () => {
+  it('RT1-I1 GET with no row answers settings null, no readings, and the eligible list', async () => {
+    await account('zqrt1_k', { subtype: '401k' });
+    const r = await get();
+    expect(r.status).toBe(200);
+    const d = data(r);
+    expect(d.settings).toBeNull();
+    expect(d.readings).toEqual([]);
+    expect(d.accounts.map((a) => a.id)).toContain('zqrt1_k');
+  });
+
+  it('RT1-I2 PUT then GET round-trips every field; a second PUT replaces (one row, links replaced)', async () => {
+    await account('zqrt1_a', { subtype: '401k' });
+    await account('zqrt1_b', { subtype: 'IRA' });
+    await account('zqrt1_c', { subtype: 'roth' });
+    const first = await put({ ...SETTINGS, accountIds: ['zqrt1_b', 'zqrt1_a'] });
+    expect(first.status).toBe(200);
+    expect(data(first).settings).toEqual({ ...SETTINGS, accountIds: ['zqrt1_a', 'zqrt1_b'] });
+    expect(data(await get()).settings).toEqual(data(first).settings);
+    const next = { birthYear: 1975, birthMonth: 2, retirementAge: 62, withdrawalAge: 67, growthBp: 735 };
+    const second = await put({ ...next, accountIds: ['zqrt1_c'] });
+    expect(second.status).toBe(200);
+    expect(data(await get()).settings).toEqual({ ...next, accountIds: ['zqrt1_c'] });
+    expect((await q('SELECT count(*)::int AS n FROM retirement_settings')).rows[0].n).toBe(1);
+    expect((await stored()).links).toEqual(['zqrt1_c']);
+  });
+
+  it('RT1-I3 the start is the LATEST reading by valued_at, not the last inserted (negative control)', async () => {
+    await account('zqrt1_a');
+    // B: the newer date, inserted FIRST (lower id). A: an older date, inserted SECOND (higher id).
+    await valuation('zqrt1_a', '2000.00', '2026-11-30T12:00:00Z');
+    await valuation('zqrt1_a', '1000.00', '2026-10-01T12:00:00Z');
+    const d = data(await put({ ...SETTINGS, accountIds: ['zqrt1_a'] }));
+    expect(d.readings).toEqual([{ accountId: 'zqrt1_a', valueCents: 200_000, valuedAt: '2026-11-30' }]);
+    expect(d.readings[0].valueCents).not.toBe(100_000); // what last-inserted-wins would give
+    expect(data(await get()).readings).toEqual(d.readings);
+  });
+
+  it('RT1-I4 two linked accounts: the start is the integer sum of each account\'s own latest reading', async () => {
+    await account('zqrt1_a');
+    await account('zqrt1_b', { subtype: 'ira' });
+    await valuation('zqrt1_a', '0.10', '2026-12-01T12:00:00Z');
+    await valuation('zqrt1_a', '999.99', '2026-01-01T12:00:00Z');
+    await valuation('zqrt1_b', '0.20', '2026-12-02T12:00:00Z');
+    await valuation('zqrt1_b', '0.20', '2026-12-02T12:00:00Z'); // a duplicate reading must not double the account
+    const d = data(await put({ ...SETTINGS, accountIds: ['zqrt1_a', 'zqrt1_b'] }));
+    expect(d.readings.map((r) => [r.accountId, r.valueCents])).toEqual([['zqrt1_a', 10], ['zqrt1_b', 20]]);
+    expect(startingValue(d.readings).startCents).toBe(30);
+  });
+
+  it('RT1-I5 a depository, a liability investment, a brokerage, a stock plan, a no-subtype investment and a missing id are each refused, store nothing and echo nothing (negative control)', async () => {
+    await account('zqrt1_ok');
+    await account('zqrt1_dep', { type: 'depository', subtype: 'checking' });
+    await account('zqrt1_liab', { liability: true });
+    await account('zqrt1_brok', { subtype: 'brokerage' });
+    await account('zqrt1_stock', { subtype: 'stock plan' });
+    await account('zqrt1_null', { subtype: null });
+    await put({ ...SETTINGS, accountIds: ['zqrt1_ok'] });
+    const before = await stored();
+    const messages = new Set<string>();
+    for (const bad of ['zqrt1_dep', 'zqrt1_liab', 'zqrt1_brok', 'zqrt1_stock', 'zqrt1_null', 'zqrt1_missing']) {
+      const r = await put({ ...SETTINGS, growthBp: 900, accountIds: ['zqrt1_ok', bad] });
+      expect(r.status, bad).toBe(400);
+      expect(r.body.error?.code).toBe('INVALID_INPUT');
+      expect(r.text).not.toContain(bad);
+      messages.add(r.body.error!.message);
+    }
+    expect(messages.size).toBe(1);
+    expect(await stored()).toEqual(before);
+  });
+
+  it('RT1-I6 a linked investment account with no reading is null, not 0; the others still sum', async () => {
+    await account('zqrt1_a');
+    await account('zqrt1_none', { subtype: 'roth' });
+    await valuation('zqrt1_a', '500.00', '2026-12-01T12:00:00Z');
+    const d = data(await put({ ...SETTINGS, accountIds: ['zqrt1_a', 'zqrt1_none'] }));
+    expect(d.readings).toEqual([
+      { accountId: 'zqrt1_a', valueCents: 50_000, valuedAt: '2026-12-01' },
+      { accountId: 'zqrt1_none', valueCents: null, valuedAt: null },
+    ]);
+    expect(startingValue(d.readings)).toEqual({ startCents: 50_000, withoutReading: 1, linked: 2 });
+  });
+
+  it('RT1-I7 a ledger-mode account with a starting balance and transactions but no valuation reads null, not its running balance', async () => {
+    await account('zqrt1_ledger', { mode: 'ledger' });
+    await q(`INSERT INTO account_balances (account_id, year, beginning_balance) VALUES ('zqrt1_ledger', 2026, 1234.00)`);
+    await q(
+      `INSERT INTO transactions (plaid_transaction_id, account_id, date, amount, name)
+       VALUES ('zqrt1-tx-1', 'zqrt1_ledger', '2026-06-01', -100.00, 'ZQRT1 deposit'),
+              ('zqrt1-tx-2', 'zqrt1_ledger', '2026-07-01', -50.00, 'ZQRT1 deposit')`
+    );
+    const d = data(await put({ ...SETTINGS, accountIds: ['zqrt1_ledger'] }));
+    expect(d.readings).toEqual([{ accountId: 'zqrt1_ledger', valueCents: null, valuedAt: null }]);
+    expect(startingValue(d.readings).startCents).toBeNull();
+  });
+
+  it('RT1-I8 retirement 66 over withdrawal 65, birth year 2999, birth month 13, rate 2501, a birth next month and junk are each 400, no row written (negative control)', async () => {
+    const thisMonth = (await q(`SELECT extract(year FROM CURRENT_DATE)::int AS y, extract(month FROM CURRENT_DATE)::int AS m`)).rows[0];
+    const nextMonth = thisMonth.m === 12 ? { birthYear: thisMonth.y + 1, birthMonth: 1 } : { birthYear: thisMonth.y, birthMonth: thisMonth.m + 1 };
+    const bodies: unknown[] = [
+      { ...SETTINGS, retirementAge: 66, withdrawalAge: 65, accountIds: [] },
+      { ...SETTINGS, birthYear: 2999, accountIds: [] },
+      { ...SETTINGS, birthMonth: 13, accountIds: [] },
+      { ...SETTINGS, growthBp: 2501, accountIds: [] },
+      { ...SETTINGS, ...nextMonth, accountIds: [] },
+      { ...SETTINGS, accountIds: [], zqrt1extra: 1 },
+      'not json',
+    ];
+    for (const body of bodies) {
+      const r = await put(body);
+      expect(r.status).toBe(400);
+      expect(r.body.error?.code).toBe('INVALID_INPUT');
+      expect(r.text).not.toMatch(/zqrt1extra|2999|2501/);
+    }
+    expect(await stored()).toEqual({ settings: [], links: [] });
+    // Born this month is age zero, which is allowed.
+    expect((await put({ ...SETTINGS, birthYear: thisMonth.y, birthMonth: thisMonth.m, accountIds: [] })).status).toBe(200);
+  });
+
+  it('RT1-I9 401 with no credential, 403 for a read-scope token on PUT, 200 for a read-scope GET', async () => {
+    expect((await get(null)).status).toBe(401);
+    expect((await put({ ...SETTINGS, accountIds: [] }, null)).status).toBe(401);
+    expect((await get(readTok)).status).toBe(200);
+    const refused = await put({ ...SETTINGS, accountIds: [] }, readTok);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.code).toBe('INSUFFICIENT_SCOPE');
+    expect(await stored()).toEqual({ settings: [], links: [] });
+  });
+
+  it('RT1-I10 the account list holds only retirement investment accounts: checking, liability, brokerage, stock plan and no-subtype are absent (negative control)', async () => {
+    await account('zqrt1_k', { subtype: '401k' });
+    await account('zqrt1_i', { subtype: 'IRA' });
+    await account('zqrt1_chk', { type: 'depository', subtype: 'checking' });
+    await account('zqrt1_liab', { liability: true });
+    await account('zqrt1_brok', { subtype: 'brokerage' });
+    await account('zqrt1_stock', { subtype: 'stock plan' });
+    await account('zqrt1_null', { subtype: null });
+    const ours = data(await get()).accounts.filter((a) => a.id.startsWith('zqrt1_'));
+    expect(ours.map((a) => a.id).sort()).toEqual(['zqrt1_i', 'zqrt1_k']);
+    for (const a of data(await get()).accounts) expect(a.type).toBe('investment');
+  });
+
+  it('RT1-I11 a PUT with zero accounts is accepted and the start is null', async () => {
+    const r = await put({ ...SETTINGS, accountIds: [] });
+    expect(r.status).toBe(200);
+    const d = data(r);
+    expect(d.settings?.accountIds).toEqual([]);
+    expect(d.readings).toEqual([]);
+    expect(startingValue(d.readings).startCents).toBeNull();
+  });
+
+  it('RT1-I12 PUT is atomic: an invalid third account leaves the previous settings and links unchanged', async () => {
+    await account('zqrt1_a');
+    await account('zqrt1_b', { subtype: 'ira' });
+    await put({ ...SETTINGS, accountIds: ['zqrt1_a'] });
+    const before = await stored();
+    const r = await put({ ...SETTINGS, birthYear: 1970, growthBp: 500, accountIds: ['zqrt1_a', 'zqrt1_b', 'zqrt1_missing'] });
+    expect(r.status).toBe(400);
+    expect(await stored()).toEqual(before);
+  });
+
+  it('RT1-I13 deleting a linked account leaves no dangling link and GET answers 200', async () => {
+    await account('zqrt1_a');
+    await account('zqrt1_b', { subtype: 'ira' });
+    await valuation('zqrt1_a', '100.00', '2026-12-01T12:00:00Z');
+    await put({ ...SETTINGS, accountIds: ['zqrt1_a', 'zqrt1_b'] });
+    // The app has no account delete that takes valuations with it, so the test removes the row directly.
+    await q(`DELETE FROM account_valuations WHERE account_id = 'zqrt1_a'`);
+    await q(`DELETE FROM accounts WHERE id = 'zqrt1_a'`);
+    expect((await stored()).links).toEqual(['zqrt1_b']);
+    const r = await get();
+    expect(r.status).toBe(200);
+    expect(data(r).settings?.accountIds).toEqual(['zqrt1_b']);
+    expect(data(r).readings).toEqual([{ accountId: 'zqrt1_b', valueCents: null, valuedAt: null }]);
+  });
+
+  it('RT1-I14 no answer carries an account number, token or persistent id; only ids, names, types, subtypes, cents and dates', async () => {
+    await account('zqrt1_a');
+    await valuation('zqrt1_a', '321.00', '2026-12-01T12:00:00Z');
+    const answers = [await put({ ...SETTINGS, accountIds: ['zqrt1_a'] }), await get(), await get(readTok)];
+    for (const a of answers) {
+      expect(a.status).toBe(200);
+      for (const canary of [TOKEN_CANARY, PERSIST_CANARY, MASK_CANARY]) expect(a.text).not.toContain(canary);
+      const d = data(a);
+      for (const c of d.accounts) expect(Object.keys(c).sort()).toEqual(['id', 'name', 'subtype', 'type']);
+      for (const r of d.readings) expect(Object.keys(r).sort()).toEqual(['accountId', 'valueCents', 'valuedAt']);
+    }
+  });
+});
