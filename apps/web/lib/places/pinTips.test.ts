@@ -52,6 +52,7 @@ describe('pin tooltips', () => {
 
   it('follows the view and the person filter', () => {
     expect(said(tips(mapUs), 'park-yose')).toEqual(['ZQ Bob: Visited 2010']);
+    expect(tips(mapUs)['park-yose'].place).toBe('Yosemite NP');
     expect(said(tips(mapWorld, 9), 'country-FR')).toEqual(['ZQ Bob: Visited']);
   });
 });

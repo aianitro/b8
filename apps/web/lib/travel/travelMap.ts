@@ -121,7 +121,10 @@ export function travelPinTips(rows: readonly PlanPinRow[], members: readonly Pla
         ...(fact ? { itemId: fact.itemId } : {}),
       });
     }
-    out[`${row.kind}-${row.code}`] = { place: placeLookup(row.kind, row.code)?.name ?? row.code, lines };
+    const name = placeLookup(row.kind, row.code)?.name;
+    // A park's tip reads "Yosemite NP" (owner 2026-12-29); the catalog keeps the bare name for lists and pickers.
+    const place = name === undefined ? row.code : row.kind === 'park' ? `${name} NP` : name;
+    out[`${row.kind}-${row.code}`] = { place, lines };
   }
   return out;
 }
