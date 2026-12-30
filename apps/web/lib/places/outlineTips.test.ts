@@ -1,0 +1,51 @@
+// What an outline's tooltip says (owner 2026-12-29). Everything here is fabricated.
+import { describe, expect, it } from 'vitest';
+import type { PlaceMember } from '@b8/contracts/places';
+import type { TravelMapFact } from '@b8/contracts/travel';
+import { mapWorld } from './mapWorld';
+import { mapUs } from './mapUs';
+import { outlineTips } from './outlineTips';
+import { travelVisits } from '@/lib/travel/travelMap';
+
+const counts = { countries: 0, states: 0, parks: 0, cities: 0 };
+const MEMBERS: PlaceMember[] = [
+  { id: 4, displayName: 'ZQ Alice', pinColor: 'blue', counts },
+  { id: 9, displayName: 'ZQ Bob', pinColor: 'orange', counts },
+];
+const FACTS: TravelMapFact[] = [
+  { memberId: 4, kind: 'country', code: 'FR', status: 'visited', itemId: 5, label: '2001' },
+  { memberId: 9, kind: 'country', code: 'DE', status: 'planned', itemId: 1, label: 'Mar 2027' },
+  { memberId: 9, kind: 'state', code: 'CA', status: 'visited', itemId: 7, label: '2010' },
+];
+const shown = (who: number | null) => travelVisits(FACTS).filter((v) => who === null || v.memberId === who);
+const said = (t: ReturnType<typeof outlineTips>, key: string) => t[key].lines.map((l) => `${l.name}: ${l.detail}`);
+
+describe('outline tooltips', () => {
+  it('gives every outline of the view a named tip, keyed apart from pin rows', () => {
+    const t = outlineTips('world', mapWorld, MEMBERS, shown(null), FACTS, null);
+    expect(Object.keys(t).length).toBe(Object.keys(mapWorld.outlines).length);
+    expect(Object.keys(t).every((k) => k.startsWith('outline-'))).toBe(true);
+    expect(t['outline-FR'].place).toBe('France');
+    expect(t['outline-JP'].lines).toEqual([]);
+  });
+
+  it('lists who went and who plans to, with no link', () => {
+    const t = outlineTips('world', mapWorld, MEMBERS, shown(null), FACTS, null);
+    expect(said(t, 'outline-FR')).toEqual(['ZQ Alice: Visited 2001']);
+    expect(t['outline-DE'].lines.map((l) => l.planned)).toEqual([true]);
+    expect(Object.values(t).flatMap((x) => x.lines).some((l) => 'itemId' in l)).toBe(false);
+  });
+
+  it('keeps a focused member\'s filled region in its tip though it draws no pin', () => {
+    const t = outlineTips('world', mapWorld, MEMBERS, shown(4), FACTS, 4);
+    expect(said(t, 'outline-FR')).toEqual(['ZQ Alice: Visited 2001']);
+    expect(t['outline-DE'].lines).toEqual([]);
+  });
+
+  it('names states on the US map', () => {
+    const t = outlineTips('us', mapUs, MEMBERS, shown(null), FACTS, null);
+    expect(t['outline-CA'].place).toBe('California');
+    expect(said(t, 'outline-CA')).toEqual(['ZQ Bob: Visited 2010']);
+    expect(t['outline-FR']).toBeUndefined();
+  });
+});

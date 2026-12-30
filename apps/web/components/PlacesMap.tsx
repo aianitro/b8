@@ -43,6 +43,8 @@
 //
 // TOOLTIPS (owner 2026-12-24). The zoom wrapper gets each row's tooltip as data and shows it on hover or
 // tap, so the pins' own markup is unchanged.
+// Since 2026-12-29 every outline (countries on World, states on US) has a tip too, keyed `outline-<code>`
+// (`lib/places/outlineTips.ts`); the wrapper finds it from the outline's `data-outline`.
 //
 // TRAVEL ITEMS (TV1b, SPEC-TV1b.md Q17). The Travel page passes `facts`, the derived travel map, and
 // `visits` built from its visited facts (`lib/travel/travelMap.ts`). The hollow pins and the tooltips
@@ -103,6 +105,7 @@ import { pinnedVisits, travelHollowPins, travelPinTips } from '@/lib/travel/trav
 import type { TravelMapCityFact } from '@b8/contracts/travel';
 import { cityPinTips, layoutCityPins } from '@/lib/places/cityPins';
 import { glyphSlices, type GlyphPart } from '@/lib/places/pinGlyph';
+import { outlineTips } from '@/lib/places/outlineTips';
 
 // ONE GLYPH PER PLACE (owner 2026-12-29: the map was crowded with a teardrop per member per place). A place's row
 // still holds one hidden `data-pin` / `data-plan-pin` span per member (every count and test keyed on them is
@@ -192,7 +195,7 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
     drawnRows([...rows, ...cityRows], new Set(byId.keys())), CITY_ZOOMS, PIN_PX, PIN_STEP_PX));
   return (
     <figure className="mb-4">
-      <PlacesMapZoom key={view} tips={cityRows.length === 0 ? travelPinTips(rows, members, facts) : { ...travelPinTips(rows, members, facts), ...cityPinTips(cityRows, members, cityFacts) }}>
+      <PlacesMapZoom key={view} tips={{ ...outlineTips(view, geo, members, fill.shown, facts, who), ...travelPinTips(rows, members, facts), ...(cityRows.length === 0 ? {} : cityPinTips(cityRows, members, cityFacts)) }}>
       <div data-map={view} role="img" aria-label={fill.label} data-who={who === null ? 'all' : String(who)}
         className="relative overflow-hidden rounded-xl border border-gray-200">
         <div data-zoom-layer="" className="relative origin-top-left">
