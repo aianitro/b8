@@ -15,6 +15,11 @@ export const dynamic = 'force-dynamic';
 // rather than reshaping this one. No framework for that is built now.
 //
 // NUMERIC-ONLY: it reads accounts, their valuations and the two retirement tables, never a ledger row.
+//
+// RT2 DRAWDOWN (plan/tasks/RT2-retirement-drawdown): with a yearly spend saved, a fourth headline says how long the money
+// lasts, a line states the spend in today's dollars and the inflation it rises with, and the footnote says withdrawals ARE
+// included. With no spend (`view.drawdown === null`) every element below renders exactly as RT1's, including the
+// three-column headline grid and the "no withdrawals" footnote.
 
 import { loadRetirement, databaseToday } from '@/lib/retirementStore';
 import { buildRetirementView } from '@/lib/retirementView';
@@ -43,7 +48,7 @@ export default async function RetirementPage() {
           <h2 className="text-lg font-semibold text-slate-900">Set up the projection</h2>
           <p className="mt-1 mb-4 text-sm text-slate-500">
             Pick the retirement accounts to project and when you were born. The projection grows today&apos;s balance at a
-            steady yearly rate, with no contributions, and is not adjusted for inflation.
+            steady yearly rate with no contributions. Add a yearly spend to see how long the money lasts after you retire.
           </p>
           <RetirementSettingsForm settings={null} accounts={data.accounts} />
         </section>
@@ -51,7 +56,7 @@ export default async function RetirementPage() {
         <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{view.message}</p>
       ) : (
         <>
-          <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className={view.headlines.length === 4 ? 'mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4' : 'mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3'}>
             {view.headlines.map((h) => (
               <div key={h.title} className="rounded-2xl border border-slate-200 bg-white p-4">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{h.title}</p>
@@ -60,6 +65,10 @@ export default async function RetirementPage() {
               </div>
             ))}
           </div>
+
+          {view.drawdown !== null ? (
+            <p data-spend-line className="-mt-2 mb-6 text-sm text-slate-500">{view.drawdown.spendText}</p>
+          ) : null}
 
           {view.notices.length > 0 ? (
             <div className="mb-6 grid gap-1 rounded-2xl border border-amber-200 bg-amber-50 p-4">
@@ -73,10 +82,17 @@ export default async function RetirementPage() {
             </section>
           ) : null}
 
-          <p className="text-xs text-slate-400">
-            Projected value, not adjusted for inflation. Growth only: no contributions and no withdrawals are included, and
-            the rate is a steady average, not a forecast.
-          </p>
+          {view.drawdown === null ? (
+            <p className="text-xs text-slate-400">
+              Projected value, not adjusted for inflation. Growth only: no contributions and no withdrawals are included, and
+              the rate is a steady average, not a forecast.
+            </p>
+          ) : (
+            <p data-note="drawdown" className="text-xs text-slate-400">
+              Projected value in future dollars. The yearly spend, in today&apos;s dollars and rising with inflation, is withdrawn
+              monthly from the retirement age; no contributions are included, and the rate is a steady average, not a forecast.
+            </p>
+          )}
         </>
       )}
     </div>

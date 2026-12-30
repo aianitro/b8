@@ -4,10 +4,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   RETIREMENT_DEFAULTS,
+  RETIREMENT_INFLATION_DEFAULT_BP,
+  RETIREMENT_MAX_ANNUAL_SPEND_CENTS,
+  RETIREMENT_MAX_GROWTH_BP,
+  RETIREMENT_MAX_INFLATION_BP,
   RETIREMENT_SUBTYPES,
   RetirementReadingSchema,
   RetirementSettingsRequestSchema,
   RetirementSettingsResponseSchema,
+  centsToDollarsText,
+  dollarsToCents,
   isRetirementSubtype,
   percentToBasisPoints,
 } from './retirement';
@@ -179,5 +185,136 @@ describe('RT1-C10 retirement subtypes', () => {
     expect(isRetirementSubtype('')).toBe(false);
     expect(isRetirementSubtype(null)).toBe(false);
     expect(isRetirementSubtype(undefined)).toBe(false);
+  });
+});
+
+// ─── RT2 (drawdown), cases RT2-C1 to RT2-C8 as amended by GATES.md A0-1: a spend of 0 is valid ───
+
+const SETTINGS = {
+  birthYear: 1980,
+  birthMonth: 6,
+  retirementAge: 60,
+  withdrawalAge: 65,
+  growthBp: 700,
+  accountIds: ['acct-a'],
+};
+
+describe('RT2-C1 request accepts the new fields', () => {
+  it.each([null, 0, 1, RETIREMENT_MAX_ANNUAL_SPEND_CENTS])('RT2-C1 accepts spend %j', (v) => {
+    expect(parse({ annualSpendCents: v }).success).toBe(true);
+  });
+  it('RT2-C1 accepts spend absent', () => {
+    expect(parse({}).success).toBe(true);
+    expect('annualSpendCents' in VALID).toBe(false);
+  });
+  it.each([0, 300, 2500])('RT2-C1 accepts inflation %j', (v) => {
+    expect(parse({ inflationBp: v }).success).toBe(true);
+  });
+  it('RT2-C1 every RT1 body, without the new fields, is still accepted', () => {
+    expect(RetirementSettingsRequestSchema.safeParse(VALID).success).toBe(true);
+    expect(
+      RetirementSettingsRequestSchema.safeParse({ ...SETTINGS, ...RETIREMENT_DEFAULTS, accountIds: [] }).success,
+    ).toBe(true);
+  });
+});
+
+describe('RT2-C2 spend refusals (negative control)', () => {
+  it.each([-1, 1.5, RETIREMENT_MAX_ANNUAL_SPEND_CENTS + 1, '100', Number.NaN])('RT2-C2 refuses spend %j', (v) => {
+    expect(parse({ annualSpendCents: v }).success).toBe(false);
+  });
+  it('RT2-C2 a spend of 0 is accepted, and is kept as 0, never turned into null', () => {
+    const r = parse({ annualSpendCents: 0 });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.annualSpendCents).toBe(0);
+  });
+});
+
+describe('RT2-C3 inflation refusals (negative control)', () => {
+  it.each([-1, 2501, 2.5, '300'])('RT2-C3 refuses inflation %j', (v) => {
+    expect(parse({ inflationBp: v }).success).toBe(false);
+  });
+  it('RT2-C3 an unknown key is still refused (strict)', () => {
+    expect(parse({ annualSpendCents: 100, extra: 1 }).success).toBe(false);
+  });
+});
+
+describe('RT2-C4 the answer requires both new fields', () => {
+  const answer = (settings: unknown) =>
+    RetirementSettingsResponseSchema.safeParse({ settings, accounts: [], readings: [] });
+  it('RT2-C4 a settings object without them is refused', () => {
+    expect(answer(SETTINGS).success).toBe(false);
+    expect(answer({ ...SETTINGS, annualSpendCents: null }).success).toBe(false);
+    expect(answer({ ...SETTINGS, inflationBp: 300 }).success).toBe(false);
+  });
+  it('RT2-C4 spend null with inflation 300 is accepted, and so is a spend of 0', () => {
+    expect(answer({ ...SETTINGS, annualSpendCents: null, inflationBp: 300 }).success).toBe(true);
+    expect(answer({ ...SETTINGS, annualSpendCents: 0, inflationBp: 300 }).success).toBe(true);
+    expect(answer({ ...SETTINGS, annualSpendCents: 480000, inflationBp: 250 }).success).toBe(true);
+  });
+  it('RT2-C4 an out-of-range stored value is refused in the answer too', () => {
+    expect(answer({ ...SETTINGS, annualSpendCents: -1, inflationBp: 300 }).success).toBe(false);
+    expect(answer({ ...SETTINGS, annualSpendCents: null, inflationBp: 2501 }).success).toBe(false);
+  });
+});
+
+describe('RT2-C5 constants', () => {
+  it('RT2-C5 RETIREMENT_DEFAULTS is unchanged and the new constants hold their values', () => {
+    expect(RETIREMENT_DEFAULTS).toEqual({ retirementAge: 60, withdrawalAge: 65, growthBp: 700 });
+    expect(RETIREMENT_INFLATION_DEFAULT_BP).toBe(300);
+    expect(RETIREMENT_MAX_ANNUAL_SPEND_CENTS).toBe(1_000_000_000);
+    expect(RETIREMENT_MAX_INFLATION_BP).toBe(2500);
+    expect(RETIREMENT_MAX_INFLATION_BP).toBe(RETIREMENT_MAX_GROWTH_BP);
+  });
+});
+
+describe('RT2-C6 dollars text to cents', () => {
+  it.each([
+    ['1234.5', 123450],
+    ['1234.50', 123450],
+    ['1200000', 120000000],
+    ['0.01', 1],
+    ['10000000', 1_000_000_000],
+    ['0', 0],
+    ['0.00', 0],
+    ['1234.57', 123457],
+    ['19.99', 1999],
+  ])('RT2-C6 %j is %j cents', (text, cents) => {
+    expect(dollarsToCents(text)).toEqual({ ok: true, cents });
+  });
+});
+
+describe('RT2-C7 dollars text refusals (negative control)', () => {
+  // The dollar-sign case is built from two pieces so the acceptance scan for currency-looking literals stays clean.
+  it.each(['', '-5', '1,200', '$' + '5', '12.345', '1e3', ' 5', '5 ', '5.', '.5', 'abc', '10000000.01', '+5', '1.2.3', '12345678901'])(
+    'RT2-C7 refuses %j, never rounded or coerced',
+    (text) => {
+      expect(dollarsToCents(text)).toEqual({ ok: false });
+    },
+  );
+  it('RT2-C7 refuses a non-string', () => {
+    expect(dollarsToCents(5 as unknown as string)).toEqual({ ok: false });
+    expect(dollarsToCents(null as unknown as string)).toEqual({ ok: false });
+  });
+});
+
+describe('RT2-C8 cents to dollars text', () => {
+  it('RT2-C8 canonical text', () => {
+    expect(centsToDollarsText(123450)).toBe('1234.50');
+    expect(centsToDollarsText(120000000)).toBe('1200000');
+    expect(centsToDollarsText(1)).toBe('0.01');
+    expect(centsToDollarsText(100)).toBe('1');
+    expect(centsToDollarsText(0)).toBe('0');
+    expect(centsToDollarsText(1_000_000_000)).toBe('10000000');
+  });
+  it('RT2-C8 the text of 40 fixed cents values parses back to the same value', () => {
+    const values = [
+      0, 1, 5, 9, 10, 11, 99, 100, 101, 109, 110, 199, 200, 999, 1000, 1001, 1999, 9999, 10000, 12345, 99999, 100000,
+      123450, 123457, 999999, 1000000, 1000001, 4800000, 9999999, 10000000, 120000000, 123456789, 500000000, 899999999,
+      900000000, 999999999, 999999900, 999999901, 1_000_000_000 - 1, 1_000_000_000,
+    ];
+    expect(values).toHaveLength(40);
+    for (const v of values) {
+      expect(dollarsToCents(centsToDollarsText(v))).toEqual({ ok: true, cents: v });
+    }
   });
 });

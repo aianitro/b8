@@ -3134,6 +3134,15 @@ CREATE TABLE retirement_settings (
                      CONSTRAINT retirement_settings_withdrawal_age_range CHECK (withdrawal_age BETWEEN 18 AND 100),
   growth_bp        INTEGER NOT NULL
                      CONSTRAINT retirement_settings_growth_bp_range CHECK (growth_bp BETWEEN 0 AND 2500),
+  -- RT2 (migration 1795200000000), typed INPUTS, never derived values. annual_spend_cents is the yearly spend in today's
+  -- dollars, integer cents: NULL = no drawdown (the page behaves as RT1), 0 = a drawdown that withdraws nothing. It is a
+  -- planning figure, not a balance. inflation_bp is a rate in whole basis points (300 = 3.00 percent); its default exists
+  -- only so the migration could backfill an existing row, and it has no effect while the spend is NULL.
+  annual_spend_cents INTEGER
+                     CONSTRAINT retirement_settings_annual_spend_range
+                       CHECK (annual_spend_cents IS NULL OR annual_spend_cents BETWEEN 0 AND 1000000000),
+  inflation_bp     INTEGER NOT NULL DEFAULT 300
+                     CONSTRAINT retirement_settings_inflation_bp_range CHECK (inflation_bp BETWEEN 0 AND 2500),
   -- Equal ages are allowed; retiring after the first withdrawal is not.
   CONSTRAINT retirement_settings_age_order CHECK (retirement_age <= withdrawal_age)
 );

@@ -47,11 +47,20 @@
 //
 // The two retirement tables, `accounts` (id, name, type, subtype, the liability flag) and `account_valuations`. No
 // `transactions` row, category or gift is read, so the page and the route are numeric-only surfaces.
+//
+// ─── RT2: THE SPEND AND THE INFLATION RATE ────────────────────────────────────────────────────
+//
+// Two typed inputs on the same row (migrations/1795200000000_retirement_drawdown.sql). The spend is an INTEGER of cents, so
+// the driver returns a number, and NULL is read back as `null` ("no drawdown"), never as 0. The save writes BOTH columns
+// every time, because a PUT replaces the whole form: an omitted spend is written NULL and an omitted inflation is written
+// as `RETIREMENT_INFLATION_DEFAULT_BP`, so a stale form that does not know the fields cannot silently keep an old spend.
+// The column default is never relied on for a write.
 
 import db from './db';
 import { latestValuationByAccount } from './domain/valuation';
 import { numericToCents } from './domain/retirementProjection';
 import {
+  RETIREMENT_INFLATION_DEFAULT_BP,
   isRetirementSubtype,
   type RetirementAccountChoice,
   type RetirementReading,
@@ -131,8 +140,17 @@ async function linkedReadings(q: Queryable, accountIds: readonly string[]): Prom
 
 async function readAll(q: Queryable): Promise<RetirementSettingsResponse> {
   const settingsRow = (
-    await q.query<{ birth_year: number; birth_month: number; retirement_age: number; withdrawal_age: number; growth_bp: number }>(
-      `SELECT birth_year, birth_month, retirement_age, withdrawal_age, growth_bp FROM retirement_settings`
+    await q.query<{
+      birth_year: number;
+      birth_month: number;
+      retirement_age: number;
+      withdrawal_age: number;
+      growth_bp: number;
+      annual_spend_cents: number | null;
+      inflation_bp: number;
+    }>(
+      `SELECT birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp
+         FROM retirement_settings`
     )
   ).rows[0];
   const accounts = await eligibleAccounts(q);
@@ -146,6 +164,8 @@ async function readAll(q: Queryable): Promise<RetirementSettingsResponse> {
     retirementAge: Number(settingsRow.retirement_age),
     withdrawalAge: Number(settingsRow.withdrawal_age),
     growthBp: Number(settingsRow.growth_bp),
+    annualSpendCents: settingsRow.annual_spend_cents === null ? null : Number(settingsRow.annual_spend_cents),
+    inflationBp: Number(settingsRow.inflation_bp),
     accountIds,
   };
   return { settings, accounts, readings: await linkedReadings(q, accountIds) };
@@ -181,13 +201,23 @@ export async function saveRetirement(body: RetirementSettingsRequest): Promise<R
       }
 
       await q.query(
-        `INSERT INTO retirement_settings (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp)
-         VALUES (TRUE, $1, $2, $3, $4, $5)
+        `INSERT INTO retirement_settings
+           (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp)
+         VALUES (TRUE, $1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (singleton) DO UPDATE SET
            birth_year = EXCLUDED.birth_year, birth_month = EXCLUDED.birth_month,
            retirement_age = EXCLUDED.retirement_age, withdrawal_age = EXCLUDED.withdrawal_age,
-           growth_bp = EXCLUDED.growth_bp`,
-        [body.birthYear, body.birthMonth, body.retirementAge, body.withdrawalAge, body.growthBp]
+           growth_bp = EXCLUDED.growth_bp,
+           annual_spend_cents = EXCLUDED.annual_spend_cents, inflation_bp = EXCLUDED.inflation_bp`,
+        [
+          body.birthYear,
+          body.birthMonth,
+          body.retirementAge,
+          body.withdrawalAge,
+          body.growthBp,
+          body.annualSpendCents ?? null,
+          body.inflationBp ?? RETIREMENT_INFLATION_DEFAULT_BP,
+        ]
       );
       await q.query(`DELETE FROM retirement_accounts`);
       if (body.accountIds.length > 0) {

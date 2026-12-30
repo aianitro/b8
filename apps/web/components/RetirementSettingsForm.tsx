@@ -13,12 +13,19 @@
 // server would refuse it), so a save from this form drops that link. That is the one way such a link ends; it is never
 // dropped without the household saving.
 //
+// RT2: TWO MORE FIELDS. The yearly spend is typed in today's dollars and saved as integer cents by the contract's exact
+// parser (`dollarsToCents`: digits and one optional dot, never a float multiply, so a typed cents figure is never off by
+// one). A BLANK spend is sent as `null`, which means "no drawdown" and gives the RT1 page; a typed 0 is a real zero spend
+// (GATES A0-1), so blank and 0 are never the same thing. The inflation rate is typed as a percent, exactly like the growth
+// rate. Both are ALWAYS sent, because a PUT replaces the whole form: a field this form left out would be stored as null or
+// the default, never kept.
+//
 // Every field is `text-base sm:text-sm`: 16 px on a phone so iOS does not zoom into the field on focus.
 
-import { useState, useTransition } from 'react';
+import { useId, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { percentToBasisPoints, type RetirementAccountChoice, type RetirementSettings } from '@b8/contracts/retirement';
-import { RETIREMENT_MONTH_NAMES, retirementFormValues } from '@/lib/retirementView';
+import { dollarsToCents, percentToBasisPoints, type RetirementAccountChoice, type RetirementSettings } from '@b8/contracts/retirement';
+import { RETIREMENT_MONTH_NAMES, retirementDrawdownFormValues, retirementFormValues } from '@/lib/retirementView';
 
 const FIELD = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-200 px-3 text-slate-900 text-base sm:text-sm sm:min-h-0 sm:py-1.5';
 const LABEL = 'grid min-w-0 gap-1 text-xs text-slate-500';
@@ -36,8 +43,9 @@ export default function RetirementSettingsForm({
   onSaved?: () => void;
 }) {
   const router = useRouter();
-  const initial = retirementFormValues(settings);
+  const initial = { ...retirementFormValues(settings), ...retirementDrawdownFormValues(settings) };
   const [values, setValues] = useState(initial);
+  const spendHint = useId();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, startRefresh] = useTransition();
@@ -49,11 +57,29 @@ export default function RetirementSettingsForm({
     setValues((v) => ({ ...v, accountIds: on ? [...v.accountIds, id] : v.accountIds.filter((x) => x !== id) }));
   }
 
+  /** The typed spend: null when blank (no drawdown), integer cents, or undefined when it does not parse. */
+  function annualSpendCents(): number | null | undefined {
+    const text = values.spend.trim();
+    if (text === '') return null;
+    const parsed = dollarsToCents(text);
+    return parsed.ok ? parsed.cents : undefined;
+  }
+
   async function save() {
     if (saving) return;
     const rate = percentToBasisPoints(values.rate.trim());
     if (!rate.ok) {
       setError('Type the growth rate as a percent from 0 to 25, with at most two decimals, like 7 or 7.25.');
+      return;
+    }
+    const inflation = percentToBasisPoints(values.inflation.trim());
+    if (!inflation.ok) {
+      setError('Type the inflation rate as a percent from 0 to 25, with at most two decimals, like 3 or 2.5.');
+      return;
+    }
+    const spend = annualSpendCents();
+    if (spend === undefined) {
+      setError('Type the yearly spend in dollars as digits with at most two decimals and no dollar sign or commas, or leave it blank.');
       return;
     }
     setSaving(true);
@@ -68,6 +94,8 @@ export default function RetirementSettingsForm({
           retirementAge: whole(values.retirementAge),
           withdrawalAge: whole(values.withdrawalAge),
           growthBp: rate.bp,
+          annualSpendCents: spend,
+          inflationBp: inflation.bp,
           accountIds: values.accountIds.filter((id) => offered.has(id)),
         }),
       });
@@ -107,6 +135,16 @@ export default function RetirementSettingsForm({
         <label className={LABEL}>
           Growth per year, %
           <input required inputMode="decimal" autoComplete="off" value={values.rate} onChange={set('rate')} className={FIELD} />
+        </label>
+        <label className={LABEL}>
+          Inflation per year, %
+          <input required inputMode="decimal" autoComplete="off" value={values.inflation} onChange={set('inflation')} className={FIELD} />
+        </label>
+        <label className={`${LABEL} col-span-2`}>
+          Yearly spend from retirement, in today&apos;s dollars
+          <input inputMode="decimal" autoComplete="off" placeholder="Blank for growth only" value={values.spend} onChange={set('spend')}
+            aria-describedby={spendHint} className={FIELD} />
+          <span id={spendHint} className="text-xs text-slate-400">Rises with inflation, compounded monthly from today. Leave blank to project growth only.</span>
         </label>
       </div>
 

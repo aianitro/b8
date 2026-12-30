@@ -5,7 +5,8 @@ import { callerOf, invalid, ok } from '../places/placesResponses';
 
 // Retirement projection (RT1) — the household's projection inputs: birth year and month, the two ages, the growth rate
 // and the linked retirement accounts, answered with the accounts the picker may offer and each linked account's latest
-// reading. The projection itself is not in the answer: it is a pure function of these and of the database's date, run
+// reading. RT2 adds the optional yearly spend (integer cents, today's dollars; null is "no drawdown") and the inflation rate
+// in basis points; a PUT that omits them stores null and the default (the store's rule). The projection itself is not in the answer: it is a pure function of these and of the database's date, run
 // by the page (`lib/domain/retirementProjection.ts`).
 //
 // THE PLACES RESPONSES, REUSED, as `fares/settings` does: the caller check, the envelope and the refusal body. The caller
@@ -16,7 +17,7 @@ import { callerOf, invalid, ok } from '../places/placesResponses';
 // the account, both of which are input; so every refusal answers one of the fixed sentences below instead.
 
 const INVALID_BODY =
-  'The retirement settings are not valid. Give a birth year and month, two ages from 18 to 100 with retirement not after the first withdrawal, and a growth rate from 0 to 25 percent.';
+  'The retirement settings are not valid. Give a birth year and month, two ages from 18 to 100 with retirement not after the first withdrawal, a growth rate from 0 to 25 percent, an optional yearly spend of whole cents up to the limit, and an inflation rate from 0 to 25 percent.';
 
 const REFUSAL: Record<RetirementSaveRefusal, string> = {
   BIRTH_AFTER_TODAY: 'The birth month cannot be after this month.',

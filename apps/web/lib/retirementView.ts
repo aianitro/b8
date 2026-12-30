@@ -11,10 +11,17 @@
 // The chart's y value is dollars (`cents / 100`), for the axis and the tooltip only. Every figure the page states as text
 // is formatted from the integer cents the projection returned, so the headline for an age and the chart point for that age
 // come from the same integer.
+//
+// RT2 DRAWDOWN. With a yearly spend set, a fourth headline says how long the money lasts ("Lasts until age 62", the age in
+// WHOLE years by owner decision GATES A0-3, floored, never rounded up; or "Lasts past 100"), the chart runs from today to
+// the depletion instant or to age 100, a "Runs out" marker sits at the depletion instant, and a marker is drawn only when
+// its age is inside that shorter or longer axis. With the spend null nothing here changes: three headlines, RT1's notices,
+// markers and domain, so an existing row's page is RT1's exactly. The page's own copy (the subtitle and the footnote) is
+// chosen by `drawdown` being null or not.
 
 import type { RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
-import { RETIREMENT_DEFAULTS } from '@b8/contracts/retirement';
-import { projectRetirement, startingValue, type RetirementMilestone } from './domain/retirementProjection';
+import { RETIREMENT_DEFAULTS, RETIREMENT_INFLATION_DEFAULT_BP, centsToDollarsText } from '@b8/contracts/retirement';
+import { projectRetirement, startingValue, type RetirementLasts, type RetirementMilestone } from './domain/retirementProjection';
 
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 
@@ -48,7 +55,7 @@ export function ageText(ageMonths: number): string {
 }
 
 export interface RetirementChartPoint {
-  /** The x value: whole for an age, fractional for today's point. */
+  /** The x value: whole for an age, fractional for today's point and for the depletion point. */
   age: number;
   /** Tooltip heading, e.g. "Age 60 · 2027" or "Today · age 59 years 6 months". */
   label: string;
@@ -59,11 +66,11 @@ export interface RetirementChartPoint {
 
 export interface RetirementChartMarker {
   age: number;
-  label: 'Retire' | '401k withdrawals';
+  label: 'Retire' | '401k withdrawals' | 'Runs out';
 }
 
 export interface RetirementHeadline {
-  /** "Today", "At 60", "At 65": the stored ages, never fixed numbers. */
+  /** "Today", "At 60", "At 65": the stored ages, never fixed numbers. RT2's fourth: "Lasts until age" or "Lasts". */
   title: string;
   value: string;
   /** "June 2027", or the reason a slot has no figure. */
@@ -77,7 +84,10 @@ export type RetirementView =
       kind: 'projection';
       ageMonths: number;
       rateText: string;
-      headlines: [RetirementHeadline, RetirementHeadline, RetirementHeadline];
+      /** Three slots (today, at the retirement age, at the withdrawal age); a fourth, "how long it lasts", with a spend. */
+      headlines: RetirementHeadline[];
+      /** RT2: null with no spend (the RT1 page); otherwise the line that states the spend. */
+      drawdown: { spendText: string } | null;
       /** Sentences shown above the chart: why there is no figure, how many accounts are not counted, both ages reached. */
       notices: string[];
       points: RetirementChartPoint[];
@@ -112,6 +122,8 @@ export function buildRetirementView(input: {
     };
   }
 
+  const spend = settings.annualSpendCents;
+  const drawdown = projection.drawdown;
   const notices: string[] = [];
   if (start.linked === 0) notices.push('No retirement account is linked yet, so there is nothing to project. Edit the settings to link one.');
   else if (start.startCents === null) notices.push('None of the linked accounts has a balance yet, so there is nothing to project.');
@@ -121,43 +133,97 @@ export function buildRetirementView(input: {
   const { retirement, withdrawal } = projection;
   if (retirement.status === 'passed' && withdrawal.status === 'passed') {
     notices.push(
-      start.startCents === null
+      // With a spend the chart runs on past today, so "only today's value is shown" would be false.
+      start.startCents === null || drawdown !== undefined
         ? `Both ages, ${retirement.age} and ${withdrawal.age}, are already reached.`
         : `Both ages, ${retirement.age} and ${withdrawal.age}, are already reached, so only today's value is shown.`,
     );
   }
 
+  const lasts = drawdown?.lasts ?? null;
   const milestoneSub = (m: RetirementMilestone) => (m.status === 'passed' ? `Age ${m.age} is behind today` : monthYear(m.year, m.month));
-  const headlines: [RetirementHeadline, RetirementHeadline, RetirementHeadline] = [
+  // "At W" once the money has gone is a real zero, and its sub-line says why. The retirement milestone never is: spending
+  // starts there, so its value is the balance before any withdrawal.
+  const withdrawalSub =
+    lasts?.kind === 'until' && withdrawal.status !== 'passed' && withdrawal.monthsAhead >= lasts.monthsAhead
+      ? `${monthYear(withdrawal.year, withdrawal.month)}, after the money runs out in ${monthYear(lasts.year, lasts.month)}`
+      : milestoneSub(withdrawal);
+  const headlines: RetirementHeadline[] = [
     { title: 'Today', value: formatCents(start.startCents), sub: `Age ${ageText(projection.ageMonths)}` },
     { title: `At ${retirement.age}`, value: milestoneText(retirement), sub: milestoneSub(retirement) },
-    { title: `At ${withdrawal.age}`, value: milestoneText(withdrawal), sub: milestoneSub(withdrawal) },
+    { title: `At ${withdrawal.age}`, value: milestoneText(withdrawal), sub: withdrawalSub },
   ];
+  if (drawdown !== undefined) headlines.push(lastsHeadline(lasts, start.startCents === null));
 
   const points: RetirementChartPoint[] = projection.points.flatMap((p) =>
     p.valueCents === null
       ? []
       : [{
           age: p.age,
-          label: p.kind === 'today' ? `Today · age ${ageText(projection.ageMonths)}` : `Age ${p.age} · ${monthYear(p.year, p.month)}`,
+          label:
+            p.kind === 'today'
+              ? `Today · age ${ageText(projection.ageMonths)}`
+              : p.kind === 'end'
+                ? `Runs out · age ${ageText(projection.ageMonths + p.monthsAhead)} · ${monthYear(p.year, p.month)}`
+                : `Age ${p.age} · ${monthYear(p.year, p.month)}`,
           value: p.valueCents / 100,
           today: p.kind === 'today',
         }]
   );
 
+  // The axis runs from today to the withdrawal age, so every marker is inside it even when today is a fractional age.
+  // With a known drawdown it runs to the last point instead (the depletion instant, or age 100), and the withdrawal age no
+  // longer sets it.
+  const from = projection.ageMonths / 12;
+  const end = drawdown?.endMonths ?? null;
+  const domain: [number, number] = end === null ? [from, Math.max(from, withdrawal.age)] : [from, (projection.ageMonths + end) / 12];
+
   // A marker only for an age that is not behind today, and only when there is a series to mark. An age reached this month
-  // ('now') is exactly today's x (12 × age = ageMonths), so its marker sits on today's point.
+  // ('now') is exactly today's x (12 × age = ageMonths), so its marker sits on today's point. Without a spend the domain
+  // always holds both ages, so the inside-the-axis test changes nothing there; with one, a "401k withdrawals" line at 65
+  // on a chart that ends at 62.5 would be drawn off the plot, so it is left out.
+  const inside = (age: number) => age >= domain[0] && age <= domain[1];
   const markers: RetirementChartMarker[] = [];
   if (points.length > 0) {
-    if (retirement.status !== 'passed') markers.push({ age: retirement.age, label: 'Retire' });
-    if (withdrawal.status !== 'passed') markers.push({ age: withdrawal.age, label: '401k withdrawals' });
+    if (retirement.status !== 'passed' && inside(retirement.age)) markers.push({ age: retirement.age, label: 'Retire' });
+    if (withdrawal.status !== 'passed' && inside(withdrawal.age)) markers.push({ age: withdrawal.age, label: '401k withdrawals' });
+    if (lasts?.kind === 'until') markers.push({ age: (projection.ageMonths + lasts.monthsAhead) / 12, label: 'Runs out' });
   }
 
-  // The axis runs from today to the withdrawal age, so every marker is inside it even when today is a fractional age.
-  const from = projection.ageMonths / 12;
-  const domain: [number, number] = [from, Math.max(from, withdrawal.age)];
+  return {
+    kind: 'projection',
+    ageMonths: projection.ageMonths,
+    rateText: formatRate(settings.growthBp),
+    headlines,
+    drawdown: spend === null ? null : { spendText: spendText(spend, settings.inflationBp, retirement) },
+    notices,
+    points,
+    markers,
+    domain,
+  };
+}
 
-  return { kind: 'projection', ageMonths: projection.ageMonths, rateText: formatRate(settings.growthBp), headlines, notices, points, markers, domain };
+/**
+ * The fourth headline (RT2). The age is whole years, floored (GATES A0-3): depletion at 62 years 6 months reads "62",
+ * never "63". Title and value joined by a space read "Lasts until age 62" or "Lasts past 100"; "—" when nothing is
+ * projected (no balance yet) or the figures leave the range a double holds exactly.
+ */
+function lastsHeadline(lasts: RetirementLasts | null, noStart: boolean): RetirementHeadline {
+  if (lasts === null) {
+    return {
+      title: 'Lasts until age',
+      value: '—',
+      sub: noStart ? 'No balance to spend from yet' : 'Too large to project exactly',
+    };
+  }
+  if (lasts.kind === 'past') return { title: 'Lasts', value: `past ${lasts.age}`, sub: `Still above zero at age ${lasts.age}` };
+  return { title: 'Lasts until age', value: String(Math.floor(lasts.ageMonths / 12)), sub: monthYear(lasts.year, lasts.month) };
+}
+
+/** The spend line: the amount, that it is in today's dollars, and the inflation it rises with (formatted as the growth rate). */
+function spendText(spendCents: number, inflationBp: number, retirement: RetirementMilestone): string {
+  const from = retirement.status === 'future' ? `from age ${retirement.age}` : 'from today';
+  return `Spending ${formatCents(spendCents)} a year ${from}, in today's dollars, rising with inflation at ${formatRate(inflationBp)} a year.`;
 }
 
 /** The form's starting values as text: the stored settings, or the defaults with the birth fields blank (empty state). */
@@ -188,6 +254,24 @@ export function retirementFormValues(settings: RetirementSettings | null): Retir
     withdrawalAge: String(settings.withdrawalAge),
     rate: basisPointsToPercentText(settings.growthBp),
     accountIds: [...settings.accountIds],
+  };
+}
+
+/**
+ * The two RT2 fields' starting text, kept apart from `retirementFormValues` so RT1's prefill is unchanged: the stored
+ * spend as dollars text (blank when there is none, so blank still means "no drawdown") and the inflation rate as a percent
+ * (3 for the empty state).
+ */
+export interface RetirementDrawdownFormValues {
+  spend: string;
+  inflation: string;
+}
+
+export function retirementDrawdownFormValues(settings: RetirementSettings | null): RetirementDrawdownFormValues {
+  if (settings === null) return { spend: '', inflation: basisPointsToPercentText(RETIREMENT_INFLATION_DEFAULT_BP) };
+  return {
+    spend: settings.annualSpendCents === null ? '' : centsToDollarsText(settings.annualSpendCents),
+    inflation: basisPointsToPercentText(settings.inflationBp),
   };
 }
 

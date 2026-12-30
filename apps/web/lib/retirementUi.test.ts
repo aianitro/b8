@@ -4,6 +4,9 @@
 // px in a real browser is the scratch harness's (EVIDENCE.md).
 //
 // EVERYTHING IS FABRICATED: `ZQRT1` account ids and names, round cents, literal dates.
+//
+// RT2 — the drawdown on the page and in the form (RT2-U1 to RT2-U10, plan/tasks/RT2-retirement-drawdown/SPEC.md as
+// amended by GATES.md A0: the depletion age is shown in whole years, "Lasts until age 62").
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +15,15 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
-import { buildRetirementView, formatCents, formatRate, milestoneText, retirementFormValues, type RetirementView } from './retirementView';
+import {
+  buildRetirementView,
+  formatCents,
+  formatRate,
+  milestoneText,
+  retirementDrawdownFormValues,
+  retirementFormValues,
+  type RetirementView,
+} from './retirementView';
 import RetirementSettingsForm from '@/components/RetirementSettingsForm';
 import RetirementEditButton from '@/components/RetirementEditButton';
 
@@ -28,7 +39,8 @@ const STORE = 'lib/retirementStore.ts';
 
 const TODAY = '2026-12-30';
 const SETTINGS: RetirementSettings = {
-  birthYear: 1980, birthMonth: 6, retirementAge: 60, withdrawalAge: 65, growthBp: 700, accountIds: ['zqrt1_a', 'zqrt1_b', 'zqrt1_c'],
+  birthYear: 1980, birthMonth: 6, retirementAge: 60, withdrawalAge: 65, growthBp: 700, annualSpendCents: null, inflationBp: 300,
+  accountIds: ['zqrt1_a', 'zqrt1_b', 'zqrt1_c'],
 };
 const reading = (accountId: string, valueCents: number | null): RetirementReading =>
   ({ accountId, valueCents, valuedAt: valueCents === null ? null : '2026-12-01' });
@@ -49,8 +61,8 @@ describe('RT1-U1 the chart', () => {
     expect(src).toMatch(/<Tooltip[\s\S]*?formatter=/);
   });
 
-  it('RT1-U1 has exactly two ReferenceLines, labelled "Retire" and "401k withdrawals", and never fetches', () => {
-    expect(src.match(/<ReferenceLine\b/g)).toHaveLength(2);
+  it('RT1-U1 has exactly three ReferenceLines (RT2 adds "Runs out"), labelled "Retire" and "401k withdrawals", and never fetches', () => {
+    expect(src.match(/<ReferenceLine\b/g)).toHaveLength(3); // RT2 adds the third, "Runs out" (SPEC acceptance #14)
     expect(src).toMatch(/<ReferenceLine[^>]*value: 'Retire'/);
     expect(src).toMatch(/<ReferenceLine[^>]*value: '401k withdrawals'/);
     expect(src).not.toContain('fetch(');
@@ -238,5 +250,213 @@ describe('RT1-U13 the sidebar', () => {
     const between = src.slice(props, retire).split('\n').filter((l) => /href: '/.test(l));
     expect(retire).toBeGreaterThan(props);
     expect(between).toHaveLength(1);
+  });
+});
+
+// ─── RT2: the drawdown ───────────────────────────────────────────────────────────────────────
+
+const FORM = 'components/RetirementSettingsForm.tsx';
+/** The RT2 worked examples' settings: birth 1966-12 (age 60 on 2026-12-30), ages 60/65, no growth or inflation. */
+const DD: RetirementSettings = {
+  birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 65, growthBp: 0, annualSpendCents: 2_400_000, inflationBp: 0,
+  accountIds: ['zqrt1_a'],
+};
+const E1 = () => projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', 6_000_000)], today: TODAY }));
+const E2 = (start: number) =>
+  projection(buildRetirementView({ settings: { ...DD, annualSpendCents: 1_200_000 }, readings: [reading('zqrt1_a', start)], today: TODAY }));
+const E7 = () =>
+  projection(buildRetirementView({
+    settings: { ...DD, birthYear: 1960, birthMonth: 1, annualSpendCents: 1_200_000 }, readings: [reading('zqrt1_a', 3_000_000)], today: TODAY,
+  }));
+const joined = (v: RetirementView & { kind: 'projection' }) => `${v.headlines[3].title} ${v.headlines[3].value}`;
+const ACCOUNTS = [
+  { id: 'zqrt1_a', name: 'ZQRT1 Plan', type: 'investment', subtype: '401k' },
+  { id: 'zqrt1_b', name: 'ZQRT1 IRA', type: 'investment', subtype: 'ira' },
+];
+const inputNamed = (html: string, label: RegExp) => {
+  const m = new RegExp(`${label.source}[\\s\\S]*?(<input\\b[^>]*>)`).exec(html);
+  if (!m) throw new Error(`no input after ${label}`);
+  return m[1];
+};
+
+describe('RT2-U1 the form fields', () => {
+  it('RT2-U1 the spend and inflation inputs exist, carry text-base sm:text-sm, and the spend is not required; at least nine fields', () => {
+    const htmls = [
+      renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts: ACCOUNTS })),
+      renderToStaticMarkup(createElement(RetirementEditButton, { settings: DD, accounts: ACCOUNTS })),
+    ];
+    for (const html of htmls) {
+      const fields = html.match(/<(input|select)\b[^>]*>/g) ?? [];
+      expect(fields.length).toBeGreaterThanOrEqual(9);
+      const spend = inputNamed(html, /Yearly spend/);
+      const inflation = inputNamed(html, /Inflation per year/);
+      for (const f of [spend, inflation]) expect(f).toMatch(/class="[^"]*\btext-base sm:text-sm\b/);
+      expect(spend).not.toMatch(/\brequired\b/);
+    }
+  });
+
+  it('RT2-U1 the empty state prefills inflation "3" and a blank spend; a stored 123450 prefills "1234.50", null prefills blank', () => {
+    expect(retirementDrawdownFormValues(null)).toEqual({ spend: '', inflation: '3' });
+    const empty = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts: [] }));
+    expect(inputNamed(empty, /Inflation per year/)).toMatch(/value="3"/);
+    expect(inputNamed(empty, /Yearly spend/)).toMatch(/value=""/);
+    expect(retirementDrawdownFormValues({ ...DD, annualSpendCents: 123_450, inflationBp: 250 })).toEqual({ spend: '1234.50', inflation: '2.5' });
+    const editing = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: { ...DD, annualSpendCents: 123_450 }, accounts: [] }));
+    expect(inputNamed(editing, /Yearly spend/)).toMatch(/value="1234.50"/);
+    expect(retirementDrawdownFormValues({ ...DD, annualSpendCents: null }).spend).toBe('');
+    // A stored 0 is a real zero spend (GATES A0-1) and prefills "0", not blank.
+    expect(retirementDrawdownFormValues({ ...DD, annualSpendCents: 0 }).spend).toBe('0');
+    // RT1's own prefill is unchanged by the two new fields.
+    expect(Object.keys(retirementFormValues(DD)).sort()).toEqual(['accountIds', 'birthMonth', 'birthYear', 'rate', 'retirementAge', 'withdrawalAge']);
+  });
+});
+
+describe('RT2-U2 the fourth headline, E1', () => {
+  it('RT2-U2 four headlines; the fourth reads "Lasts until age 62", sub "June 2029"; the first three are the RT1 slots', () => {
+    const v = E1();
+    expect(v.headlines).toHaveLength(4);
+    expect(v.headlines.slice(0, 3).map((h) => h.title)).toEqual(['Today', 'At 60', 'At 65']);
+    expect(v.headlines[0].value).toBe(formatCents(6_000_000));
+    expect(v.headlines[1].value).toBe(formatCents(6_000_000));
+    expect(joined(v)).toBe('Lasts until age 62');
+    expect(v.headlines[3].sub).toBe('June 2029');
+  });
+
+  it('RT2-U2 the age is whole years, floored: no "years" or "months", and not "Lasts until age 63" (negative control)', () => {
+    const text = joined(E1());
+    expect(text).not.toMatch(/years|months/);
+    expect(text).not.toBe('Lasts until age 63');
+  });
+});
+
+describe('RT2-U3 the cap, E2', () => {
+  it('RT2-U3 start 48,000,000 reads "Lasts until age 100"; 48,000,001 reads "Lasts past 100" with an "above zero at age 100" sub', () => {
+    expect(joined(E2(48_000_000))).toBe('Lasts until age 100');
+    const past = E2(48_000_001);
+    expect(joined(past)).toBe('Lasts past 100');
+    expect(past.headlines[3].sub).toContain('above zero at age 100');
+  });
+});
+
+describe('RT2-U4 a null spend is the RT1 page', () => {
+  it('RT2-U4 exactly three headlines, equal to the spend-blank RT1 view, and no drawdown line', () => {
+    const settings = { ...SETTINGS, birthYear: 1967, birthMonth: 6, retirementAge: 60, withdrawalAge: 61 };
+    const readings = [reading('zqrt1_a', 10_000_000)];
+    const v = projection(buildRetirementView({ settings, readings, today: TODAY }));
+    expect(v.headlines).toHaveLength(3);
+    expect(v.drawdown).toBeNull();
+    // Inflation alone changes nothing on the page.
+    expect(buildRetirementView({ settings: { ...settings, inflationBp: 2500 }, readings, today: TODAY })).toEqual(v);
+  });
+
+  it('RT2-U4 the page keeps RT1\'s subtitle and note for a null spend; the drawdown note drops "no withdrawals" (negative control)', () => {
+    const page = read(PAGE).replace(/\s+/g, ' ');
+    // The RT1 subtitle and footnote, verbatim, in the `drawdown === null` branch.
+    expect(page).toContain("Growing at {view.rateText} a year from today&apos;s balance.");
+    const rt1Note = /view\.drawdown === null \? \( <p className="text-xs text-slate-400"> ([^<]*)<\/p>/.exec(page);
+    expect(rt1Note?.[1].trim()).toBe(
+      'Projected value, not adjusted for inflation. Growth only: no contributions and no withdrawals are included, and the rate is a steady average, not a forecast.'
+    );
+    const drawdownNote = /<p data-note="drawdown"[^>]*>([^<]*)<\/p>/.exec(page)?.[1] ?? '';
+    expect(drawdownNote).toContain('today&apos;s dollars');
+    expect(drawdownNote).toContain('future dollars');
+    expect(drawdownNote).toContain('no contributions');
+    expect(drawdownNote).not.toContain('no withdrawals');
+    expect(rt1Note?.[1]).toContain('no withdrawals');
+  });
+});
+
+describe('RT2-U5 chart data, E1', () => {
+  it('RT2-U5 ages [60, 61, 62, 62.5], dollars [60000, 36000, 12000, 0], domain [60, 62.5], markers Retire and Runs out only', () => {
+    const v = E1();
+    expect(v.points.map((p) => p.age)).toEqual([60, 61, 62, 62.5]);
+    expect(v.points.map((p) => p.value)).toEqual([60000, 36000, 12000, 0]);
+    for (const p of v.points) expect(p.value).toBeGreaterThanOrEqual(0);
+    expect(v.domain).toEqual([60, 62.5]);
+    expect(v.markers).toEqual([{ age: 60, label: 'Retire' }, { age: 62.5, label: 'Runs out' }]);
+  });
+});
+
+describe('RT2-U6 chart data, E2 past 100', () => {
+  it('RT2-U6 domain [60, 100]; markers Retire and "401k withdrawals", and no "Runs out"', () => {
+    const v = E2(48_000_001);
+    expect(v.domain).toEqual([60, 100]);
+    expect(v.markers).toEqual([{ age: 60, label: 'Retire' }, { age: 65, label: '401k withdrawals' }]);
+  });
+});
+
+describe('RT2-U7 E7, retirement already passed', () => {
+  it('RT2-U7 no "only today\'s value is shown" notice, five points, only a "Runs out" marker at 833/12, both milestones "Reached"', () => {
+    const v = E7();
+    expect(v.notices.join(' ')).not.toContain("only today's value is shown");
+    expect(v.points).toHaveLength(5);
+    expect(v.markers).toEqual([{ age: 833 / 12, label: 'Runs out' }]);
+    expect(v.headlines[1].value).toBe('Reached');
+    expect(v.headlines[2].value).toBe('Reached');
+    expect(joined(v)).toBe('Lasts until age 69');
+  });
+});
+
+describe('RT2-U8 the spend line and "At 65" after depletion', () => {
+  it('RT2-U8 a spend of 4,800,000 at 300 bp states the formatted amount, "today\'s dollars" and "3%"; null states nothing', () => {
+    const v = projection(buildRetirementView({
+      settings: { ...SETTINGS, annualSpendCents: 4_800_000, inflationBp: 300 }, readings: [reading('zqrt1_a', 10_000_000)], today: TODAY,
+    }));
+    const line = v.drawdown?.spendText ?? '';
+    expect(line).toContain(formatCents(4_800_000));
+    expect(line).toContain("today's dollars");
+    expect(line).toContain('3%');
+    expect(projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', 10_000_000)], today: TODAY })).drawdown).toBeNull();
+    // The page draws the line only when it exists.
+    expect(strip(read(PAGE))).toMatch(/view\.drawdown !== null \? \([\s\S]*?\{view\.drawdown\.spendText\}/);
+  });
+
+  it('RT2-U8 E1 "At 65" after the money has run out is a zero figure with a sub-line saying it runs out', () => {
+    const h = E1().headlines[2];
+    expect(h.value).toBe(formatCents(0));
+    expect(h.sub).toContain('runs out');
+  });
+});
+
+describe('RT2-U9 null start versus zero start with a spend', () => {
+  it('RT2-U9 a null start shows "—" in all four slots and no points; a zero start shows a zero figure (negative control)', () => {
+    const none = projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', null)], today: TODAY }));
+    expect(none.headlines.map((h) => h.value)).toEqual(['—', '—', '—', '—']);
+    expect(none.points).toEqual([]);
+    expect(none.markers).toEqual([]);
+    const zero = projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', 0)], today: TODAY }));
+    expect(zero.headlines[0].value).toBe(formatCents(0));
+    expect(zero.headlines[0].value).not.toBe('—');
+    expect(joined(zero)).toBe('Lasts until age 60');
+    expect(zero.points.length).toBeGreaterThan(0);
+  });
+
+  it('RT2-U9 a spend of 0 with a positive start reads "Lasts past 100" (GATES A0-1)', () => {
+    const v = projection(buildRetirementView({ settings: { ...DD, annualSpendCents: 0 }, readings: [reading('zqrt1_a', 6_000_000)], today: TODAY }));
+    expect(joined(v)).toBe('Lasts past 100');
+    expect(v.drawdown).not.toBeNull();
+  });
+});
+
+describe('RT2-U10 source scans', () => {
+  it('RT2-U10 the chart keeps its conventions, labels all three markers and never fetches', () => {
+    const src = strip(read(CHART));
+    expect(src).toMatch(/<ResponsiveContainer[^>]*height=\{260\}/);
+    expect(src).toContain('<CartesianGrid');
+    expect(src).toMatch(/fontSize: 12/);
+    expect(src).toContain("value: 'Retire'");
+    expect(src).toContain("value: '401k withdrawals'");
+    expect(src).toContain("value: 'Runs out'");
+    expect(src).not.toContain('fetch(');
+  });
+
+  it('RT2-U10 the form parses with dollarsToCents and sends both fields, with no float parse or multiply; no JS date in page or form', () => {
+    const form = strip(read(FORM));
+    expect(form).toContain('dollarsToCents');
+    expect(form).toContain('annualSpendCents');
+    expect(form).toContain('inflationBp');
+    expect(form).not.toContain('parseFloat');
+    expect(form).not.toContain('* 100');
+    for (const f of [PAGE, FORM]) expect(strip(read(f)), f).not.toContain('new Date(');
   });
 });

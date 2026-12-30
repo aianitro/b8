@@ -15,6 +15,14 @@
 // over `account_valuations`. A reading is `null` when the account has none, never 0 as a stand-in; `valueCents` is an
 // integer number of cents (the NUMERIC(14,2) value converted per account), so a sum of readings is a sum of integers.
 //
+// RT2 DRAWDOWN: the settings gain two typed INPUTS. `annualSpendCents` is the yearly spend in today's dollars, integer
+// cents; `null` means "no drawdown" (the page behaves as RT1) and 0 is a real drawdown that withdraws nothing, so the two
+// are never interchangeable. `inflationBp` is a yearly rate in whole basis points (300 = 3 percent). The request fields are
+// OPTIONAL and PUT replaces the whole form: an omitted spend is stored `null` and an omitted inflation is stored as
+// `RETIREMENT_INFLATION_DEFAULT_BP`; an omitted field never keeps the previously stored value. The answer's `settings`
+// always carries both. No depletion age, "lasts until" or per-point balance is stored or carried here: they are derived
+// on read from these inputs, the readings and the database's date.
+//
 // NOTHING HERE READS A CLOCK. "Birth is not after today" needs the database's date, so it is the route's and the pure
 // projection function's rule (which take `today` as an argument), not a schema refinement.
 //
@@ -39,6 +47,12 @@ export const RETIREMENT_MIN_BIRTH_YEAR = 1900;
 export const RETIREMENT_MAX_BIRTH_YEAR = 2200;
 /** The largest growth rate, in whole basis points (2500 = 25.00 percent). Equals the database CHECK. */
 export const RETIREMENT_MAX_GROWTH_BP = 2500;
+/** The largest yearly spend, in integer cents (a sanity bound). Equals the database CHECK. */
+export const RETIREMENT_MAX_ANNUAL_SPEND_CENTS = 1_000_000_000;
+/** The largest inflation rate, in whole basis points. Equals the database CHECK; kept apart from the growth maximum on purpose. */
+export const RETIREMENT_MAX_INFLATION_BP = 2500;
+/** What an omitted `inflationBp` is stored as, and what the form prefills (3 percent). Equals the column default. */
+export const RETIREMENT_INFLATION_DEFAULT_BP = 300;
 /** The most accounts one save may link. */
 export const RETIREMENT_MAX_ACCOUNTS = 20;
 
@@ -79,6 +93,9 @@ const BirthYearSchema = z.number().int().min(RETIREMENT_MIN_BIRTH_YEAR).max(RETI
 const BirthMonthSchema = z.number().int().min(1).max(12);
 const AgeSchema = z.number().int().min(RETIREMENT_MIN_AGE).max(RETIREMENT_MAX_AGE);
 const GrowthBpSchema = z.number().int().min(0).max(RETIREMENT_MAX_GROWTH_BP);
+const InflationBpSchema = z.number().int().min(0).max(RETIREMENT_MAX_INFLATION_BP);
+/** Integer cents from 0 to the maximum. 0 is a real zero-spend drawdown (owner decision A0-1), not "no drawdown". */
+const AnnualSpendCentsSchema = z.number().int().min(0).max(RETIREMENT_MAX_ANNUAL_SPEND_CENTS);
 const AccountIdSchema = z.string().min(1);
 
 /** The stored settings fields, without the account list. */
@@ -111,6 +128,9 @@ function refuseAgeOrder(v: { retirementAge: number; withdrawalAge: number }, ctx
 export const RetirementSettingsRequestSchema = z
   .strictObject({
     ...SettingsFields,
+    // Optional: omitted spend is stored null, omitted inflation is stored as the default (PUT replaces the whole form).
+    annualSpendCents: AnnualSpendCentsSchema.nullable().optional(),
+    inflationBp: InflationBpSchema.optional(),
     accountIds: z
       .array(AccountIdSchema)
       .max(RETIREMENT_MAX_ACCOUNTS)
@@ -127,6 +147,9 @@ export type RetirementSettingsRequest = z.infer<typeof RetirementSettingsRequest
 export const RetirementSettingsSchema = z
   .strictObject({
     ...SettingsFields,
+    // Required in the answer: `null` spend means no drawdown, never 0.
+    annualSpendCents: AnnualSpendCentsSchema.nullable(),
+    inflationBp: InflationBpSchema,
     accountIds: z.array(AccountIdSchema).max(RETIREMENT_MAX_ACCOUNTS),
   })
   .superRefine(refuseAgeOrder);
@@ -189,4 +212,38 @@ export function percentToBasisPoints(text: string): PercentToBpResult {
   const bp = whole * 100 + fraction;
   if (bp > RETIREMENT_MAX_GROWTH_BP) return { ok: false };
   return { ok: true, bp };
+}
+
+// ─── Dollars text to cents ───────────────────────────────────────────────────────────────────
+
+/** The parse of a typed yearly spend: integer cents, or a refusal (never a rounded or coerced number). */
+export type DollarsToCentsResult = { ok: true; cents: number } | { ok: false };
+
+/**
+ * Turns typed dollars text into integer cents by an exact decimal parse of the string (no float multiply, so "1234.57"
+ * is 123457, never 123456). Accepts only digits (at most ten) with an optional single dot followed by one or two digits:
+ * "1234.5" and "1234.50" are both 123450, "0.01" is 1, "0" and "0.00" are 0 (a real zero spend, owner decision A0-1).
+ * Refuses "" (the FORM maps a blank field to null before calling this), "-5", "1,200", a leading dollar sign, "12.345", "1e3", "5.",
+ * ".5", surrounding spaces, a non-string, and any value above `RETIREMENT_MAX_ANNUAL_SPEND_CENTS`.
+ */
+export function dollarsToCents(text: string): DollarsToCentsResult {
+  if (typeof text !== 'string') return { ok: false };
+  const m = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(text);
+  if (!m) return { ok: false };
+  const whole = Number(m[1]);
+  const fraction = m[2] === undefined ? 0 : Number(m[2].padEnd(2, '0'));
+  const cents = whole * 100 + fraction;
+  if (cents > RETIREMENT_MAX_ANNUAL_SPEND_CENTS) return { ok: false };
+  return { ok: true, cents };
+}
+
+/**
+ * The canonical edit text for a whole number of cents: whole dollars without a decimal point ("1200000"), otherwise two
+ * decimals ("1234.50", "0.01"). `dollarsToCents(centsToDollarsText(x))` returns `x` for every valid `x`, so the form's
+ * prefill round-trips. Callers pass a valid spend (a non-negative integer); `null` is the form's blank, not this helper's.
+ */
+export function centsToDollarsText(cents: number): string {
+  const whole = Math.floor(cents / 100);
+  const rest = cents - whole * 100;
+  return rest === 0 ? String(whole) : `${whole}.${String(rest).padStart(2, '0')}`;
 }

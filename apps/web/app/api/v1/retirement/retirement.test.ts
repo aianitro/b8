@@ -10,6 +10,10 @@
 // NO JS CLOCK: valuation instants are literal timestamps, and "this month" is read from SQL where a test needs it.
 //
 // EVERYTHING IS FABRICATED: `zqrt1_` account ids, `ZQRT1` names, canary tokens and masks, round cents.
+//
+// RT2 (RT2-I1 to RT2-I10, plan/tasks/RT2-retirement-drawdown/SPEC.md as amended by GATES.md A0-1): the yearly spend and the
+// inflation rate round-trip, a PUT that omits them stores null and the default, a spend of 0 is stored as 0 (never null),
+// refusals echo nothing and write nothing, and the CHECKs are the backstop. Fabricated `zqrt2_` accounts.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -73,6 +77,8 @@ const clear = async () => {
   await q(`DELETE FROM account_balances WHERE account_id LIKE 'zqrt1\\_%'`);
   await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt1\\_%'`);
   await q(`DELETE FROM accounts WHERE id LIKE 'zqrt1\\_%'`);
+  await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt2\\_%'`);
+  await q(`DELETE FROM accounts WHERE id LIKE 'zqrt2\\_%'`);
 };
 
 beforeAll(async () => {
@@ -104,12 +110,12 @@ describe('retirement route (RT1-I)', () => {
     await account('zqrt1_c', { subtype: 'roth' });
     const first = await put({ ...SETTINGS, accountIds: ['zqrt1_b', 'zqrt1_a'] });
     expect(first.status).toBe(200);
-    expect(data(first).settings).toEqual({ ...SETTINGS, accountIds: ['zqrt1_a', 'zqrt1_b'] });
+    expect(data(first).settings).toEqual({ ...SETTINGS, annualSpendCents: null, inflationBp: 300, accountIds: ['zqrt1_a', 'zqrt1_b'] });
     expect(data(await get()).settings).toEqual(data(first).settings);
     const next = { birthYear: 1975, birthMonth: 2, retirementAge: 62, withdrawalAge: 67, growthBp: 735 };
     const second = await put({ ...next, accountIds: ['zqrt1_c'] });
     expect(second.status).toBe(200);
-    expect(data(await get()).settings).toEqual({ ...next, accountIds: ['zqrt1_c'] });
+    expect(data(await get()).settings).toEqual({ ...next, annualSpendCents: null, inflationBp: 300, accountIds: ['zqrt1_c'] });
     expect((await q('SELECT count(*)::int AS n FROM retirement_settings')).rows[0].n).toBe(1);
     expect((await stored()).links).toEqual(['zqrt1_c']);
   });
@@ -274,5 +280,127 @@ describe('retirement route (RT1-I)', () => {
       for (const c of d.accounts) expect(Object.keys(c).sort()).toEqual(['id', 'name', 'subtype', 'type']);
       for (const r of d.readings) expect(Object.keys(r).sort()).toEqual(['accountId', 'valueCents', 'valuedAt']);
     }
+  });
+});
+
+describe('retirement route, drawdown (RT2-I)', () => {
+  const spendRow = async () =>
+    (await q('SELECT annual_spend_cents, inflation_bp, count(*) OVER ()::int AS n FROM retirement_settings')).rows;
+
+  it('RT2-I1 a row inserted with only the RT1 columns reads back with spend null and inflation 300, and parses the schema', async () => {
+    await q(
+      `INSERT INTO retirement_settings (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp)
+       VALUES (TRUE, 1980, 6, 60, 65, 700)`
+    );
+    const r = await get();
+    expect(r.status).toBe(200);
+    expect(RetirementSettingsResponseSchema.safeParse(r.body.data).success).toBe(true);
+    expect(data(r).settings).toMatchObject({ annualSpendCents: null, inflationBp: 300 });
+  });
+
+  it('RT2-I2 spend 4,800,000 at 250 bp round-trips exactly; a second PUT with spend null stores NULL, still one row', async () => {
+    const first = await put({ ...SETTINGS, annualSpendCents: 4_800_000, inflationBp: 250, accountIds: [] });
+    expect(first.status).toBe(200);
+    expect(data(first).settings).toMatchObject({ annualSpendCents: 4_800_000, inflationBp: 250 });
+    expect(data(await get()).settings).toEqual(data(first).settings);
+    expect(await spendRow()).toEqual([{ annual_spend_cents: 4_800_000, inflation_bp: 250, n: 1 }]);
+    const cleared = await put({ ...SETTINGS, annualSpendCents: null, inflationBp: 250, accountIds: [] });
+    expect(cleared.status).toBe(200);
+    expect(data(await get()).settings?.annualSpendCents).toBeNull();
+    expect(await spendRow()).toEqual([{ annual_spend_cents: null, inflation_bp: 250, n: 1 }]);
+  });
+
+  it('RT2-I2 a spend of 0 is accepted and stored as 0, never null (GATES A0-1)', async () => {
+    const r = await put({ ...SETTINGS, annualSpendCents: 0, inflationBp: 300, accountIds: [] });
+    expect(r.status).toBe(200);
+    expect(data(await get()).settings?.annualSpendCents).toBe(0);
+    expect(await spendRow()).toEqual([{ annual_spend_cents: 0, inflation_bp: 300, n: 1 }]);
+  });
+
+  it('RT2-I3 a PUT that omits both new fields stores spend NULL and inflation 300; the earlier spend is not kept (negative control)', async () => {
+    await put({ ...SETTINGS, annualSpendCents: 4_800_000, inflationBp: 500, accountIds: [] });
+    const r = await put({ ...SETTINGS, accountIds: [] });
+    expect(r.status).toBe(200);
+    expect(data(r).settings).toMatchObject({ annualSpendCents: null, inflationBp: 300 });
+    expect(await spendRow()).toEqual([{ annual_spend_cents: null, inflation_bp: 300, n: 1 }]);
+  });
+
+  it('RT2-I4 out-of-range, fractional and string values are each 400 and the stored row is unchanged (negative control)', async () => {
+    await put({ ...SETTINGS, annualSpendCents: 4_800_000, inflationBp: 250, accountIds: [] });
+    const before = await stored();
+    const bodies = [
+      { annualSpendCents: -1 },
+      { annualSpendCents: 1.5 },
+      { annualSpendCents: 1_000_000_001 },
+      { annualSpendCents: '5' },
+      { inflationBp: -1 },
+      { inflationBp: 2501 },
+      { inflationBp: 2.5 },
+    ];
+    for (const extra of bodies) {
+      const r = await put({ ...SETTINGS, accountIds: [], ...extra });
+      expect(r.status, JSON.stringify(extra)).toBe(400);
+      expect(r.body.error?.code).toBe('INVALID_INPUT');
+    }
+    expect(await stored()).toEqual(before);
+  });
+
+  it('RT2-I5 a refused spend is not echoed in the answer', async () => {
+    const r = await put({ ...SETTINGS, annualSpendCents: 1_000_000_777, accountIds: [] });
+    expect(r.status).toBe(400);
+    expect(r.text).not.toContain('1000000777');
+    expect(r.text).not.toContain('777');
+  });
+
+  it('RT2-I6 a valid spend with an ineligible account is refused with the fixed sentence; spend, inflation and links are unchanged', async () => {
+    await account('zqrt2_ok');
+    await account('zqrt2_brok', { subtype: 'brokerage' });
+    await put({ ...SETTINGS, annualSpendCents: 1_200_000, inflationBp: 300, accountIds: ['zqrt2_ok'] });
+    const before = await stored();
+    const r = await put({ ...SETTINGS, annualSpendCents: 4_800_000, inflationBp: 900, accountIds: ['zqrt2_ok', 'zqrt2_brok'] });
+    expect(r.status).toBe(400);
+    expect(r.body.error?.message).toBe('Only a 401k, IRA, Roth or other retirement investment account can be linked.');
+    expect(await stored()).toEqual(before);
+    expect(await spendRow()).toEqual([{ annual_spend_cents: 1_200_000, inflation_bp: 300, n: 1 }]);
+  });
+
+  it('RT2-I7 the maximum values (spend 1,000,000,000, inflation 2500) round-trip exactly', async () => {
+    const r = await put({ ...SETTINGS, annualSpendCents: 1_000_000_000, inflationBp: 2500, accountIds: [] });
+    expect(r.status).toBe(200);
+    expect(data(await get()).settings).toMatchObject({ annualSpendCents: 1_000_000_000, inflationBp: 2500 });
+    expect(await spendRow()).toEqual([{ annual_spend_cents: 1_000_000_000, inflation_bp: 2500, n: 1 }]);
+  });
+
+  it('RT2-I8 401 with no credential, 403 for a read-scope PUT with a spend, 200 for a read-scope GET carrying both fields', async () => {
+    await put({ ...SETTINGS, annualSpendCents: 2_400_000, inflationBp: 300, accountIds: [] });
+    expect((await put({ ...SETTINGS, annualSpendCents: 1, accountIds: [] }, null)).status).toBe(401);
+    const refused = await put({ ...SETTINGS, annualSpendCents: 1, accountIds: [] }, readTok);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.code).toBe('INSUFFICIENT_SCOPE');
+    const r = await get(readTok);
+    expect(r.status).toBe(200);
+    expect(data(r).settings).toMatchObject({ annualSpendCents: 2_400_000, inflationBp: 300 });
+  });
+
+  it('RT2-I9 the database is the backstop: a negative spend and an inflation of 2501 raise check violations', async () => {
+    await put({ ...SETTINGS, accountIds: [] });
+    await expect(q('UPDATE retirement_settings SET annual_spend_cents = -1')).rejects.toMatchObject({
+      code: '23514', constraint: 'retirement_settings_annual_spend_range',
+    });
+    await expect(q('UPDATE retirement_settings SET inflation_bp = 2501')).rejects.toMatchObject({
+      code: '23514', constraint: 'retirement_settings_inflation_bp_range',
+    });
+    // A zero spend is allowed by the CHECK (GATES A0-1).
+    expect((await q('UPDATE retirement_settings SET annual_spend_cents = 0')).rowCount).toBe(1);
+  });
+
+  it('RT2-I10 with a spend stored, the account list is still only eligible accounts and the start is still the latest reading', async () => {
+    await account('zqrt2_k', { subtype: '401k' });
+    await account('zqrt2_brok', { subtype: 'brokerage' });
+    await valuation('zqrt2_k', '2000.00', '2026-11-30T12:00:00Z');
+    await valuation('zqrt2_k', '1000.00', '2026-10-01T12:00:00Z');
+    const d = data(await put({ ...SETTINGS, annualSpendCents: 1_200_000, inflationBp: 300, accountIds: ['zqrt2_k'] }));
+    expect(d.accounts.filter((a) => a.id.startsWith('zqrt2_')).map((a) => a.id)).toEqual(['zqrt2_k']);
+    expect(d.readings).toEqual([{ accountId: 'zqrt2_k', valueCents: 200_000, valuedAt: '2026-11-30' }]);
   });
 });

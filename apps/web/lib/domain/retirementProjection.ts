@@ -34,7 +34,32 @@
 // points, so the chart draws no series rather than a flat line at zero. A start of 0 is a real reading and projects to 0
 // at every age. The sign is not touched: only non-liability investment accounts may be linked (the route's write-time
 // rule), so the start is a magnitude already, and nothing here clamps or abs()es it.
+//
+// ─── RT2: THE DRAWDOWN (plan/tasks/RT2-retirement-drawdown, SPEC "The model, fully stated", GATES A0) ──────────
+//
+// With a yearly spend set (integer cents in TODAY's dollars), the projection becomes a drawdown. With the spend null
+// (blank) nothing below runs and the result is exactly RT1's, key for key, so an existing row's page cannot move.
+// `t` counts whole months from today, as above, and:
+//   g = (1 + growth)^(1/12)   q = (1 + inflation)^(1/12)   W(t) = (spend / 12) × q^t   F = max(0, 12×R − ageMonths)
+//   B(t) = start × (1 + growth)^(t/12) for t ≤ F           (the RT1 expression itself, so "At R" is unchanged)
+//   B(t+1) = (B(t) − W(t)) × g for t ≥ F                    (withdraw at the START of the month, then grow)
+// The order is the decision that moves the answer most: growing first would credit a month's growth on money that has
+// already been spent, and the tests pin that it is not used. Inflation counts from TODAY, not from the retirement date,
+// so the first withdrawal is already today's spend translated to that date, and twelve months from today the spend is
+// exactly (1 + inflation) times today's. The spend is never rounded to a whole cent per month: a spend that is not a
+// multiple of 12 cents leaves a fraction of a cent each month, and rounding it would end a balance that should reach
+// exactly zero one month late.
+//
+// ONE ROUNDING, AS RT1: the recursion carries the unrounded double, and only the reported value of an instant is rounded
+// (half away from zero) and clamped at 0. The reported value is normalised so it is never -0. The depletion instant `T`
+// is the first t ≥ F whose REPORTED value is ≤ 0, so float dust of a balance that should be exactly zero cannot move
+// it by a month. The chart ends at E = min(T, C), where C is the month the person turns `RETIREMENT_MAX_AGE`; a balance
+// still positive at C "lasts past" that age. A balance beyond Number.MAX_SAFE_INTEGER at any instant up to E makes the
+// whole drawdown unknown (`lasts: null`), never a precision-damaged depletion age.
+//
+// The first-withdrawal age (the 401k marker) never gates spending: spending starts at the retirement age (owner D1).
 
+import { RETIREMENT_INFLATION_DEFAULT_BP, RETIREMENT_MAX_AGE } from '@b8/contracts/retirement';
 import { cents } from './giftMatch';
 
 /** A milestone that is behind today has no value and no marker; one exactly at today sits on today's point. */
@@ -49,14 +74,20 @@ export interface RetirementMilestone {
   /** The calendar year and month this age is reached (the birth month of birthYear + age). */
   year: number;
   month: number;
-  /** The projected value in integer cents; null when passed, when there is no start, or beyond the safe range. */
+  /**
+   * The projected value in integer cents; null when passed, when there is no start, or beyond the safe range. With a
+   * spend (RT2), the withdrawal milestone is the drawdown balance, and a real 0 once the money has run out.
+   */
   valueCents: number | null;
 }
 
 export interface RetirementPoint {
-  /** 'today' for the first point; 'age' for every whole age after it. */
-  kind: 'today' | 'age';
-  /** Age in years: whole for an 'age' point, ageMonths / 12 for today's (59.5 for 59 years 6 months). */
+  /**
+   * 'today' for the first point; 'age' for every whole age after it; 'end' (RT2 only) for the depletion instant when it
+   * does not fall on a whole age.
+   */
+  kind: 'today' | 'age' | 'end';
+  /** Age in years: whole for an 'age' point, ageMonths / 12 for today's (59.5 for 59 years 6 months) and for an 'end'. */
   age: number;
   /** Whole months from today (0 for today's point). */
   monthsAhead: number;
@@ -77,6 +108,40 @@ export interface RetirementProjectionInput {
   growthBp: number;
   /** The sum of the linked accounts' latest readings in integer cents, or null when there is none. */
   startCents: number | null;
+  /**
+   * RT2: the yearly spend in today's dollars, integer cents. `null` or absent is "no drawdown" (the RT1 result exactly);
+   * 0 is a real drawdown that withdraws nothing (GATES A0-1).
+   */
+  annualSpendCents?: number | null;
+  /** RT2: yearly inflation of the spend in whole basis points. Read only when a spend is set. */
+  inflationBp?: number;
+}
+
+/**
+ * How long the money lasts (RT2). `until`: the reported balance first reaches 0 at `monthsAhead` (= T) months from today,
+ * when the person is `ageMonths` old, in calendar `year`/`month`. `past`: it is still above zero at `RETIREMENT_MAX_AGE`.
+ */
+export type RetirementLasts =
+  | { kind: 'until'; monthsAhead: number; ageMonths: number; year: number; month: number }
+  | { kind: 'past'; age: number };
+
+/** The drawdown facts (RT2), present on a result only when a spend is set. */
+export interface RetirementDrawdown {
+  annualSpendCents: number;
+  inflationBp: number;
+  /** F: whole months from today to the first withdrawal (0 when the retirement age is today or behind it). */
+  firstWithdrawalMonths: number;
+  /** C: whole months from today to `RETIREMENT_MAX_AGE` (0 when already that old). */
+  capMonths: number;
+  /** "Lasts until" or "lasts past"; null when nothing is projected (null start) or the balance leaves the safe range. */
+  lasts: RetirementLasts | null;
+  /** E = min(T, C): the instant of the last point, in months from today; null exactly when `lasts` is null. */
+  endMonths: number | null;
+  /**
+   * The reported (once-rounded, clamped) balance at every month 0..E, so `monthlyCents[t]` is B(t) as the page would show
+   * it. Empty when `lasts` is null. The points and the withdrawal milestone are read from this same array.
+   */
+  monthlyCents: number[];
 }
 
 export type RetirementProjection =
@@ -87,8 +152,14 @@ export type RetirementProjection =
       startCents: number | null;
       retirement: RetirementMilestone;
       withdrawal: RetirementMilestone;
-      /** Today's point, then one point per whole age after today up to the withdrawal age. Empty when the start is null. */
+      /**
+       * Today's point, then one point per whole age after today up to the withdrawal age. Empty when the start is null.
+       * With a spend (RT2) the points run to `drawdown.endMonths` instead, ending with an 'end' point when that instant is
+       * not a whole age.
+       */
       points: RetirementPoint[];
+      /** RT2 only: absent (not undefined-valued) when no spend is set, so a null spend deep-equals the RT1 result. */
+      drawdown?: RetirementDrawdown;
     }
   /** `invalid-birth`: the birth year-month is after today's. `age-order`: retirement age is after the withdrawal age. */
   | { ok: false; reason: 'invalid-birth' | 'age-order' | 'invalid-today' };
@@ -155,14 +226,129 @@ export function projectRetirement(input: RetirementProjectionInput): RetirementP
     }
   }
 
-  return {
-    ok: true,
-    ageMonths,
-    startCents,
-    retirement: milestone(input.retirementAge),
-    withdrawal: milestone(input.withdrawalAge),
-    points,
+  const spend = input.annualSpendCents;
+  if (spend === null || spend === undefined) {
+    return {
+      ok: true,
+      ageMonths,
+      startCents,
+      retirement: milestone(input.retirementAge),
+      withdrawal: milestone(input.withdrawalAge),
+      points,
+    };
+  }
+  return projectDrawdown(input, now, ageMonths, spend, input.inflationBp ?? RETIREMENT_INFLATION_DEFAULT_BP, milestone);
+}
+
+/** The reported value of an unrounded balance: one rounding, clamped at 0, never -0. Null beyond the safe range. */
+function reported(raw: number): number | null {
+  if (!(raw <= Number.MAX_SAFE_INTEGER)) return null; // also catches NaN and +Infinity
+  const rounded = roundHalfAwayFromZero(raw);
+  return rounded > 0 ? rounded : 0;
+}
+
+/**
+ * The drawdown result (see the RT2 header). The retirement milestone and every instant up to F are the RT1 expression;
+ * from F on, the recursion carries the unrounded balance and only reports a rounded one.
+ */
+function projectDrawdown(
+  input: RetirementProjectionInput,
+  now: { year: number; month: number },
+  ageMonths: number,
+  spend: number,
+  inflationBp: number,
+  milestone: (age: number) => RetirementMilestone
+): RetirementProjection & { ok: true } {
+  const { startCents, growthBp } = input;
+  const F = Math.max(0, 12 * input.retirementAge - ageMonths);
+  const C = Math.max(0, 12 * RETIREMENT_MAX_AGE - ageMonths);
+  const retirement = milestone(input.retirementAge);
+  const rt1Withdrawal = milestone(input.withdrawalAge);
+  const drawdown: RetirementDrawdown = {
+    annualSpendCents: spend,
+    inflationBp,
+    firstWithdrawalMonths: F,
+    capMonths: C,
+    lasts: null,
+    endMonths: null,
+    monthlyCents: [],
   };
+  const calendar = (n: number) => {
+    const total = now.year * 12 + (now.month - 1) + n;
+    return { year: Math.floor(total / 12), month: (total % 12) + 1 };
+  };
+
+  // A null start projects nothing, as in RT1: no points, null milestones, an unknown "lasts".
+  if (startCents === null) {
+    return { ok: true, ageMonths, startCents, retirement, withdrawal: rt1Withdrawal, points: [], drawdown };
+  }
+
+  const growth = (10000 + growthBp) / 10000;
+  const g = Math.pow(growth, 1 / 12);
+  const inflation = (10000 + inflationBp) / 10000;
+  const monthly = spend / 12; // a fraction of a cent on purpose: never rounded per month
+  const values: number[] = []; // the reported value of every instant 0..E
+  let balance = 0;
+  let overflow = false;
+  let lasts: RetirementLasts | null = null;
+  for (let t = 0; ; t++) {
+    // Up to F the balance is the RT1 closed form of the same month, so it cannot drift from the growth-only figure.
+    if (t <= F) balance = startCents * Math.pow(growth, t / 12);
+    const shown = reported(balance);
+    if (shown === null) {
+      overflow = true;
+      break;
+    }
+    values.push(shown);
+    if (t >= F && shown <= 0) {
+      const at = calendar(t);
+      lasts = { kind: 'until', monthsAhead: t, ageMonths: ageMonths + t, year: at.year, month: at.month };
+      break;
+    }
+    if (t >= C) {
+      lasts = { kind: 'past', age: RETIREMENT_MAX_AGE };
+      break;
+    }
+    if (t >= F) balance = (balance - monthly * Math.pow(inflation, t / 12)) * g;
+  }
+
+  if (overflow || lasts === null) {
+    // The whole drawdown is unknown. Today's point keeps the start (it is a reading, not a projection); every later
+    // value is null, so the page draws no series past today and states no depletion age.
+    const points: RetirementPoint[] = [
+      { kind: 'today', age: ageMonths / 12, monthsAhead: 0, year: now.year, month: now.month, valueCents: valueAfterMonths(startCents, growthBp, 0) },
+    ];
+    for (let age = Math.floor(ageMonths / 12) + 1; age <= input.withdrawalAge; age++) {
+      const n = 12 * age - ageMonths;
+      points.push({ kind: 'age', age, monthsAhead: n, year: input.birthYear + age, month: input.birthMonth, valueCents: null });
+    }
+    const withdrawal = rt1Withdrawal.status === 'passed' ? rt1Withdrawal : { ...rt1Withdrawal, valueCents: null };
+    return { ok: true, ageMonths, startCents, retirement, withdrawal, points, drawdown };
+  }
+
+  const E = values.length - 1;
+  drawdown.lasts = lasts;
+  drawdown.endMonths = E;
+  drawdown.monthlyCents = values;
+
+  // Today's point, every whole age strictly after today up to E, then E itself when it is not already one of them.
+  const points: RetirementPoint[] = [{ kind: 'today', age: ageMonths / 12, monthsAhead: 0, year: now.year, month: now.month, valueCents: values[0] }];
+  for (let age = Math.floor(ageMonths / 12) + 1; 12 * age - ageMonths <= E; age++) {
+    const n = 12 * age - ageMonths;
+    points.push({ kind: 'age', age, monthsAhead: n, year: input.birthYear + age, month: input.birthMonth, valueCents: values[n] });
+  }
+  if (E > 0 && (ageMonths + E) % 12 !== 0) {
+    const at = calendar(E);
+    points.push({ kind: 'end', age: (ageMonths + E) / 12, monthsAhead: E, year: at.year, month: at.month, valueCents: values[E] });
+  }
+
+  // "At W" is the drawdown balance while money remains and a real 0 from T on. W ≤ RETIREMENT_MAX_AGE, so n ≤ C, and an
+  // n beyond E can only be at or after T.
+  const n = rt1Withdrawal.monthsAhead;
+  const withdrawal: RetirementMilestone =
+    rt1Withdrawal.status === 'passed' ? rt1Withdrawal : { ...rt1Withdrawal, valueCents: n <= E ? values[n] : 0 };
+
+  return { ok: true, ageMonths, startCents, retirement, withdrawal, points, drawdown };
 }
 
 // ─── The starting value ──────────────────────────────────────────────────────────────────────
