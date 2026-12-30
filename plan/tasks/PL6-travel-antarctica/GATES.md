@@ -53,3 +53,9 @@ point (-78, 0) kept.
 ## G4 — PASS 2026-12-30 (orchestrator)
 G1.sha256 OK ×4; lint exit 0 (5 pre-existing warnings); build green; full unit suite in the pre-commit hook.
 Cost: spec-writer, contract-guardian (Sonnet, one return), implementer, adversarial-reviewer — one fresh agent each.
+
+## Post-push CI fix — 2026-12-30 (orchestrator)
+CI on `3840cdf` failed PL6-M2 and PL6-M16: the raw-float anchor hash (T6's last token) is platform-dependent (CI Linux
+x64 vs macOS arm64 trig last-bit differences); the outline and otherLand hashes matched. A4: anchors rounded to 6
+decimals before hashing, new literal measured at `3840cdf` (projection.ts and every non-AQ point unchanged from
+`9d5af31` by git diff). Test-only change; nothing deployed in between (deploy waits for CI green).
