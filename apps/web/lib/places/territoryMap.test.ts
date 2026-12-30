@@ -511,7 +511,7 @@ describe('PL5-M12: the legend text is unchanged', () => {
 describe('PL5-M13: accessible names', () => {
   const members: PlaceMember[] = [{ ...ANN, counts: { countries: 3, states: 1, parks: 2, territories: 2, cities: 0 } }];
   it('the World name gains the territory count after the country count', () => {
-    expect(mapLabel('world', members)).toBe('World map of countries visited. ZQPL5 Ann: 3 of 195 countries, 2 of 47 territories.');
+    expect(mapLabel('world', members)).toBe('World map of countries visited. ZQPL5 Ann: 5 of 242 countries.');
   });
   it('the US name is byte-identical to before PL5', () => {
     expect(mapLabel('us', members)).toBe('US map of states and national parks visited. ZQPL5 Ann: 1 of 51 states, 2 of 63 parks.');

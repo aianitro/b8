@@ -95,7 +95,7 @@ describe('PL6-U4: countsText reads "n of 47 territories"', () => {
   it('a real count and a real 0', () => {
     expect(countsText({ counts: counts(1) }).territories).toBe('1 of 47 territories');
     expect(countsText({ counts: counts(0) }).territories).toBe('0 of 47 territories');
-    expect(countsText({ counts: counts(0) }).countries).toBe('3 of 195 countries');
+    expect(countsText({ counts: counts(1) }).countries).toBe('4 of 242 countries');
   });
   it('"of 47" is derived from the catalog, never typed in the code', () => {
     expect(PLACE_TERRITORY_COUNT).toBe(PLACE_TERRITORIES.length);
@@ -107,10 +107,10 @@ describe('PL6-U5: chips and screen-reader text', () => {
   const members: PlaceMember[] = [{ id: 4, displayName: 'ZQPL6 Ann', pinColor: 'blue', counts: counts(1) }];
   it('the chip shows the count after the countries, short and in full', () => {
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members }));
-    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">3 · 1 · 1 · 2 · 4<\/span><span data-counts="4" class="sr-only">3 of 195 countries · 1 of 47 territories · 1 of 51 states · 2 of 63 parks · 4 cities<\/span>/);
+    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">4 · 1 · 2<\/span><span data-counts="4" class="sr-only">4 of 242 countries · 1 of 51 states · 2 of 63 parks<\/span>/);
   });
   it('the World name carries it, the US name does not', () => {
-    expect(mapLabel('world', members)).toContain('3 of 195 countries, 1 of 47 territories');
+    expect(mapLabel('world', members)).toContain('4 of 242 countries.');
     expect(mapLabel('us', members)).not.toContain('territor');
   });
 });

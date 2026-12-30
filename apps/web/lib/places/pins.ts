@@ -171,7 +171,8 @@ export function farParksVisited(visits: readonly PlaceVisit[]): string[] {
  */
 export function countsText(m: Pick<PlaceMember, 'counts'>): { countries: string; territories: string; states: string; parks: string; cities: string } {
   return {
-    countries: `${m.counts.countries} of ${PLACE_COUNTRY_COUNT} countries`,
+    // Owner 2026-12-30: territories count as countries in what is shown (the payload keeps them apart).
+    countries: `${m.counts.countries + m.counts.territories} of ${PLACE_COUNTRY_COUNT + PLACE_TERRITORY_COUNT} countries`,
     territories: `${m.counts.territories} of ${PLACE_TERRITORY_COUNT} territories`,
     states: `${m.counts.states} of ${PLACE_STATE_COUNT} states`,
     parks: `${m.counts.parks} of ${PLACE_PARK_COUNT} parks`,
@@ -183,7 +184,7 @@ export function countsText(m: Pick<PlaceMember, 'counts'>): { countries: string;
 export function mapLabel(view: PlaceMapGeometry['view'], members: readonly PlaceMember[]): string {
   const who = members.map((m) => {
     const t = countsText(m);
-    return view === 'world' ? `${m.displayName}: ${t.countries}, ${t.territories}` : `${m.displayName}: ${t.states}, ${t.parks}`;
+    return view === 'world' ? `${m.displayName}: ${t.countries}` : `${m.displayName}: ${t.states}, ${t.parks}`;
   });
   const title = view === 'world' ? 'World map of countries visited' : 'US map of states and national parks visited';
   return who.length ? `${title}. ${who.join('. ')}.` : `${title}. No household members yet.`;

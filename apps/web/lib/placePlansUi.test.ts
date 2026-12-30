@@ -89,7 +89,10 @@ const VISITS: PlaceVisit[] = [
  */
 /** Owner 2026-12-29: the US map draws a grey tree per park nobody shown has been to, plus its legend; strip exactly those. */
 const OPEN_PARK_MARKUP = /<span data-open-park="[a-z]+"[^>]*><svg[^>]*><path[^>]*><\/path><path[^>]*><\/path><\/svg><\/span>|<p data-open-park-legend=""[^>]*><svg[^>]*><path[^>]*><\/path><\/svg>Not visited yet<\/p>/g;
-const withoutOpenParks = (html: string) => html.replace(OPEN_PARK_MARKUP, '');
+// Owner 2026-12-30: territories count as countries in the World label ("of 242 countries"); the fixture has no
+// territory visit, so mapping back to the PL5 wording restores the pinned render exactly.
+const withoutOpenParks = (html: string) => html.replace(OPEN_PARK_MARKUP, '')
+  .replace(/ of 242 countries/g, ` of 195 countries, 0 of 47 territories`);
 const BEFORE: Record<string, string> = {
   // Re-pinned for PL3 (2026-12-26): all four renders now carry the city layer and the finer outline
   // path data. PL3-W1 (lib/places/mapCitiesUi.test.ts) proves that nothing else in them changed: it

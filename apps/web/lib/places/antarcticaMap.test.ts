@@ -354,8 +354,8 @@ describe('PL6-M9: labels', () => {
   const members: PlaceMember[] = [{ ...ANN, counts: { countries: 3, states: 1, parks: 2, territories: 1, cities: 0 } }];
   it('the World name reads "n of 47 territories", the denominator from the catalog', () => {
     expect(PLACE_TERRITORY_COUNT).toBe(47);
-    expect(mapLabel('world', members)).toBe('World map of countries visited. ZQPL6 Ann: 3 of 195 countries, 1 of 47 territories.');
-    expect(mapLabel('world', [ANN])).toBe('World map of countries visited. ZQPL6 Ann: 0 of 195 countries, 0 of 47 territories.');
+    expect(mapLabel('world', members)).toBe('World map of countries visited. ZQPL6 Ann: 4 of 242 countries.');
+    expect(mapLabel('world', [ANN])).toBe('World map of countries visited. ZQPL6 Ann: 0 of 242 countries.');
   });
   it('the US name is byte-identical to before PL6', () => {
     expect(mapLabel('us', members)).toBe('US map of states and national parks visited. ZQPL6 Ann: 1 of 51 states, 2 of 63 parks.');
@@ -385,6 +385,8 @@ const w1Normalise = (html: string) => html.replace(/<svg data-city-layer=""[^>]*
   .replace(/<path data-outline="(?:AG|GD|LC|LI|MT|PW|SC|TO|VC)"[^>]*?(?:\/>|><\/path>)/g, '')
   .replace(new RegExp(`<path data-outline="(?:${W1_TERRITORY_CODES.join('|')})"[^>]*?(?:\\/>|><\\/path>)`, 'g'), '')
   .replace(new RegExp(`, 0 of ${PLACE_TERRITORY_COUNT} territories`, 'g'), '')
+  // Owner 2026-12-30: territories count as countries in the label ("of 242 countries"); the fixture has none, so map back.
+  .replace(/ of 242 countries/g, ' of 195 countries')
   .replace(/viewBox="0 0 960 \d+"/g, 'viewBox="0 0 960 H"')
   .replace(/(top:clamp\(\d+px, )-?[\d.]+%/g, '$1T%')
   .replace(/(<path data-outline="[A-Z]{2}" d=")[^"]*"/g, '$1"')

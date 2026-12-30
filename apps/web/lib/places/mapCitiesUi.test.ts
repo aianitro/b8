@@ -110,6 +110,8 @@ const PL6_PIN_TOP = /(top:clamp\(\d+px, )-?[\d.]+%/g;
 const normalise = (html: string, view: 'world' | 'us' = 'world') => html.replace(LAYER, '')
   .replace(view === 'world' ? PL3A_OUTLINES : /(?!)/g, '')
   .replace(view === 'world' ? PL5_TERRITORY_OUTLINES : /(?!)/g, '')
+  // Owner 2026-12-30: territories count as countries in the label; the fixture has none, so map back first.
+  .replace(view === 'world' ? / of 242 countries/g : /(?!)/g, ' of 195 countries')
   .replace(view === 'world' ? PL5_TERRITORY_LABEL : /(?!)/g, '')
   .replace(view === 'world' ? PL6_VIEWBOX : /(?!)/g, 'viewBox="0 0 960 H"')
   .replace(view === 'world' ? PL6_PIN_TOP : /(?!)/g, (_all: string, head: string) => `${head}T%`)

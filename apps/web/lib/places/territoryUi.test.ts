@@ -92,7 +92,7 @@ describe('PL5-U3: countsText reads "N of 47 territories", right after the countr
   it('the other texts keep their wording, and territories is the key after countries', () => {
     const t = countsText({ counts: counts(2) });
     expect(Object.keys(t)).toEqual(['countries', 'territories', 'states', 'parks', 'cities']);
-    expect(t.countries).toBe('3 of 195 countries');
+    expect(t.countries).toBe('5 of 242 countries');
     expect([t.states, t.parks, t.cities]).toEqual(['1 of 51 states', '2 of 63 parks', '4 cities']);
   });
 });
@@ -101,11 +101,11 @@ describe('PL5-U4: chips and the map name show the territory count', () => {
   const members: PlaceMember[] = [{ id: 4, displayName: 'ZQPL5 Ann', pinColor: 'blue', counts: counts(2) }];
   it('the chip shows it after the countries, short and in full', () => {
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members }));
-    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">3 · 2 · 1 · 2 · 4<\/span><span data-counts="4" class="sr-only">3 of 195 countries · 2 of 47 territories · 1 of 51 states · 2 of 63 parks · 4 cities<\/span>/);
-    expect(html).toContain('Counts are countries · territories · states · parks · cities.');
+    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">5 · 1 · 2<\/span><span data-counts="4" class="sr-only">5 of 242 countries · 1 of 51 states · 2 of 63 parks<\/span>/);
+    expect(html).toContain('Counts are countries · states · parks.');
   });
   it('the World name carries it and the US name does not', () => {
-    expect(mapLabel('world', members)).toContain('3 of 195 countries, 2 of 47 territories');
+    expect(mapLabel('world', members)).toContain('5 of 242 countries.');
     expect(mapLabel('us', members)).not.toContain('territor');
   });
 });
