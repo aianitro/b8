@@ -153,13 +153,15 @@ describe('PL4-M8: city pin rows count as drawn rows for label avoidance', () => 
 });
 
 describe('PL4-M9: city pins are outside the level-gated label groups', () => {
-  it('sits after the city layer, never inside a data-tier group, so it shows at level 1', () => {
+  it('sits after the city layer, never inside a data-tier group, and shows from city level 1 up', () => {
     const html = render('world', [fact({})]);
     const layerEnd = html.indexOf('</svg>', html.indexOf('data-city-layer'));
     expect(html.indexOf('data-city-pin')).toBeGreaterThan(layerEnd);
     expect(html.slice(html.indexOf('data-city-layer'), layerEnd)).not.toContain('data-city-pin');
     const row = html.match(/<span[^>]*data-city-row=""[^>]*>/)?.[0] ?? '';
-    expect(row).not.toMatch(/hidden/);
+    expect(row).toMatch(/\bhidden\b/);
+    for (const level of [1, 2, 3, 4]) expect(row).toContain(`[[data-city-level=&#x27;${level}&#x27;]_&amp;]:flex`);
+    expect(row).not.toContain('[[data-city-level=&#x27;0&#x27;]');
     expect(row).toContain('[scale:calc(1/var(--map-z,1))]');
   });
   it('gives each row a tooltip naming the city and linking each member\'s item', () => {

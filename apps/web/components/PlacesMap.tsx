@@ -72,7 +72,8 @@
 //
 // CITY PINS (PL4, plan/tasks/PL4-travel-cities/SPEC.md R16, R17). The household's own cities (`cityFacts`, the travel
 // map's resolved cities) are drawn as their own rows of pins at their own points (`lib/places/cityPins.ts`), after the
-// place rows, OUTSIDE the city label layer and its level groups, so they show at every zoom. A city pin is a DIAMOND in the
+// place rows, OUTSIDE the city label layer and its level groups. A row shows only from the first city level's zoom up
+// (`CITY_PIN_ROW_GATE`); below it the city only shades its parent. A city pin is a DIAMOND in the
 // member's colour, filled when visited and outlined when planned, the same 16 px box and 22 px step as every pin, in the
 // browser and the installed app alike: visibly not a circle, a teardrop or a tree. It carries `data-city-pin` and never
 // `data-pin` or `data-plan-pin`, so every existing pin count, and the markup of a map with no city, is unchanged. Its row
@@ -126,6 +127,9 @@ const CITY_TIER_CLASS: Record<(typeof CITY_LEVELS)[number], string> = {
   3: "hidden [[data-city-level='3']_&]:inline [[data-city-level='4']_&]:inline",
   4: "hidden [[data-city-level='4']_&]:inline",
 };
+// A city pin row shows only once the map is zoomed to the first city level (CITY_ZOOMS[0]); at lower zoom the city
+// still shades its parent. `flex` is the row's display, so the gate turns it back on as flex, not inline.
+const CITY_PIN_ROW_GATE = "hidden [[data-city-level='1']_&]:flex [[data-city-level='2']_&]:flex [[data-city-level='3']_&]:flex [[data-city-level='4']_&]:flex";
 const CITY_LAYER_STYLE: CSSProperties = {
   width: counterZoomSize, height: counterZoomSize, transform: counterZoomScale, transformOrigin: '0 0', fontSize: `${CITY_FONT_PX}px`,
 };
@@ -238,7 +242,7 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
         ))}
         {cityRows.map((row) => (
           <span key={row.key} data-pin-row={row.key} data-city-row="" style={rowPosition(geo, row)}
-            className="absolute flex -translate-x-1/2 -translate-y-1/2 gap-1.5 [scale:calc(1/var(--map-z,1))]">
+            className={`${CITY_PIN_ROW_GATE} absolute -translate-x-1/2 -translate-y-1/2 gap-1.5 [scale:calc(1/var(--map-z,1))]`}>
             {row.pins.map(({ memberId, planned: hollow }) => {
               const member = byId.get(memberId);
               if (!member) return null;
