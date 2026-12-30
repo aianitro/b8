@@ -51,6 +51,9 @@ const VISITS: PlaceVisit[] = [
  * sha256 of the W1-normalised render of this fixture on the tree before PL3 (`bee709d`), World and
  * US, Everyone and focused on member 9 (SPEC-PL3 P1).
  */
+/** Owner 2026-12-29: the US map draws a grey tree per park nobody shown has been to, plus its legend; strip exactly those. */
+const OPEN_PARK_MARKUP = /<span data-open-park="[a-z]+"[^>]*><svg[^>]*><path[^>]*><\/path><path[^>]*><\/path><\/svg><\/span>|<p data-open-park-legend=""[^>]*><svg[^>]*><path[^>]*><\/path><\/svg>Not visited yet<\/p>/g;
+const withoutOpenParks = (html: string) => html.replace(OPEN_PARK_MARKUP, '');
 const HEAD_NORMALISED: Record<string, string> = {
   // World null and US null re-pinned 2026-12-29: one split glyph per place replaced the teardrop per member
   // (pin markup only; the outlines and the city layer are untouched by that change).
@@ -161,7 +164,7 @@ describe('the city layer (PL3-W1 to W6)', () => {
         const firstRow = html.indexOf('data-pin-row');
         expect(firstRow === -1 || firstRow > at + layer.length).toBe(true);
         expect((html.match(PL3A_OUTLINES) ?? []).length, `${view} ${who} PL3a outlines`).toBe(view === 'world' ? 9 : 2); // US: the SC and MT states
-        expect(sha(normalise(html, view)), `${view} ${who}`).toBe(HEAD_NORMALISED[`${view} ${who}`]);
+        expect(sha(normalise(withoutOpenParks(html), view)), `${view} ${who}`).toBe(HEAD_NORMALISED[`${view} ${who}`]);
       }
     }
     // Control: a different fill, or a different class on the zoom layer, fails the same comparison.

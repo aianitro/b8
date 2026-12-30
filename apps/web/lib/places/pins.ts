@@ -27,11 +27,14 @@ import {
   PLACE_KINDS, PLACE_PARK_COUNT, PLACE_STATE_COUNT, PLACE_COUNTRY_COUNT, placeLookup,
   type PlaceKind, type PlaceMember, type PlaceVisit,
 } from '@b8/contracts/places';
+import { PLACE_PARKS } from '@b8/contracts/placesCatalog';
 import type { PlaceMapGeometry } from './geometry';
 import { projectUs, projectWorld } from './projection';
 
 /** A pin's width on screen, CSS pixels, at every map width (a white ring is drawn round it). */
 export const PIN_PX = 16;
+/** The fill of a park tree nobody shown has been to or planned: Tailwind gray-400, muted on land grey and white. */
+export const OPEN_PARK_FILL = '#9ca3af';
 /** Centre-to-centre distance of two pins in one row: the pin and a 6 px gap (the rings take 4 of it). */
 export const PIN_STEP_PX = 22;
 
@@ -115,6 +118,24 @@ export function rowPosition(geo: PlaceMapGeometry, row: Pick<PinRow, 'anchorX' |
     left: `clamp(${half}px, ${r2((row.anchorX / geo.width) * 100)}%, calc(100% - ${half}px))`,
     top: `clamp(${PIN_PX / 2 + 2}px, ${r2((row.anchorY / geo.height) * 100)}%, calc(100% - ${PIN_PX / 2 + 2}px))`,
   };
+}
+
+/**
+ * The national parks the US map draws that no shown pin row covers (owner 2026-12-29: show the parks nobody has
+ * been to yet). `rows` are the pin rows the map draws (visited or planned by whoever the map shows) and `known` the
+ * member ids it can colour, so a focused map lists the parks that member has neither been to nor planned. Catalog
+ * order; the World view draws none.
+ */
+export function openParks(
+  geo: PlaceMapGeometry, rows: readonly { kind: PlaceKind; code: string; pins: readonly { memberId: number }[] }[], known: ReadonlySet<number>,
+): { code: string; anchorX: number; anchorY: number }[] {
+  if (geo.view !== 'us') return [];
+  const drawn = new Set(rows.filter((r) => r.kind === 'park' && r.pins.some((p) => known.has(p.memberId))).map((r) => r.code));
+  return PLACE_PARKS.flatMap((p) => {
+    if (drawn.has(p.code)) return [];
+    const a = anchorOf(geo, 'park', p.code);
+    return a ? [{ code: p.code, anchorX: a[0], anchorY: a[1] }] : [];
+  });
 }
 
 /** The parks the household visited that the US map cannot draw, by name, in catalog order (S9). */

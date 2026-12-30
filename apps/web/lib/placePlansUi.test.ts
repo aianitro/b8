@@ -87,6 +87,9 @@ const VISITS: PlaceVisit[] = [
  * sha256 of `PlacesMap`'s static render of that fixture, taken on the tree before PL2 (HEAD 7df8bf9)
  * for World and US, Everyone and focused on member 9. A different render with no plans fails here.
  */
+/** Owner 2026-12-29: the US map draws a grey tree per park nobody shown has been to, plus its legend; strip exactly those. */
+const OPEN_PARK_MARKUP = /<span data-open-park="[a-z]+"[^>]*><svg[^>]*><path[^>]*><\/path><path[^>]*><\/path><\/svg><\/span>|<p data-open-park-legend=""[^>]*><svg[^>]*><path[^>]*><\/path><\/svg>Not visited yet<\/p>/g;
+const withoutOpenParks = (html: string) => html.replace(OPEN_PARK_MARKUP, '');
 const BEFORE: Record<string, string> = {
   // Re-pinned for PL3 (2026-12-26): all four renders now carry the city layer and the finer outline
   // path data. PL3-W1 (lib/places/mapCitiesUi.test.ts) proves that nothing else in them changed: it
@@ -146,7 +149,8 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
     for (const view of ['world', 'us'] as const) {
       for (const who of [null, 9]) {
         const without = renderToStaticMarkup(createElement(PlacesMap, { view, members: MEMBERS, visits: VISITS, who }));
-        expect(createHash('sha256').update(without).digest('hex')).toBe(BEFORE[`${view} ${who}`]);
+        expect(without.match(OPEN_PARK_MARKUP)?.length ?? 0, `${view} ${who} open parks`).toBe(view === 'us' ? 62 : 0); // npsa, the fixture's one park, is off the US map
+        expect(createHash('sha256').update(withoutOpenParks(without)).digest('hex')).toBe(BEFORE[`${view} ${who}`]);
         expect(renderToStaticMarkup(createElement(PlacesMap, { view, members: MEMBERS, visits: VISITS, who, facts: [] }))).toBe(without);
       }
     }

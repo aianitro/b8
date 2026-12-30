@@ -27,7 +27,7 @@ import { PLACE_COUNTRIES, PLACE_PARKS, PLACE_STATES } from '@b8/contracts/places
 import { mapWorld } from './mapWorld';
 import { mapUs } from './mapUs';
 import { projectUs, projectWorld } from './projection';
-import { PIN_PX, PIN_STEP_PX, anchorOf, layoutPins, pinOffsets, rowPosition } from './pins';
+import { PIN_PX, PIN_STEP_PX, anchorOf, layoutPins, openParks, parkOnUsMap, pinOffsets, rowPosition } from './pins';
 import type { PlaceMapGeometry } from './geometry';
 
 const WEB = fileURLToPath(new URL('../../', import.meta.url));
@@ -263,5 +263,26 @@ describe('palette (PL1-U6; U5 and U7 removed in TV1d)', () => {
         expect(dE(PIN_PALETTE[i].hex, PIN_PALETTE[j].hex), `${PIN_PALETTE[i].key}/${PIN_PALETTE[j].key}`).toBeGreaterThanOrEqual(20);
       }
     }
+  });
+});
+
+describe('open parks (owner 2026-12-29: show the national parks nobody has been to on the US map)', () => {
+  const onMap = PLACE_PARKS.filter((p) => parkOnUsMap(p.code)).map((p) => p.code);
+  it('lists every on-map park no drawn row covers, in catalog order, at its anchor; the World view lists none', () => {
+    const all = openParks(mapUs, [], new Set([4]));
+    expect(all.map((p) => p.code)).toEqual(onMap);
+    expect([all[0].anchorX, all[0].anchorY]).toEqual(anchorOf(mapUs, 'park', all[0].code));
+    expect(openParks(mapWorld, [], new Set([4]))).toEqual([]);
+  });
+  it('leaves out a park a known member went to or planned, but not one whose only member is unknown', () => {
+    const rows = [
+      { kind: 'park' as const, code: 'yose', pins: [{ memberId: 4 }] },
+      { kind: 'park' as const, code: 'zion', pins: [{ memberId: 99 }] },
+      { kind: 'state' as const, code: 'CA', pins: [{ memberId: 4 }] },
+    ];
+    const codes = openParks(mapUs, rows, new Set([4])).map((p) => p.code);
+    expect(codes).not.toContain('yose');
+    expect(codes).toContain('zion');
+    expect(codes).toHaveLength(onMap.length - 1);
   });
 });

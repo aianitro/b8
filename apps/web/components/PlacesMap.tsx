@@ -96,7 +96,7 @@ import {
   counterZoomScale, counterZoomSize,
 } from '@/lib/places/cityStyle';
 import { CITY_ZOOMS } from '@/lib/places/zoomRules';
-import { PIN_PX, PIN_STEP_PX, farParksVisited, rowPosition } from '@/lib/places/pins';
+import { PIN_PX, PIN_STEP_PX, OPEN_PARK_FILL, farParksVisited, openParks, rowPosition } from '@/lib/places/pins';
 import { drawsHollowPin, layoutPlanPins } from '@/lib/places/planPins';
 import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
@@ -188,6 +188,8 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
   const cityRows = layoutCityPins(geo, cityFacts, who);
   const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));
+  // A park nobody shown has been to or planned: a muted grey tree, drawn under the coloured pins (owner 2026-12-29).
+  const open = openParks(geo, rows, new Set(byId.keys()));
   const far = view === 'us' ? farParksVisited(fill.shown) : [];
   const focused = who === null ? undefined : byId.get(who);
   const focusHex = (PIN_PALETTE.find((c) => c.key === focused?.pinColor) ?? PIN_PALETTE[0]).hex;
@@ -228,6 +230,15 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
             );
           })}
         </svg>
+        {open.map((park) => (
+          <span key={`open-${park.code}`} data-open-park={park.code} style={rowPosition(geo, { ...park, pins: ONE_GLYPH })}
+            className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-1/2 [scale:calc(1/var(--map-z,1))]">
+            <svg width={DOT_PX} height={TREE_H} viewBox="0 0 24 33" aria-hidden="true" className="block shrink-0 -translate-y-2">
+              <path d={PIN_TREE_PATH} fill="#fff" stroke="#fff" strokeWidth={4} strokeLinejoin="round" />
+              <path d={PIN_TREE_PATH} fill={OPEN_PARK_FILL} />
+            </svg>
+          </span>
+        ))}
         {rows.map((row) => {
           const parts = row.pins.flatMap(({ memberId, planned: hollow }) => {
             const member = byId.get(memberId);
@@ -288,6 +299,12 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
         <p data-plan-legend="" className="mt-2 inline-flex items-center gap-1 text-xs text-gray-500">
           <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full border-2 border-gray-500" />
           Planned
+        </p>
+      ) : null}
+      {open.length ? (
+        <p data-open-park-legend="" className={`${planned ? 'ml-3 ' : ''}mt-2 inline-flex items-center gap-1 text-xs text-gray-500`}>
+          <svg width={9} height={12} viewBox="0 0 24 33" aria-hidden="true"><path d={PIN_TREE_PATH} fill={OPEN_PARK_FILL} /></svg>
+          Not visited yet
         </p>
       ) : null}
       {far.length ? <figcaption data-far-parks="" className="mt-2 text-xs text-gray-400">Not on this map: {far.join(', ')}</figcaption> : null}
