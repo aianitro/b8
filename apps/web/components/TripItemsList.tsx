@@ -18,6 +18,8 @@
 // TR1j (SPEC.md D8): with a year chosen and nothing left in the tab, the list area is the one sentence naming the year
 // ("No past items in 2031."), never the All-years sentences, which would read as if the tab were empty in every year.
 // The page only draws this list when the list LOADED; a failed load is its own red sentence, never "nothing in 2031".
+//
+// The money block is hidden until the page's budgets icon is on (owner 2026-12-31, `TravelMoneyScope`).
 
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
@@ -79,7 +81,7 @@ function Row({ t, members }: { t: TripSummary; members: ReadonlyMap<number, List
         </div>
       ) : null}
       {t.needsConfirm ? <TripItemAnswer id={t.id} /> : null}
-      {showsMoney(t) ? <TripMoneyBlock t={t} /> : null}
+      {showsMoney(t) ? <div data-item-money="" className="hidden group-data-[money=shown]/money:block"><TripMoneyBlock t={t} /></div> : null}
     </li>
   );
 }

@@ -12,10 +12,13 @@ import { Plus } from 'lucide-react';
 import { TRIP_ADD_STYLE } from '@/lib/tripsClient';
 import TripItemForm, { type FormMember } from './TripItemForm';
 import { PLAN_PLACE_EVENT, type PlanPlaceDetail } from '@/lib/travel/planEvent';
+import { TravelMoneyToggle } from './TravelMoneyToggle';
 
-export default function TripItemAddControl({ members, today, children }: {
+export default function TripItemAddControl({ members, today, moneyToggle = false, children }: {
   members: readonly FormMember[];
   today: string;
+  /** Draw the show/hide-budgets icon before Add (the list has at least one row with money). */
+  moneyToggle?: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -38,7 +41,8 @@ export default function TripItemAddControl({ members, today, children }: {
     <>
       <div data-header="tabs" className="mb-4 flex items-center justify-between gap-2">
         {children}
-        <div className="shrink-0">
+        <div className="flex shrink-0 items-center gap-2">
+          {moneyToggle ? <TravelMoneyToggle /> : null}
           <button type="button" onClick={() => (open ? close() : setOpen(true))} aria-expanded={open} title="Add a travel item" data-item-add=""
             className={`${TRIP_ADD_STYLE} min-h-11 sm:min-h-0`}>
             <Plus size={14} />

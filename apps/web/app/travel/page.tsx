@@ -51,7 +51,7 @@ import { fareServerFacts } from '@/lib/fareWatch';
 import type { FareSettingsResponse } from '@b8/contracts/fares';
 import type { TripListResponse, TripRollupResponse } from '@b8/contracts/trips';
 import {
-  groupForTab, itemsForTab, itemsForWho, itemsForYear, legacyMilesTarget, listViewFor, resolveTravelParams, resolveTravelWho, yearChoices, type TravelSearchParams,
+  groupForTab, itemsForTab, itemsForWho, itemsForYear, legacyMilesTarget, listViewFor, resolveTravelParams, resolveTravelWho, showsMoney, yearChoices, type TravelSearchParams,
 } from '@/lib/travel/travelPage';
 import { travelMembers, travelVisits } from '@/lib/travel/travelMap';
 import PlacesMap from '@/components/PlacesMap';
@@ -61,6 +61,7 @@ import TripsTabs from '@/components/TripsTabs';
 import TripRollup from '@/components/TripRollup';
 import TripItemsList from '@/components/TripItemsList';
 import TripItemAddControl from '@/components/TripItemAddControl';
+import { TravelMoneyScope } from '@/components/TravelMoneyToggle';
 import FareHomeAirports, { FareWatchButton } from '@/components/FareHomeAirports';
 
 type PageProps = { searchParams?: Promise<TravelSearchParams> };
@@ -128,7 +129,8 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
           <PlacesMembers members={members} map={view.map} who={who} tab={view.tab} year={view.year} />
         </>
       )}
-      <TripItemAddControl members={listMembers} today={today}>
+      <TravelMoneyScope>
+      <TripItemAddControl members={listMembers} today={today} moneyToggle={forYear !== null && forYear.some(showsMoney)}>
         <TripsTabs tab={listView.tabs === null ? view.tab : listView.tab} tabs={listView.tabs} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />
       </TripItemAddControl>
       {roll !== null ? <TripRollup r={roll} tab={view.tab} map={view.map} who={who} /> : null}
@@ -137,6 +139,7 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
       ) : (
         <TripItemsList groups={groupForTab(listView.tab, itemsForTab(listView.tab, forYear, today))} tab={listView.tab} members={listMembers} year={view.year} />
       )}
+      </TravelMoneyScope>
     </div>
   );
 }
