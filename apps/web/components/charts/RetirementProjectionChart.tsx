@@ -51,6 +51,12 @@
 // amount; the tooltip still gives yearly and monthly amounts for every age. The track uses the main chart's side margins and
 // left axis width, so its ages line up with the plot above. With no benefit in force no point carries `ssa`, and no track is
 // drawn.
+// RT10 TOOLTIP (owner 2026-12-31, plan/tasks/RT10-retirement-tooltip-sources): every chart, one band or two, now shares one
+// tooltip body (`RetirementTipBody`) with a Balances section (the pools that hold at least a dollar at that point, Total
+// only beside two of them) and a Source section (where the spending of the next twelve months, or of the months left, comes
+// from, with whole-number shares that add to 100). The single-band chart's old "Projected" line is gone: its one Balances
+// line names the pool instead. The Social Security sentence stays last and unchanged; it states the whole benefit, where
+// Source states only the part that covers the spending.
 // "Claims SSA" and "Runs out" are drawn from one small list, each with its own fixed position, row and label, so the
 // source keeps the three ReferenceLine elements RT1-U1 pins (that test, frozen since RT2, counts the elements written in
 // this file).
@@ -115,37 +121,12 @@ export default function RetirementProjectionChart({
           tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={8}
         />
         <YAxis domain={[0, 'auto']} tick={{ fontSize: 12, fill: '#94a3b8' }} tickFormatter={axisMoney} axisLine={false} tickLine={false} width={Y_AXIS_W} />
-        {split === null && !hasSsa ? (
-          <Tooltip
-            formatter={(v) => [fmt(Number(v)), 'Projected']}
-            labelFormatter={labelOf}
-            contentStyle={TIP_STYLE}
-          />
-        ) : (
         <Tooltip
           content={({ active, payload, label }) => {
             const p = active ? (payload?.[0]?.payload as RetirementChartPoint | undefined) : undefined;
-            if (!p) return null;
-            return (
-              <div style={TIP_STYLE} className="bg-white px-3 py-2">
-                <p className="mb-1 text-slate-500">{labelOf(label)}</p>
-                {split === null ? null : (
-                  <>
-                    <p style={{ color: OTHER }}>Other investments: {fmt(p.other ?? 0)}</p>
-                    <p style={{ color: LANDSCAPE_HEX.capital }}>401k: {fmt(p.k401 ?? 0)}</p>
-                  </>
-                )}
-                <p className={split === null ? 'font-semibold text-slate-900' : 'mt-1 font-semibold text-slate-900'}>
-                  {split === null ? 'Projected' : 'Total'}: {fmt(p.value)}
-                </p>
-                {p.ssa === undefined ? null : (
-                  <p className="mt-1" style={{ color: SSA }}>Social Security: {fmt(p.ssa)} a year ({fmt(p.ssa / 12)} a month)</p>
-                )}
-              </div>
-            );
+            return p ? <RetirementTipBody point={p} heading={labelOf(label)} /> : null;
           }}
         />
-        )}
         {gap && (
           <ReferenceArea
             x1={gap.from} x2={gap.to} fill={UNCOVERED} fillOpacity={0.12} stroke="none" ifOverflow="hidden"
@@ -188,6 +169,51 @@ export default function RetirementProjectionChart({
         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: OTHER }} />Other investments</span>
       </div>
     ) : null}
+    </div>
+  );
+}
+
+const SOURCE_NAME = { k401: '401k', ssa: 'Social Security', other: 'Other investments', uncovered: 'Uncovered' } as const;
+const SOURCE_COLOUR = { k401: LANDSCAPE_HEX.capital, ssa: SSA, other: OTHER, uncovered: UNCOVERED_TEXT } as const;
+/** One tooltip row: name left, amount (and percent) right, never wrapped. */
+const ROW = 'flex items-baseline justify-between gap-4 whitespace-nowrap';
+
+/**
+ * RT10: the tooltip's body for one point, kept apart from Recharts' hover so a test can render it statically. Sections in
+ * order: the point's heading, Balances, Source (only when the point has one), then the Social Security sentence. Every line
+ * is a ready fact from the view (`balances`, `source`); this only names and colours them, in the bands' own colours. The
+ * box is capped at 300 px so it fits a 390 px phone with room to spare, and each row stays on one line: the longest (all
+ * four Source lines, eight-digit amounts, 100%) is well under that cap at 12 px.
+ */
+export function RetirementTipBody({ point, heading }: { point: RetirementChartPoint; heading: string }) {
+  const { source } = point;
+  return (
+    <div style={TIP_STYLE} className="max-w-[300px] bg-white px-3 py-2">
+      <p className="mb-1 text-slate-500">{heading}</p>
+      <p className="font-medium text-slate-500">Balances</p>
+      {point.balances.map((l) =>
+        l.key === 'total' ? (
+          <p key={l.key} className={`${ROW} font-semibold text-slate-900`}><span>Total</span><span className="tabular-nums">{fmt(l.cents / 100)}</span></p>
+        ) : (
+          <p key={l.key} className={ROW} style={{ color: SOURCE_COLOUR[l.key] }}><span>{SOURCE_NAME[l.key]}</span><span className="tabular-nums">{fmt(l.cents / 100)}</span></p>
+        )
+      )}
+      {source === undefined ? null : (
+        <>
+          <p className={`mt-1 ${ROW} font-medium text-slate-500`}>
+            <span>Source</span><span className="font-normal text-slate-400">next {source.months} month{source.months === 1 ? '' : 's'}</span>
+          </p>
+          {source.lines.map((l) => (
+            <p key={l.key} className={ROW} style={{ color: SOURCE_COLOUR[l.key] }}>
+              <span>{SOURCE_NAME[l.key]}</span>
+              <span className="tabular-nums">{fmt(l.cents / 100)}<span className="ml-2 inline-block w-9 text-right">{l.percent}%</span></span>
+            </p>
+          ))}
+        </>
+      )}
+      {point.ssa === undefined ? null : (
+        <p className="mt-1" style={{ color: SSA }}>Social Security: {fmt(point.ssa)} a year ({fmt(point.ssa / 12)} a month)</p>
+      )}
     </div>
   );
 }

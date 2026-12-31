@@ -40,7 +40,22 @@
 // claim at 61 so that S = 12 for a sixty-year-old; 61 is outside the contract's 62-70 range (the schema and the CHECK
 // refuse it), but the pure function does not range-check an age it is handed, so the examples run as the spec states them.
 // Their benefit objects are built by `ssaAt`, which types the off-range key through a cast for that reason only.
+//
+// RT10 — where each month's spending comes from, cases RT10-P1 to RT10-P14
+// (plan/tasks/RT10-retirement-tooltip-sources/SPEC.md, GATES.md A0). The drawdown gains ONE key, `monthlyDraws`, and
+// nothing else on the result changes. Where each fact the spec names lives (all unrounded cents, indexed by the same t as
+// `drawdown.monthlyCents`, every array that length, all four 0 before F and at E):
+//   - K draw, payK(t)                                   → `drawdown.monthlyDraws.k401[t]`
+//   - SSA covered, min(b, spend/12) × inflation^(t/12)  → `drawdown.monthlyDraws.ssa[t]`
+//   - O draw, payO(t)                                   → `drawdown.monthlyDraws.other[t]`
+//   - Uncovered, N(t) − payO(t) in a gap month          → `drawdown.monthlyDraws.uncovered[t]`
+//   - per-point source amounts (the view's input)       → the sums of those arrays over n ≤ t < min(n + 12, E), rounded
+//                                                        once (`yearSum` below; the view's own sums are RT10-U2..U6)
+// The baseline for "nothing else changes" is `retirementDraws.baseline.fixture.json`, generated from the code at `0b3213e`
+// BEFORE any RT10 edit; RT10-P1 strips exactly `drawdown.monthlyDraws` and deep-equals every set against it. The literals of
+// the worked examples Z1-Z9 are written out by hand below, never computed from the implementation.
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   type RetirementDrawdown,
@@ -1439,5 +1454,436 @@ describe('RT9-P15 failures and overflow', () => {
     expect(r.drawdown.gap).toBeNull();
     expect(r.drawdown.monthlyCents).toEqual([]);
     expect(r.points.slice(1).every((p) => p.valueCents === null)).toBe(true);
+  });
+});
+
+// ─── RT10: where each month's spending comes from ────────────────────────────────────────────
+
+/** The baseline fixture: every set's full result at `0b3213e`, before RT10 (see the header). */
+interface BaselineFixture {
+  baseSha: string;
+  projection: { name: string; input: RetirementProjectionInput; result: unknown }[];
+  view: { name: string; input: unknown; result: unknown }[];
+}
+const FIXTURE_TEXT = readFileSync(new URL('./retirementDraws.baseline.fixture.json', import.meta.url), 'utf8');
+const FIXTURE = JSON.parse(FIXTURE_TEXT) as BaselineFixture;
+/** The keys RT10 adds to a projection result, and the only ones RT10-P1 strips. */
+const RT10_DRAWDOWN_KEYS = ['monthlyDraws'] as const;
+const stripRt10 = (r: ReturnType<typeof projectRetirement>) => {
+  if (!r.ok || r.drawdown === undefined) return r;
+  const drawdown: Record<string, unknown> = { ...r.drawdown };
+  for (const k of RT10_DRAWDOWN_KEYS) delete drawdown[k];
+  return { ...r, drawdown };
+};
+
+const Z1 = X3;
+const Z2 = claim(two(600_000, 3_000_000, { birthYear: 1964, retirementAge: 62, withdrawalAge: 62, annualSpendCents: 1_800_000 }), 62, 50_000);
+const Z3 = claim(two(null, 1_000_000, { birthYear: 1964, retirementAge: 62, withdrawalAge: 62, annualSpendCents: 1_200_000 }), 62, 150_000);
+const Z4 = X1;
+const Z4B = claim(X1, 62, 100_000);
+const Z5 = two(null, 10_000_000, { withdrawalAge: 60, inflationBp: 1200, annualSpendCents: 1_200_000 });
+const Z6 = two(null, 5_000_000, { birthYear: 1967, birthMonth: 6, withdrawalAge: 60 });
+const Z6_LATE = two(null, 5_000_000, { birthYear: 1967, birthMonth: 6, retirementAge: 62, withdrawalAge: 62 });
+const Z7 = X5_PARTIAL;
+/** A claim age behind today (birth 1960-01, age 66 years 11 months) with the retirement age still ahead (F = 13). */
+const CLAIM_BEHIND_F = claim(two(1_000_000, 2_000_000, { birthYear: 1960, birthMonth: 1, retirementAge: 68, withdrawalAge: 68 }), 62, 60_000);
+const RT10_SETS = [
+  ['Z1', Z1], ['Z2', Z2], ['Z3', Z3], ['Z4', Z4], ['Z4b', Z4B], ['Z5', Z5], ['Z6', Z6], ['Z6 late', Z6_LATE], ['Z7', Z7],
+  ['X2', X2], ['X4', X4], ['X5', X5], ['X6', X6], ['X7', X7], ['X8', X8], ['X8 ahead', X8_AHEAD], ['X9 equal', X9_EQUAL],
+  ['X9 short', X9_SHORT], ['X10', X10], ['the long horizon', X_LONG], ['S2', S2], ['S3', S3], ['S4', S4], ['S5', S5],
+  ['S9', S9], ['S long', S_LONG], ['claim behind today, F ahead', CLAIM_BEHIND_F],
+] as const;
+
+/** The four amounts of month t. */
+const draw = (r: ReturnType<typeof drawn>, t: number) => {
+  const d = r.drawdown.monthlyDraws;
+  return { k: d.k401[t], s: d.ssa[t], o: d.other[t], u: d.uncovered[t] };
+};
+/** A source's year from month n: the unrounded amounts of n ≤ t < min(n + 12, E), rounded once. */
+const yearSum = (a: readonly number[], n: number, e: number) => {
+  let s = 0;
+  for (let t = n; t < Math.min(n + 12, e); t++) s += a[t];
+  return Math.round(s);
+};
+/** The full spend due at month t, W(t) = (spend/12) × inflation^(t/12). */
+const W = (input: RetirementProjectionInput, t: number) =>
+  (input.annualSpendCents! / 12) * Math.pow((10000 + (input.inflationBp ?? 0)) / 10000, t / 12);
+
+describe('RT10-P1 additivity against the 0b3213e baseline', () => {
+  it('RT10-P1 every fixture set, stripped of exactly `monthlyDraws`, deep-equals the baseline; the fixture is real and lacks the key', () => {
+    expect(FIXTURE.baseSha).toBe('0b3213e');
+    expect(FIXTURE.projection.length).toBeGreaterThanOrEqual(30);
+    expect(RT10_DRAWDOWN_KEYS.length).toBeGreaterThan(0);
+    for (const k of RT10_DRAWDOWN_KEYS) expect(FIXTURE_TEXT).not.toContain(`"${k}"`);
+    let withDrawdown = 0;
+    for (const { name, input, result } of FIXTURE.projection) {
+      const r = projectRetirement(input);
+      expect(stripRt10(r), name).toEqual(result);
+      if (r.ok && r.drawdown !== undefined) {
+        withDrawdown++;
+        // The stripped key really is on the new result: a stub that adds nothing would pass the deep-equal alone.
+        for (const k of RT10_DRAWDOWN_KEYS) expect(k in r.drawdown, name).toBe(true);
+      }
+    }
+    expect(withDrawdown).toBeGreaterThanOrEqual(30);
+  });
+  it('RT10-P1 NEGATIVE: a result with one altered monthlyCents entry, or the new key left in, fails the comparison', () => {
+    const entry = FIXTURE.projection.find((e) => e.name === 'X1 (Z4)')!;
+    const r = drawn(entry.input);
+    const altered = { ...r, drawdown: { ...r.drawdown, monthlyCents: r.drawdown.monthlyCents.map((v, t) => (t === 7 ? v + 1 : v)) } };
+    expect(stripRt10(altered)).not.toEqual(entry.result);
+    expect(r).not.toEqual(entry.result);
+    expect(stripRt10(r)).toEqual(entry.result);
+  });
+});
+
+describe('RT10-P2 Z1: other investments first, then the 401k, a partial last year', () => {
+  it('RT10-P2 per-month K, SSA, O and Uncovered at t = 0, 11, 12, 23, 24, 35, 36, 38, 39; all 0 at t = 40 = E', () => {
+    const r = drawn(Z1);
+    expect(r.drawdown.endMonths).toBe(40);
+    for (const a of Object.values(r.drawdown.monthlyDraws)) expect(a).toHaveLength(41);
+    const expected: [number, { k: number; s: number; o: number; u: number }][] = [
+      [0, { k: 0, s: 0, o: 200_000, u: 0 }], [11, { k: 0, s: 0, o: 200_000, u: 0 }], [12, { k: 0, s: 0, o: 200_000, u: 0 }],
+      [23, { k: 0, s: 0, o: 200_000, u: 0 }], [24, { k: 200_000, s: 0, o: 0, u: 0 }], [35, { k: 200_000, s: 0, o: 0, u: 0 }],
+      [36, { k: 200_000, s: 0, o: 0, u: 0 }], [38, { k: 200_000, s: 0, o: 0, u: 0 }], [39, { k: 0, s: 0, o: 200_000, u: 0 }],
+      [40, { k: 0, s: 0, o: 0, u: 0 }],
+    ];
+    for (const [t, d] of expected) expect(draw(r, t), `t=${t}`).toEqual(d);
+    // The pools at the points the tooltip shows: 401k 3,000,000 / other 5,000,000 (total 8,000,000) today, other
+    // 2,600,000 at 61, other 200,000 at 62 (total 3,200,000), 401k 600,000 and other 200,000 at 63 (total 800,000).
+    expect([0, 12, 24, 36].map((t) => [r.drawdown.monthlyCents[t], r.drawdown.monthlyK401Cents[t]])).toEqual([
+      [8_000_000, 3_000_000], [5_600_000, 3_000_000], [3_200_000, 3_000_000], [800_000, 600_000],
+    ]);
+    expect(r.drawdown.monthlyCents[12] - r.drawdown.monthlyK401Cents[12]).toBe(2_600_000);
+    expect(r.drawdown.monthlyCents[0] - r.drawdown.monthlyK401Cents[0]).toBe(5_000_000);
+  });
+});
+
+describe('RT10-P3 Z4: the gap is the Uncovered line', () => {
+  it('RT10-P3 Uncovered 200,000 at t = 5..23, 0 at 4 (equal is covered) and at 24; K 0 before 24; 3,800,000 over the gap', () => {
+    const r = drawn(Z4);
+    expect(r.drawdown.gap).toEqual({ startMonths: 5, endMonths: 24 });
+    for (let t = 5; t <= 23; t++) expect(draw(r, t).u, `t=${t}`).toBe(200_000);
+    expect(draw(r, 4)).toEqual({ k: 0, s: 0, o: 200_000, u: 0 });
+    expect(draw(r, 24).u).toBe(0);
+    for (let t = 0; t < 24; t++) expect(draw(r, t).k, `t=${t}`).toBe(0);
+    expect(r.drawdown.monthlyDraws.uncovered.reduce((s, x) => s + x, 0)).toBe(3_800_000);
+  });
+  it('RT10-P3 NEGATIVE: Uncovered is 0 at every month outside the reported gap', () => {
+    const r = drawn(Z4);
+    r.drawdown.monthlyDraws.uncovered.forEach((u, t) => {
+      if (t < 5 || t >= 24) expect(u, `t=${t}`).toBe(0);
+    });
+  });
+});
+
+describe('RT10-P4 Social Security covers only the spend', () => {
+  it('RT10-P4 Z2 covers 50,000 a month through t = 35; Z3 covers 100,000 (not 150,000) and draws nothing from either pool', () => {
+    const z2 = drawn(Z2);
+    expect(z2.drawdown.endMonths).toBe(36);
+    for (let t = 0; t <= 35; t++) expect(draw(z2, t).s, `t=${t}`).toBe(50_000);
+    expect(draw(z2, 36).s).toBe(0);
+    const z3 = drawn(Z3);
+    expect(z3.drawdown.endMonths).toBe(456);
+    expect(z3.drawdown.lasts).toEqual({ kind: 'past', age: 100 });
+    for (let t = 0; t < 456; t++) expect(draw(z3, t), `t=${t}`).toEqual({ k: 0, s: 100_000, o: 0, u: 0 });
+    expect(z3.drawdown.monthlyDraws.ssa).not.toContain(150_000);
+  });
+  it('RT10-P4 NEGATIVE: covered never exceeds W(t) in any set; before F it is 0 even for a claim age behind today', () => {
+    for (const [name, input] of RT10_SETS) {
+      const r = drawn(input);
+      r.drawdown.monthlyDraws.ssa.forEach((s, t) => expect(s, `${name} t=${t}`).toBeLessThanOrEqual(W(input, t) + 1e-6));
+    }
+    const r = drawn(CLAIM_BEHIND_F);
+    expect(r.drawdown.ssa!.claimMonths).toBeLessThan(0);
+    expect(r.drawdown.firstWithdrawalMonths).toBe(13);
+    for (let t = 0; t < 13; t++) expect(draw(r, t), `t=${t}`).toEqual({ k: 0, s: 0, o: 0, u: 0 });
+    expect(draw(r, 13).s).toBe(60_000);
+  });
+});
+
+describe('RT10-P5 Z4b: the benefit reduces the 401k draw from the claim month', () => {
+  it('RT10-P5 SSA covered 0 before t = 24 and 100,000 from it; K draws 100,000 from 24; Uncovered 0 from 24', () => {
+    const r = drawn(Z4B);
+    const E = r.drawdown.endMonths!;
+    expect(E).toBe(124);
+    for (let t = 0; t < 24; t++) expect(draw(r, t).s, `t=${t}`).toBe(0);
+    for (let t = 24; t < E; t++) expect(draw(r, t), `t=${t}`).toEqual({ k: 100_000, s: 100_000, o: 0, u: 0 });
+    // Before the claim month it is Z4 exactly: Other 1,000,000 then Uncovered 1,400,000 in the first year.
+    expect(yearSum(r.drawdown.monthlyDraws.other, 0, E)).toBe(1_000_000);
+    expect(yearSum(r.drawdown.monthlyDraws.uncovered, 0, E)).toBe(1_400_000);
+  });
+});
+
+describe('RT10-P6 Z7: the money runs out mid-year', () => {
+  it('RT10-P6 O pays 200,000, 200,000 and its last 100,000; the unpaid 100,000 is in no amount; Uncovered is 0', () => {
+    const r = drawn(Z7);
+    expect(r.drawdown.endMonths).toBe(3);
+    expect(r.drawdown.gap).toBeNull();
+    expect([0, 1, 2, 3].map((t) => draw(r, t))).toEqual([
+      { k: 0, s: 0, o: 200_000, u: 0 }, { k: 0, s: 0, o: 200_000, u: 0 }, { k: 0, s: 0, o: 100_000, u: 0 }, { k: 0, s: 0, o: 0, u: 0 },
+    ]);
+    const d = r.drawdown.monthlyDraws;
+    const all = [...d.k401, ...d.ssa, ...d.other, ...d.uncovered].reduce((s, x) => s + x, 0);
+    expect(all).toBe(500_000);
+  });
+});
+
+describe('RT10-P7 conservation', () => {
+  it.each(RT10_SETS)('RT10-P7 set %s: K + SSA + O + Uncovered is W(t) within half a cent, except the final month of an "until" drawdown; never negative', (name, input) => {
+    const r = drawn(input);
+    const E = r.drawdown.endMonths!;
+    const F = r.drawdown.firstWithdrawalMonths;
+    const d = r.drawdown.monthlyDraws;
+    for (const a of Object.values(d)) {
+      expect(a).toHaveLength(E + 1);
+      for (const x of a) expect(x, name).toBeGreaterThanOrEqual(0);
+    }
+    for (let t = F; t < E; t++) {
+      const sum = d.k401[t] + d.ssa[t] + d.other[t] + d.uncovered[t];
+      const last = r.drawdown.lasts?.kind === 'until' && t === E - 1;
+      if (last) expect(sum, `${name} t=${t}`).toBeLessThanOrEqual(W(input, t) + 0.5);
+      else expect(Math.abs(sum - W(input, t)), `${name} t=${t}`).toBeLessThanOrEqual(0.5);
+    }
+  });
+  it('RT10-P7 the sample is discriminating: in some set the final month pays strictly less than W(t)', () => {
+    const short = RT10_SETS.filter(([, input]) => {
+      const r = drawn(input);
+      const E = r.drawdown.endMonths!;
+      if (r.drawdown.lasts?.kind !== 'until' || E === 0) return false;
+      const t = E - 1;
+      const d = r.drawdown.monthlyDraws;
+      return d.k401[t] + d.ssa[t] + d.other[t] + d.uncovered[t] < W(input, t) - 0.5;
+    }).map(([n]) => n);
+    expect(short).toContain('Z7');
+  });
+});
+
+describe('RT10-P8 the draws are the pools the projection reported', () => {
+  it.each(RT10_SETS)('RT10-P8 set %s: rebuilding K and O from the start and the draws gives monthlyCents and monthlyK401Cents', (name, input) => {
+    const r = drawn(input);
+    const E = r.drawdown.endMonths!;
+    const F = r.drawdown.firstWithdrawalMonths;
+    const growth = (10000 + input.growthBp) / 10000;
+    const g = Math.pow(growth, 1 / 12);
+    const k0 = input.k401StartCents ?? 0;
+    const o0 = input.startCents! - k0;
+    const d = r.drawdown.monthlyDraws;
+    const shown = (x: number) => Math.max(0, Math.round(x));
+    let k = 0;
+    let o = 0;
+    for (let t = 0; t < E; t++) {
+      if (t <= F) {
+        k = k0 * Math.pow(growth, t / 12);
+        o = o0 * Math.pow(growth, t / 12);
+      }
+      if (t < F) continue;
+      k = (k - d.k401[t]) * g;
+      o = (o - d.other[t]) * g;
+      expect(shown(k + o), `${name} t=${t + 1}`).toBe(r.drawdown.monthlyCents[t + 1]);
+      expect(shown(k), `${name} t=${t + 1}`).toBe(r.drawdown.monthlyK401Cents[t + 1]);
+    }
+  });
+});
+
+describe('RT10-P9 Uncovered lines up with the reported gap', () => {
+  it('RT10-P9 Uncovered is nonzero exactly in the gap months; a benefit that closes the gap early (S2) zeroes it from gap.endMonths', () => {
+    for (const input of [X1, X4, X6, X7, X8_AHEAD, X9_SHORT, S2, S7]) {
+      const r = drawn(input);
+      const gap = r.drawdown.gap!;
+      expect(gap).not.toBeNull();
+      r.drawdown.monthlyDraws.uncovered.forEach((u, t) => {
+        expect(u > 0, `t=${t}`).toBe(t >= gap.startMonths && t < gap.endMonths);
+      });
+    }
+    const s2 = drawn(S2);
+    expect(s2.drawdown.gap).toEqual({ startMonths: 5, endMonths: 12 });
+    for (let t = 12; t <= s2.drawdown.endMonths!; t++) expect(draw(s2, t).u, `t=${t}`).toBe(0);
+    // X9 short: the one-cent shortfall at t = 23 is a gap month, and its Uncovered is that cent.
+    expect(draw(drawn(X9_SHORT), 23).u).toBeCloseTo(1, 6);
+  });
+});
+
+describe('RT10-P10 unknown drawdown, no start, no spend', () => {
+  it('RT10-P10 an overflow start and a null start report empty draws and throw nothing; no spend has no drawdown at all', () => {
+    const named = (n: string) => FIXTURE.projection.find((e) => e.name === n)!;
+    for (const n of ['overflow start', 'null start']) {
+      const r = drawn(named(n).input);
+      expect(r.drawdown.lasts).toBeNull();
+      expect(r.drawdown.monthlyDraws).toEqual({ k401: [], ssa: [], other: [], uncovered: [] });
+      expect(stripRt10(r)).toEqual(named(n).result);
+    }
+    const none = ok(named('X11 (no spend)').input);
+    expect('drawdown' in none).toBe(false);
+    expect(none).toEqual(named('X11 (no spend)').result);
+  });
+});
+
+describe('RT10-P11 empty and boundary', () => {
+  it('RT10-P11 spend 0 draws nothing; start 0 with a spend has E = F and no draw; the month at E never draws', () => {
+    const zero = drawn(two(1_000_000, 500_000, { annualSpendCents: 0 }));
+    for (const a of Object.values(zero.drawdown.monthlyDraws)) expect(a.every((x: number) => x === 0)).toBe(true);
+    for (const input of [two(0, 0), two(0, 0, { birthYear: 1967 })]) {
+      const r = drawn(input);
+      expect(r.drawdown.endMonths).toBe(r.drawdown.firstWithdrawalMonths);
+      for (const a of Object.values(r.drawdown.monthlyDraws)) expect(a.every((x: number) => x === 0)).toBe(true);
+    }
+    for (const [name, input] of RT10_SETS) {
+      const r = drawn(input);
+      expect(draw(r, r.drawdown.endMonths!), name).toEqual({ k: 0, s: 0, o: 0, u: 0 });
+    }
+  });
+});
+
+/**
+ * The reference for RT10-P12: a plain month-by-month loop over doubles, written apart from the implementation and with no
+ * closed form: the pools grow by the monthly factor every month, and the spend and the benefit are inflated by multiplying
+ * a running factor by the monthly inflation step. From F it withdraws the month's net: the spend, or after the claim month
+ * the spend minus the benefit floored at zero, both monthly in today's dollars; before V only O pays, from V K first, then
+ * O. Social Security covers min(benefit, spend/12) of a claimed month. A phase-2 month whose shortfall is at least half a
+ * cent while K still rounds to a cent is a gap month; the gap is one run, ended by its first month that is not one.
+ */
+function rt10Reference(input: RetirementProjectionInput) {
+  const [y, m] = input.today.split('-').map(Number);
+  const ageMonths = y * 12 + m - (input.birthYear * 12 + input.birthMonth);
+  const F = Math.max(0, 12 * input.retirementAge - ageMonths);
+  const V = Math.max(0, 12 * input.withdrawalAge - ageMonths);
+  const C = Math.max(0, 12 * 100 - ageMonths);
+  const gStep = Math.pow((10000 + input.growthBp) / 10000, 1 / 12);
+  const qStep = Math.pow((10000 + (input.inflationBp ?? 0)) / 10000, 1 / 12);
+  const spendM = input.annualSpendCents! / 12;
+  const typed = input.ssaClaimAge == null ? null : (input.ssaBenefits?.[`age${input.ssaClaimAge}` as 'age62'] ?? null);
+  const benefit = typed !== null && typed > 0 ? typed : 0;
+  const S = input.ssaClaimAge == null ? 0 : 12 * input.ssaClaimAge - ageMonths;
+  let K = input.k401StartCents ?? 0;
+  let O = input.startCents! - K;
+  let infl = 1;
+  const out = { k401: [] as number[], ssa: [] as number[], other: [] as number[], uncovered: [] as number[] };
+  let gapS: number | null = null;
+  let gapE: number | null = null;
+  let T = 0;
+  for (let t = 0; ; t++) {
+    const done = (t >= F && Math.round(K + O) <= 0) || t >= C;
+    if (done) {
+      out.k401.push(0); out.ssa.push(0); out.other.push(0); out.uncovered.push(0);
+      T = t;
+      break;
+    }
+    let pk = 0;
+    let po = 0;
+    let ss = 0;
+    let un = 0;
+    if (t >= F) {
+      const claimed = benefit > 0 && t >= S;
+      const net = (claimed ? Math.max(0, spendM - benefit) : spendM) * infl;
+      ss = claimed ? Math.min(benefit, spendM) * infl : 0;
+      pk = t >= V ? Math.min(K, net) : 0;
+      po = Math.min(O, net - pk);
+      if (t < V) {
+        const isGap = net - po >= 0.5 && Math.round(K) >= 1;
+        if (gapS === null && isGap) gapS = t;
+        else if (gapS !== null && gapE === null && !isGap) gapE = t;
+        if (gapS !== null && gapE === null) un = net - po;
+      }
+      K -= pk;
+      O -= po;
+    }
+    out.k401.push(pk); out.ssa.push(ss); out.other.push(po); out.uncovered.push(un);
+    K *= gStep;
+    O *= gStep;
+    infl *= qStep;
+  }
+  return { draws: out, T, gap: gapS === null ? null : { startMonths: gapS, endMonths: gapE ?? Math.min(V, C) } };
+}
+
+describe('RT10-P12 an independent reference iteration', () => {
+  it.each(RT10_SETS)('RT10-P12 set %s: every month\'s four amounts within 0.01 cent; the end and the gap identical', (name, input) => {
+    const r = drawn(input);
+    const ref = rt10Reference(input);
+    expect(ref.T, name).toBe(r.drawdown.endMonths);
+    expect(ref.gap, name).toEqual(r.drawdown.gap);
+    for (const key of ['k401', 'ssa', 'other', 'uncovered'] as const) {
+      ref.draws[key].forEach((x, t) => expect(Math.abs(x - r.drawdown.monthlyDraws[key][t]), `${name} ${key} t=${t}`).toBeLessThanOrEqual(0.01));
+    }
+  });
+  it('RT10-P12 Z5 is in nominal dollars: about 1,264,650 then 1,416,408 (±200), never 1,200,000; the reference agrees to a cent', () => {
+    const r = drawn(Z5);
+    const ref = rt10Reference(Z5);
+    const E = r.drawdown.endMonths!;
+    const today = yearSum(r.drawdown.monthlyDraws.other, 0, E);
+    const at61 = yearSum(r.drawdown.monthlyDraws.other, 12, E);
+    expect(Math.abs(today - 1_264_650)).toBeLessThanOrEqual(200);
+    expect(Math.abs(at61 - 1_416_408)).toBeLessThanOrEqual(200);
+    expect(today).not.toBe(1_200_000);
+    expect(at61).not.toBe(1_200_000);
+    expect(at61).not.toBe(1_264_650);
+    expect(Math.abs(today - yearSum(ref.draws.other, 0, E))).toBeLessThanOrEqual(1);
+    expect(Math.abs(at61 - yearSum(ref.draws.other, 12, E))).toBeLessThanOrEqual(1);
+    // Rounding each month first would not be the one rounding the spec states; the sum of rounded months differs here.
+    const perMonth = r.drawdown.monthlyDraws.other.slice(12, 24).reduce((s, x) => s + Math.round(x), 0);
+    expect(perMonth).not.toBe(at61);
+  });
+});
+
+describe('RT10-P13 yearly sums per window', () => {
+  const sources = (input: RetirementProjectionInput, n: number) => {
+    const r = drawn(input);
+    const E = r.drawdown.endMonths!;
+    const d = r.drawdown.monthlyDraws;
+    return { k: yearSum(d.k401, n, E), s: yearSum(d.ssa, n, E), o: yearSum(d.other, n, E), u: yearSum(d.uncovered, n, E) };
+  };
+  it('RT10-P13 Z1: Other 2,400,000 at 0 and 12; 401k 2,400,000 at 24; 401k 600,000 + Other 200,000 over the 4 months at 36', () => {
+    expect(sources(Z1, 0)).toEqual({ k: 0, s: 0, o: 2_400_000, u: 0 });
+    expect(sources(Z1, 12)).toEqual({ k: 0, s: 0, o: 2_400_000, u: 0 });
+    expect(sources(Z1, 24)).toEqual({ k: 2_400_000, s: 0, o: 0, u: 0 });
+    expect(sources(Z1, 36)).toEqual({ k: 600_000, s: 0, o: 200_000, u: 0 });
+    expect(sources(Z1, 40)).toEqual({ k: 0, s: 0, o: 0, u: 0 });
+  });
+  it('RT10-P13 Z2: three thirds of 600,000 today; Other 1,200,000 and SSA 600,000 at 63 and 64', () => {
+    expect(sources(Z2, 0)).toEqual({ k: 600_000, s: 600_000, o: 600_000, u: 0 });
+    expect(sources(Z2, 12)).toEqual({ k: 0, s: 600_000, o: 1_200_000, u: 0 });
+    expect(sources(Z2, 24)).toEqual({ k: 0, s: 600_000, o: 1_200_000, u: 0 });
+    // Balances beside them: 401k 600,000 + other 3,000,000 = 3,600,000 today, other 2,400,000 alone at 63.
+    expect(drawn(Z2).drawdown.monthlyCents[0]).toBe(3_600_000);
+    expect(drawn(Z2).drawdown.monthlyK401Cents[12]).toBe(0);
+  });
+  it('RT10-P13 Z4: Other 1,000,000 + Uncovered 1,400,000 today; Uncovered 2,400,000 at 61; 401k 2,400,000 at 62; 401k 400,000 at 66', () => {
+    expect(sources(Z4, 0)).toEqual({ k: 0, s: 0, o: 1_000_000, u: 1_400_000 });
+    expect(sources(Z4, 12)).toEqual({ k: 0, s: 0, o: 0, u: 2_400_000 });
+    expect(sources(Z4, 24)).toEqual({ k: 2_400_000, s: 0, o: 0, u: 0 });
+    expect(sources(Z4, 72)).toEqual({ k: 400_000, s: 0, o: 0, u: 0 });
+    // Balances: 401k 10,000,000 + other 1,000,000 = 11,000,000 today; the 401k alone (other 0) at 61.
+    expect([drawn(Z4).drawdown.monthlyCents[0], drawn(Z4).drawdown.monthlyK401Cents[0]]).toEqual([11_000_000, 10_000_000]);
+    expect(drawn(Z4).drawdown.monthlyCents[12]).toBe(drawn(Z4).drawdown.monthlyK401Cents[12]);
+  });
+  it('RT10-P13 Z6: today\'s window counts only months 6..11 (1,200,000, not 2,400,000); the age-60 window is a full 2,400,000; the late variant has none', () => {
+    expect(sources(Z6, 0)).toEqual({ k: 0, s: 0, o: 1_200_000, u: 0 });
+    expect(sources(Z6, 6)).toEqual({ k: 0, s: 0, o: 2_400_000, u: 0 });
+    expect(sources(Z6_LATE, 0)).toEqual({ k: 0, s: 0, o: 0, u: 0 });
+    expect(sources(Z6_LATE, 6)).toEqual({ k: 0, s: 0, o: 0, u: 0 });
+  });
+  it('RT10-P13 Z7: Other 500,000 over the 3 months left; no Uncovered', () => {
+    expect(sources(Z7, 0)).toEqual({ k: 0, s: 0, o: 500_000, u: 0 });
+  });
+});
+
+describe('RT10-P14 the 401k waits for V; the benefit covers min(typed, spend/12) inflated', () => {
+  it.each(RT10_SETS)('RT10-P14 set %s: K draw 0 before V; SSA covered from max(S, F) is min(typed, spend/12) × inflation^(t/12)', (name, input) => {
+    const r = drawn(input);
+    const E = r.drawdown.endMonths!;
+    const V = Math.max(0, 12 * input.withdrawalAge - r.ageMonths);
+    const d = r.drawdown.monthlyDraws;
+    for (let t = 0; t < Math.min(V, E + 1); t++) expect(d.k401[t], `${name} t=${t}`).toBe(0);
+    const ssa = r.drawdown.ssa;
+    if (ssa === undefined) {
+      expect(d.ssa.every((x) => x === 0), name).toBe(true);
+      return;
+    }
+    const from = Math.max(ssa.claimMonths, r.drawdown.firstWithdrawalMonths);
+    const q = (10000 + (input.inflationBp ?? 0)) / 10000;
+    for (let t = 0; t < E; t++) {
+      const expected = t >= from ? Math.min(ssa.monthlyCents, input.annualSpendCents! / 12) * Math.pow(q, t / 12) : 0;
+      expect(d.ssa[t], `${name} t=${t}`).toBeCloseTo(expected, 6);
+    }
   });
 });

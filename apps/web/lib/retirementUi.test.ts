@@ -24,6 +24,20 @@
 // settings fixture gains `NO_SSA` (no claim, nothing typed), which is what an existing row reads back as. Some examples
 // claim at 61, outside the contract's range, exactly as the spec's worked examples do; `withClaim` types that through a
 // cast for that reason only. Fabricated `zqrt8_` ids and round cents.
+//
+// RT10 — the tooltip's Balances and Source sections (RT10-U1 to RT10-U11, plan/tasks/RT10-retirement-tooltip-sources/SPEC.md,
+// GATES.md A0). Every chart point gains two keys and nothing else on the view changes (RT10-U1 strips exactly those and
+// deep-equals the `0b3213e` baseline fixture). Where each fact lives, all in INTEGER CENTS (the view's convention for
+// stated figures; only the chart's y values are dollars):
+//   - per-point pool balances                    → `point.balances`: lines `{ key: 'k401' | 'other' | 'total', cents }`
+//                                                   in that order, each pool only from 50 cents, Total only beside two
+//   - per-point source amounts                   → `point.source.lines`: `{ key: 'k401' | 'ssa' | 'other' |
+//                                                   'uncovered', cents, percent }` in that order, shown lines only
+//   - the shares                                 → `percent` on each source line (largest remainder, adds to 100)
+//   - the "next N months" count                  → `point.source.months`; no `source` key when no line shows
+// The line pieces are `balanceLines` and `sourceLines`; the tooltip body is `RetirementTipBody` in the chart file, rendered
+// statically below. Fabricated `zqrt10_` ids and round cents; amounts in the markup are formatted with `formatCents`, never
+// written as currency strings.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -50,10 +64,15 @@ import {
   ssaBlankHint,
   type RetirementSsaFormValues,
   type RetirementView,
+  TIP_LINE_MIN_CENTS,
+  balanceLines,
+  sourceLines,
+  type RetirementChartPoint,
 } from './retirementView';
 import { RETIREMENT_SSA_AGES, dollarsToCents } from '@b8/contracts/retirement';
 import RetirementSettingsForm from '@/components/RetirementSettingsForm';
 import RetirementEditButton from '@/components/RetirementEditButton';
+import { RetirementTipBody } from '@/components/charts/RetirementProjectionChart';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -91,7 +110,8 @@ describe('RT1-U1 the chart', () => {
     expect(src).toContain('<CartesianGrid');
     expect(src).toMatch(/tick=\{\{ fontSize: 12/);
     expect(src).not.toMatch(/fontSize: 11/);
-    expect(src).toMatch(/<Tooltip[\s\S]*?formatter=/);
+    // RT10 (the one allowed RT1-U1 edit): every tooltip now draws a custom body, so the Tooltip takes `content=`.
+    expect(src).toMatch(/<Tooltip[\s\S]*?content=/);
   });
 
   it('RT1-U1 has exactly three ReferenceLines (RT2 adds "Runs out"), labelled "Retire" and "Withdrawals", and never fetches', () => {
@@ -1102,5 +1122,369 @@ describe('RT9-U6 the SSA benefit line (owner 2026-12-31)', () => {
     for (const none of [view9(withClaim(TWO, null, {}), [reading('zqrt8_b', 1_000_000)]), view9(withClaim(TWO, 62, { 62: 0 }), [reading('zqrt8_b', 1_000_000)])]) {
       expect(none.points.every((p) => p.ssa === undefined)).toBe(true);
     }
+  });
+});
+
+// ─── RT10: the tooltip's Balances and Source sections ────────────────────────────────────────
+
+const RT10_ACCOUNTS = [
+  { id: 'zqrt10_k', name: 'ZQRT10 Plan', type: 'investment', subtype: '401k' },
+  { id: 'zqrt10_b', name: 'ZQRT10 Brokerage', type: 'investment', subtype: 'brokerage' },
+  { id: 'zqrt10_n', name: 'ZQRT10 Other', type: 'investment', subtype: null },
+];
+const TEN: RetirementSettings = { ...TWO, accountIds: ['zqrt10_k', 'zqrt10_b'] };
+const view10 = (over: Partial<RetirementSettings>, k: number | null, o: number | null) =>
+  projection(buildRetirementView({
+    settings: { ...TEN, ...over }, readings: [reading('zqrt10_k', k), reading('zqrt10_b', o)], today: TODAY, accounts: RT10_ACCOUNTS,
+  }));
+const VZ1 = () => view10({}, 3_000_000, 5_000_000);
+const VZ2 = () => view10(withClaim({ ...TEN, birthYear: 1964, retirementAge: 62, withdrawalAge: 62, annualSpendCents: 1_800_000 }, 62, { 62: 50_000 }), 600_000, 3_000_000);
+const VZ3 = () => view10(withClaim({ ...TEN, birthYear: 1964, retirementAge: 62, withdrawalAge: 62, annualSpendCents: 1_200_000 }, 62, { 62: 150_000 }), null, 1_000_000);
+const VZ4 = () => view10({}, 10_000_000, 1_000_000);
+const VZ4B = () => view10(withClaim(TEN, 62, { 62: 100_000 }), 10_000_000, 1_000_000);
+const VZ5 = () => view10({ withdrawalAge: 60, inflationBp: 1200, annualSpendCents: 1_200_000 }, null, 10_000_000);
+const VZ6 = () => view10({ birthYear: 1967, birthMonth: 6, withdrawalAge: 60 }, null, 5_000_000);
+const VZ6_LATE = () => view10({ birthYear: 1967, birthMonth: 6, retirementAge: 62, withdrawalAge: 62 }, null, 5_000_000);
+const VZ7 = () => view10({}, null, 500_000);
+const VLONG = () => view10(withClaim({ ...TEN, withdrawalAge: 65, growthBp: 700, inflationBp: 300, annualSpendCents: 4_000_000 }, 67, { 67: 150_000 }), 30_000_000, 10_000_000);
+const RT10_VIEWS = [VZ1, VZ2, VZ3, VZ4, VZ4B, VZ5, VZ6, VZ6_LATE, VZ7, VLONG];
+const pointAt = (v: RetirementView & { kind: 'projection' }, age: number) => v.points.find((p) => p.age === age)!;
+/** A point's Source as [key, cents, percent] rows, or null when it has none. */
+const src10 = (p: RetirementChartPoint) => (p.source === undefined ? null : p.source.lines.map((l) => [l.key, l.cents, l.percent]));
+const bal10 = (p: RetirementChartPoint) => p.balances.map((l) => [l.key, l.cents]);
+
+/** The view fixture and the keys RT10 adds to a chart point (the only ones RT10-U1 strips). */
+const VIEW_FIXTURE_TEXT = read('lib/domain/retirementDraws.baseline.fixture.json');
+const VIEW_FIXTURE = JSON.parse(VIEW_FIXTURE_TEXT) as { baseSha: string; view: { name: string; input: Parameters<typeof buildRetirementView>[0]; result: RetirementView }[] };
+const RT10_POINT_KEYS = ['balances', 'source'] as const;
+const stripPoints = (v: RetirementView): RetirementView => {
+  if (v.kind !== 'projection') return v;
+  return {
+    ...v,
+    points: v.points.map((p) => {
+      const out: Record<string, unknown> = { ...p };
+      for (const k of RT10_POINT_KEYS) delete out[k];
+      return out as unknown as RetirementChartPoint;
+    }),
+  };
+};
+
+describe('RT10-U1 additivity against the 0b3213e baseline', () => {
+  it('RT10-U1 every view set, stripped of exactly `balances` and `source` on points, deep-equals the baseline; split, gap, markers, domain, headlines unchanged', () => {
+    expect(VIEW_FIXTURE.baseSha).toBe('0b3213e');
+    expect(VIEW_FIXTURE.view.length).toBeGreaterThanOrEqual(12);
+    expect(RT10_POINT_KEYS.length).toBeGreaterThan(0);
+    for (const k of RT10_POINT_KEYS) expect(VIEW_FIXTURE_TEXT).not.toContain(`"${k}"`);
+    let withPoints = 0;
+    for (const { name, input, result } of VIEW_FIXTURE.view) {
+      const v = buildRetirementView(input);
+      expect(stripPoints(v), name).toEqual(result);
+      if (v.kind === 'projection' && result.kind === 'projection') {
+        for (const key of ['split', 'gap', 'markers', 'domain', 'headlines', 'notices', 'drawdown', 'rateText'] as const) {
+          expect(v[key], `${name} ${key}`).toEqual(result[key]);
+        }
+        if (v.points.length > 0) withPoints++;
+        // Every point carries the new Balances key, so a stub that adds nothing fails here.
+        for (const p of v.points) expect('balances' in p, name).toBe(true);
+      }
+    }
+    expect(withPoints).toBeGreaterThanOrEqual(12);
+  });
+  it('RT10-U1 NEGATIVE: an altered point value, or the new keys left in, fails the comparison', () => {
+    const entry = VIEW_FIXTURE.view.find((e) => e.name === 'VX1 (Z4)')!;
+    const v = projection(buildRetirementView(entry.input));
+    expect(v).not.toEqual(entry.result);
+    const altered = { ...v, points: v.points.map((p, i) => (i === 1 ? { ...p, value: p.value + 0.01 } : p)) };
+    expect(stripPoints(altered)).not.toEqual(entry.result);
+  });
+});
+
+describe('RT10-U2 Z1 per point', () => {
+  it('RT10-U2 today, 61, 62, 63 and the end point carry the pool balances, the source amounts and the window length', () => {
+    const v = VZ1();
+    const [today, a61, a62, a63, end] = v.points;
+    expect(v.points.map((p) => p.age)).toEqual([60, 61, 62, 63, 760 / 12]);
+    expect(bal10(today)).toEqual([['k401', 3_000_000], ['other', 5_000_000], ['total', 8_000_000]]);
+    expect(src10(today)).toEqual([['other', 2_400_000, 100]]);
+    expect(bal10(a61)).toEqual([['k401', 3_000_000], ['other', 2_600_000], ['total', 5_600_000]]);
+    expect(src10(a61)).toEqual([['other', 2_400_000, 100]]);
+    expect(bal10(a62)).toEqual([['k401', 3_000_000], ['other', 200_000], ['total', 3_200_000]]);
+    expect(src10(a62)).toEqual([['k401', 2_400_000, 100]]);
+    expect(bal10(a63)).toEqual([['k401', 600_000], ['other', 200_000], ['total', 800_000]]);
+    expect(src10(a63)).toEqual([['k401', 600_000, 75], ['other', 200_000, 25]]);
+    expect(bal10(end)).toEqual([['total', 0]]);
+    expect(src10(end)).toBeNull();
+    expect(v.points.map((p) => p.source?.months ?? null)).toEqual([12, 12, 12, 4, null]);
+    // Negative controls: a full twelve-month window at 63 would read 2,400,000 spent, and the Source of 63 adds to its Total.
+    expect(a63.source!.lines.reduce((s, l) => s + l.cents, 0)).toBe(800_000);
+  });
+  it('RT10-U2 Z5 amounts are nominal dollars of that year (inflated), not today\'s', () => {
+    const v = VZ5();
+    const t = pointAt(v, 60).source!.lines;
+    const n = pointAt(v, 61).source!.lines;
+    expect(t.map((l) => l.key)).toEqual(['other']);
+    expect(Math.abs(t[0].cents - 1_264_650)).toBeLessThanOrEqual(200);
+    expect(Math.abs(n[0].cents - 1_416_408)).toBeLessThanOrEqual(200);
+    expect(n[0].cents).not.toBe(1_200_000);
+  });
+});
+
+describe('RT10-U3 shares add to 100', () => {
+  it('RT10-U3 Z2: 34 / 33 / 33 today (the tie goes to the 401k) and Other 67 / Social Security 33 at 63 and 64', () => {
+    const v = VZ2();
+    expect(src10(v.points[0])).toEqual([['k401', 600_000, 34], ['ssa', 600_000, 33], ['other', 600_000, 33]]);
+    expect(bal10(v.points[0])).toEqual([['k401', 600_000], ['other', 3_000_000], ['total', 3_600_000]]);
+    expect(src10(pointAt(v, 63))).toEqual([['ssa', 600_000, 33], ['other', 1_200_000, 67]]);
+    expect(bal10(pointAt(v, 63))).toEqual([['other', 2_400_000]]);
+    expect(src10(pointAt(v, 64))).toEqual([['ssa', 600_000, 33], ['other', 1_200_000, 67]]);
+    expect(bal10(pointAt(v, 65))).toEqual([['total', 0]]);
+    expect(pointAt(v, 65).source).toBeUndefined();
+  });
+  it('RT10-U3 every point of every example has shown percentages that add to exactly 100, none negative', () => {
+    let sections = 0;
+    for (const make of RT10_VIEWS) {
+      for (const p of make().points) {
+        if (p.source === undefined) continue;
+        sections++;
+        expect(p.source.lines.length, p.label).toBeGreaterThan(0);
+        expect(p.source.lines.reduce((s, l) => s + l.percent, 0), p.label).toBe(100);
+        for (const l of p.source.lines) expect(l.percent, p.label).toBeGreaterThanOrEqual(0);
+      }
+    }
+    expect(sections).toBeGreaterThan(50);
+  });
+  it('RT10-U3 NEGATIVE: naive rounding of Z2 today gives 99, which the shares are not', () => {
+    const lines = VZ2().points[0].source!.lines;
+    const base = lines.reduce((s, l) => s + l.cents, 0);
+    expect(lines.reduce((s, l) => s + Math.round((l.cents / base) * 100), 0)).toBe(99);
+    expect(lines.map((l) => l.percent)).not.toEqual([33, 33, 33]);
+  });
+});
+
+describe('RT10-U4 Z4: the gap year', () => {
+  it('RT10-U4 Source today is Other 42 / Uncovered 58; 61 is Uncovered 100 only; 62 is 401k 100 only; Balances at 61 is 401k only', () => {
+    const v = VZ4();
+    expect(src10(v.points[0])).toEqual([['other', 1_000_000, 42], ['uncovered', 1_400_000, 58]]);
+    expect(bal10(v.points[0])).toEqual([['k401', 10_000_000], ['other', 1_000_000], ['total', 11_000_000]]);
+    expect(src10(pointAt(v, 61))).toEqual([['uncovered', 2_400_000, 100]]);
+    expect(bal10(pointAt(v, 61))).toEqual([['k401', 10_000_000]]);
+    expect(src10(pointAt(v, 62))).toEqual([['k401', 2_400_000, 100]]);
+    expect(bal10(pointAt(v, 66))).toEqual([['k401', 400_000]]);
+    expect(src10(pointAt(v, 66))).toEqual([['k401', 400_000, 100]]);
+    expect(pointAt(v, 66).source!.months).toBe(2);
+    // Z4b: the benefit halves the 401k's year from 62; before it, Z4 exactly.
+    const b = VZ4B();
+    expect(src10(b.points[0])).toEqual(src10(v.points[0]));
+    expect(src10(pointAt(b, 61))).toEqual([['uncovered', 2_400_000, 100]]);
+    expect(src10(pointAt(b, 62))).toEqual([['k401', 1_200_000, 50], ['ssa', 1_200_000, 50]]);
+  });
+});
+
+describe('RT10-U5 Z3: a benefit above the spend', () => {
+  it('RT10-U5 Social Security 100% of 1,200,000 (never 1,800,000) at every age 62 to 99; age 100 has no Source; the SSA yearly line is unchanged', () => {
+    const v = VZ3();
+    expect(v.points.map((p) => p.age)).toEqual(Array.from({ length: 39 }, (_x, i) => 62 + i));
+    for (const p of v.points) {
+      expect(p.ssa, p.label).toBe(18_000); // the whole yearly benefit in dollars, as before
+      expect(bal10(p), p.label).toEqual([['other', 1_000_000]]);
+      if (p.age === 100) expect(p.source, p.label).toBeUndefined();
+      else expect(src10(p), p.label).toEqual([['ssa', 1_200_000, 100]]);
+    }
+    expect(v.points.some((p) => p.source?.lines.some((l) => l.cents === 1_800_000))).toBe(false);
+  });
+});
+
+describe('RT10-U6 when there is no Source section', () => {
+  it('RT10-U6 no spend, spend 0, a window before F, the end point and an unknown drawdown: no Source, Balances still drawn', () => {
+    const noSpend = VX11();
+    expect(noSpend.points.every((p) => p.source === undefined)).toBe(true);
+    expect(bal10(noSpend.points[0])).toEqual([['k401', 1_000_000], ['other', 500_000], ['total', 1_500_000]]);
+    expect(bal10(pointAt(noSpend, 62))).toEqual([['k401', 1_254_400], ['other', 627_200], ['total', 1_881_600]]);
+    const zero = view8(1_000_000, 500_000, { annualSpendCents: 0 });
+    expect(zero.points.length).toBeGreaterThan(1);
+    expect(zero.points.every((p) => p.source === undefined && p.balances.length === 3)).toBe(true);
+    const late = VZ6_LATE();
+    expect(late.points[0].source).toBeUndefined();
+    expect(pointAt(late, 60).source).toBeUndefined();
+    // F = 30: the age-61 window (months 18..29) also lies wholly before it; the age-62 window is the first full year.
+    expect(pointAt(late, 61).source).toBeUndefined();
+    expect(src10(pointAt(late, 62))).toEqual([['other', 2_400_000, 100]]);
+    const z6 = VZ6();
+    expect(src10(z6.points[0])).toEqual([['other', 1_200_000, 100]]);
+    expect(z6.points[0].source!.months).toBe(12);
+    expect(src10(pointAt(z6, 60))).toEqual([['other', 2_400_000, 100]]);
+    expect(bal10(z6.points[0])).toEqual([['other', 5_000_000]]);
+    const end = VZ1().points.at(-1)!;
+    expect(end.source).toBeUndefined();
+    expect(end.balances).toEqual([{ key: 'total', cents: 0 }]);
+    const huge = view8(4_000_000_000_000_000, 5_000_000_000_000_000, { birthYear: 2000, birthMonth: 1, growthBp: 2500 });
+    expect(huge.points).toHaveLength(1);
+    expect(huge.points[0].source).toBeUndefined();
+    expect(bal10(huge.points[0])).toEqual([['k401', 4_000_000_000_000_000], ['other', 5_000_000_000_000_000], ['total', 9_000_000_000_000_000]]);
+  });
+  it('RT10-U6 Z9 thresholds: a 49-cent line is hidden and out of the base, a 50-cent line is shown, for both sections', () => {
+    expect(TIP_LINE_MIN_CENTS).toBe(50);
+    expect(sourceLines({ k401: 49, ssa: 0, other: 1_000_000, uncovered: 0 })).toEqual([{ key: 'other', cents: 1_000_000, percent: 100 }]);
+    expect(sourceLines({ k401: 50, ssa: 0, other: 1_000_000, uncovered: 0 })).toEqual([
+      { key: 'k401', cents: 50, percent: 0 }, { key: 'other', cents: 1_000_000, percent: 100 },
+    ]);
+    expect(sourceLines({ k401: 50, ssa: 0, other: 50, uncovered: 49 })).toEqual([
+      { key: 'k401', cents: 50, percent: 50 }, { key: 'other', cents: 50, percent: 50 },
+    ]);
+    expect(sourceLines({ k401: 0, ssa: 0, other: 0, uncovered: 0 })).toEqual([]);
+    expect(sourceLines({ k401: 49, ssa: 49, other: 49, uncovered: 49 })).toEqual([]);
+    expect(balanceLines(1_000_049, 49)).toEqual([{ key: 'other', cents: 1_000_000 }]);
+    expect(balanceLines(1_000_050, 50)).toEqual([{ key: 'k401', cents: 50 }, { key: 'other', cents: 1_000_000 }, { key: 'total', cents: 1_000_050 }]);
+    expect(balanceLines(98, 49)).toEqual([{ key: 'total', cents: 98 }]);
+  });
+});
+
+describe('RT10-U7 Balances composition', () => {
+  it('RT10-U7 two pools give 401k, Other, Total; one pool its line alone; none Total alone; single-pool views name their pool', () => {
+    expect(balanceLines(300, 100).map((l) => l.key)).toEqual(['k401', 'other', 'total']);
+    expect(balanceLines(300, 300)).toEqual([{ key: 'k401', cents: 300 }]);
+    expect(balanceLines(300, 0)).toEqual([{ key: 'other', cents: 300 }]);
+    expect(balanceLines(300, null)).toEqual([{ key: 'other', cents: 300 }]);
+    expect(balanceLines(0, 0)).toEqual([{ key: 'total', cents: 0 }]);
+    const k = VX4();
+    expect(k.split).toBeNull();
+    expect(bal10(k.points[0])).toEqual([['k401', 4_800_000]]);
+    const o = VX5();
+    expect(o.split).toBeNull();
+    expect(bal10(o.points[0])).toEqual([['other', 600_000]]);
+    for (const v of [k, o]) for (const p of v.points) expect(p.balances.some((l) => l.key === 'total' && p.balances.length === 2), p.label).toBe(false);
+  });
+  it('RT10-U7 the Other line is the total minus the 401k to the cent, and a two-line Balances adds to its Total', () => {
+    for (const make of RT10_VIEWS) {
+      for (const p of make().points) {
+        const cents = Math.round(p.value * 100);
+        const by = new Map(p.balances.map((l) => [l.key, l.cents]));
+        if (by.has('k401') && by.has('other')) {
+          expect(by.get('k401')! + by.get('other')!, p.label).toBe(cents);
+          expect(by.get('total'), p.label).toBe(cents);
+        }
+        if (p.k401 !== undefined && by.has('other')) expect(by.get('other'), p.label).toBe(cents - Math.round(p.k401 * 100));
+      }
+    }
+  });
+});
+
+describe('RT10-U8 the tooltip body markup', () => {
+  const html = (p: RetirementChartPoint, heading = 'Heading') =>
+    renderToStaticMarkup(createElement(RetirementTipBody, { point: p, heading })).replace(/<!-- -->/g, '');
+  /** A fabricated point with all four Source lines and a benefit. */
+  const FULL: RetirementChartPoint = {
+    age: 62, label: 'Age 62', value: 30_000, today: false, k401: 10_000, other: 20_000, ssa: 18_000,
+    balances: [{ key: 'k401', cents: 1_000_000 }, { key: 'other', cents: 2_000_000 }, { key: 'total', cents: 3_000_000 }],
+    source: {
+      months: 12,
+      lines: [
+        { key: 'k401', cents: 600_000, percent: 25 }, { key: 'ssa', cents: 600_000, percent: 25 },
+        { key: 'other', cents: 600_000, percent: 25 }, { key: 'uncovered', cents: 600_000, percent: 25 },
+      ],
+    },
+  };
+  it('RT10-U8 headings and order: Balances, Source, then the Social Security sentence; lines 401k, Social Security, Other investments, Uncovered', () => {
+    const h = html(FULL, 'Age 62 · December 2028');
+    const at = (s: string, from = 0) => h.indexOf(s, from);
+    expect(at('Age 62 · December 2028')).toBeGreaterThanOrEqual(0);
+    expect(at('Balances')).toBeGreaterThan(at('Age 62 · December 2028'));
+    const source = at('>Source<');
+    expect(source).toBeGreaterThan(at('Balances'));
+    expect(at('Total')).toBeGreaterThan(at('Balances'));
+    expect(at('Total')).toBeLessThan(source);
+    const order = ['401k', 'Social Security<', 'Other investments', 'Uncovered'].map((w) => at(w, source));
+    for (const i of order) expect(i).toBeGreaterThan(source);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const sentence = `Social Security: ${formatCents(1_800_000)} a year (${formatCents(150_000)} a month)`;
+    expect(h).toContain(sentence);
+    expect(at(sentence)).toBeGreaterThan(order[3]);
+    // Balances lines in order 401k, Other investments, before Source.
+    expect(at('401k')).toBeLessThan(at('Other investments'));
+    expect(at('Other investments')).toBeLessThan(source);
+  });
+  it('RT10-U8 each Source row holds its amount and N% in one row; the hint counts the window', () => {
+    const h = html(FULL);
+    const rows = h.match(/<p class="[^"]*whitespace-nowrap[^"]*"[^>]*>[\s\S]*?<\/p>/g) ?? [];
+    const sourceRows = rows.filter((r) => r.includes('25%'));
+    expect(sourceRows).toHaveLength(4);
+    for (const r of sourceRows) expect(r).toContain(formatCents(600_000));
+    expect(h).toContain('next 12 months');
+    expect(html({ ...FULL, source: { ...FULL.source!, months: 4 } })).toContain('next 4 months');
+    expect(html({ ...FULL, source: { ...FULL.source!, months: 1 } })).toContain('next 1 month<');
+  });
+  it('RT10-U8 NEGATIVE: a point with no Source has no "Source" word; the end point shows only Total 0; no NaN or Infinity', () => {
+    const { source: _s, ssa: _ssa, ...noSource } = FULL;
+    const h = html(noSource);
+    expect(h).not.toContain('Source');
+    expect(h).toContain('Balances');
+    const end = html(VZ1().points.at(-1)!);
+    expect(end).not.toContain('Source');
+    expect(end).toContain('Total');
+    expect(end).toContain(formatCents(0));
+    expect(end).not.toContain('401k');
+    expect(end).not.toContain('Other investments');
+    for (const make of RT10_VIEWS) {
+      for (const p of make().points) {
+        const m = html(p);
+        expect(m, p.label).not.toMatch(/NaN|Infinity|Projected/);
+      }
+    }
+  });
+});
+
+describe('RT10-U9 the chart source', () => {
+  it('RT10-U9 bands, gap band, words, 12 px, 260 px, no fetch, three ReferenceLines, the pinned labels and only the existing colours', () => {
+    const src = strip(read(CHART));
+    expect(src).toMatch(/stackId="split"/);
+    expect(src).toContain('<ReferenceArea');
+    for (const w of ['Uncovered', 'Other investments', '401k', 'Total', 'Social Security', 'Balances', 'Source']) expect(src).toContain(w);
+    expect(src).toMatch(/fontSize: 12/);
+    expect(src).toMatch(/<ResponsiveContainer width="100%" height=\{260\}/);
+    expect(src).not.toContain('fetch(');
+    expect(src.match(/<ReferenceLine\b/g)).toHaveLength(3);
+    for (const pinned of ["value: 'Retire', position: 'top'", "value: 'Withdrawals', position: 'insideBottomRight'", "value: 'Runs out', position: 'insideTopRight' as const", "value: 'Claims SSA', position: 'insideBottomLeft' as const"]) {
+      expect(src).toContain(pinned);
+    }
+    // The hex colours are exactly those at 0b3213e; the tooltip reuses LANDSCAPE_HEX.capital, OTHER, SSA and UNCOVERED_TEXT.
+    const hexes = new Set(src.match(/#[0-9a-fA-F]{3,6}\b/g));
+    expect([...hexes].sort()).toEqual(['#14b8a6', '#64748b', '#94a3b8', '#b45309', '#d97706', '#e2e8f0', '#f1f5f9', '#fff']);
+    expect(src).toMatch(/SOURCE_COLOUR = \{ k401: LANDSCAPE_HEX\.capital, ssa: SSA, other: OTHER, uncovered: UNCOVERED_TEXT \}/);
+    expect(src).not.toContain("'Projected'");
+  });
+});
+
+describe('RT10-U10 width discipline of the tooltip body', () => {
+  it('RT10-U10 the body is capped at 300 px, never truncates or hides overflow, and every row is non-wrapping', () => {
+    const src = strip(read(CHART));
+    const body = /export function RetirementTipBody[\s\S]*?\n}\n/.exec(src)?.[0] ?? '';
+    expect(body).not.toBe('');
+    const cap = /max-w-\[(\d+)px\]/.exec(body);
+    expect(cap).not.toBeNull();
+    expect(Number(cap![1])).toBeLessThanOrEqual(300);
+    expect(body).not.toContain('truncate');
+    expect(body).not.toContain('overflow-hidden');
+    expect(src).toMatch(/const ROW = '[^']*\bwhitespace-nowrap\b[^']*'/);
+    // Every Balances and Source row uses ROW.
+    const rows = body.match(/<p key=\{l\.key\}[^>]*>/g) ?? [];
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    for (const r of rows) expect(r).toMatch(/ROW/);
+    for (const w of body.match(/\b(?:min-)?w-\[(\d+)px\]/g) ?? []) expect(Number(/\d+/.exec(w)![0])).toBeLessThanOrEqual(390);
+  });
+});
+
+describe('RT10-U11 RT5/RT8/RT9 behaviour holds beside the new keys', () => {
+  it('RT10-U11 bands still add to the total to the cent, and the Balances lines are those same bands where they show', () => {
+    for (const v of [VX1(), VX3(), VLONG(), VS3()]) {
+      for (const p of v.points) {
+        expect(Math.round(p.k401! * 100) + Math.round(p.other! * 100)).toBe(Math.round(p.value * 100));
+        const by = new Map(p.balances.map((l) => [l.key, l.cents]));
+        if (by.has('k401')) expect(by.get('k401'), p.label).toBe(Math.round(p.k401! * 100));
+        if (by.has('other')) expect(by.get('other'), p.label).toBe(Math.round(p.other! * 100));
+      }
+    }
+    // RT9-U5 shape: the SSA yearly figure is still on every point from the claim age, and only there.
+    const v = VS3();
+    for (const p of v.points) expect(p.ssa === undefined, String(p.age)).toBe(p.age < 62);
   });
 });

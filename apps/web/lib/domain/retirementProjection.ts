@@ -107,6 +107,23 @@
 // month after its start that is not a gap month, or at V when every month to V is one. That first non-gap month is the
 // claim month (or F, if the claim came before the run began), so a gap closed by the benefit ends at the claim age on the
 // card and on the chart, not at the withdrawal age.
+//
+// ─── RT10: WHERE EACH MONTH'S SPENDING COMES FROM (plan/tasks/RT10-retirement-tooltip-sources, SPEC "The per-month draws") ──
+//
+// The chart's tooltip says, for the year starting at a point, how much of the spending the 401k, Social Security, the other
+// investments and nothing at all ("Uncovered") paid. So the loop below also REPORTS, per month, four amounts it already
+// computes or can read off what it computes; it decides nothing new, and no figure above is derived from them:
+//   K draw      payK(t), the RT8 value (0 before V)
+//   O draw      payO(t)
+//   SSA covered min(b, spend/12) × inflation^(t/12) while the benefit is in force and t ≥ S, else 0. That is W(t) − N(t)
+//               written directly: N floors at 0 before inflating, so a benefit above the monthly spend covers only the spend
+//               (the surplus is not saved, RT9), and the subtraction W − N would leave float dust where this is exact.
+//   Uncovered   N(t) − payO(t) in a month of the reported gap run, else 0 (never negative)
+// They exist only for F ≤ t < E. Before F nothing is withdrawn, so a benefit claimed earlier covers nothing there (those
+// months are not banked, RT9); at E the loop stops before withdrawing. A month in which the money simply RUNS OUT is not a
+// gap month (RT8 edge rule 1: no 401k left to hold back, so it is depletion): the part the pools could not pay is in none of
+// the four, and that month's four add to less than W(t). In every other month they add to W(t) within float dust.
+// Like the pools they are carried unrounded; the view rounds a year's sum once. Indexed by the same t as `monthlyCents`.
 
 import { RETIREMENT_INFLATION_DEFAULT_BP, RETIREMENT_MAX_AGE, type RetirementSettings } from '@b8/contracts/retirement';
 import { cents } from './giftMatch';
@@ -228,6 +245,24 @@ export interface RetirementDrawdown {
    * dollars.
    */
   ssa?: { claimAge: number; monthlyCents: number; claimMonths: number };
+  /**
+   * RT10: what paid the spending of every month 0..E (see the RT10 header), unrounded cents, each array the same length as
+   * `monthlyCents` and indexed by the same t. All four are 0 before F and at E itself. Empty exactly when `monthlyCents` is
+   * (an unknown drawdown). None is ever negative.
+   */
+  monthlyDraws: RetirementMonthlyDraws;
+}
+
+/** RT10: the four per-month amounts of the spending, in unrounded cents (see the RT10 header for each one's rule). */
+export interface RetirementMonthlyDraws {
+  /** payK(t): what the 401k paid. */
+  k401: number[];
+  /** The part of the spend Social Security covered: min(benefit, spend/12) inflated, from max(S, F). */
+  ssa: number[];
+  /** payO(t): what the other investments paid. */
+  other: number[];
+  /** The dropped part of an RT8 gap month (N − payO). Never the unpaid part of a month in which the money runs out. */
+  uncovered: number[];
 }
 
 export type RetirementProjection =
@@ -366,6 +401,7 @@ function projectDrawdown(
     monthlyCents: [],
     monthlyK401Cents: [],
     gap: null,
+    monthlyDraws: { k401: [], ssa: [], other: [], uncovered: [] },
   };
   // RT9: the benefit, only when in force (see the header). `benefit` is 0 otherwise, and then the loop is RT8's.
   const claimAge = input.ssaClaimAge ?? null;
@@ -393,8 +429,17 @@ function projectDrawdown(
   // RT9: the net of a claimed month in today's dollars, floored at 0 BEFORE inflating, so a benefit equal to the monthly
   // spend is exactly 0 (no float dust) and a surplus is never deposited. Not rounded to a cent either.
   const claimedMonthly = inForce ? Math.max(0, monthly - typed) : monthly;
+  // RT10: the covered part in today's dollars, the min written out rather than `monthly − claimedMonthly` (see the header).
+  const coveredMonthly = inForce ? Math.min(typed, monthly) : 0;
   const values: number[] = []; // the reported total of every instant 0..E
   const k401Values: number[] = []; // the reported 401k band of every instant 0..E
+  const draws: RetirementMonthlyDraws = { k401: [], ssa: [], other: [], uncovered: [] }; // RT10, every instant 0..E
+  const noDraw = () => {
+    draws.k401.push(0);
+    draws.ssa.push(0);
+    draws.other.push(0);
+    draws.uncovered.push(0);
+  };
   let k = 0;
   let o = 0;
   let gapStart: number | null = null;
@@ -420,10 +465,12 @@ function projectDrawdown(
     if (t >= F && shown <= 0) {
       const at = calendar(t);
       lasts = { kind: 'until', monthsAhead: t, ageMonths: ageMonths + t, year: at.year, month: at.month };
+      noDraw(); // E itself: the loop stops before withdrawing
       break;
     }
     if (t >= C) {
       lasts = { kind: 'past', age: RETIREMENT_MAX_AGE };
+      noDraw();
       break;
     }
     if (t >= F) {
@@ -433,15 +480,25 @@ function projectDrawdown(
       const payO = Math.min(o, due - payK);
       // The uncovered part of a phase-2 month is dropped. It is a gap month only when it would show as a cent and the
       // 401k, which the rule keeps closed, still holds a reported cent; otherwise an empty O with no 401k is depletion.
+      let inGap = false;
       if (t < V) {
         const gapMonth = due - payO >= 0.5 && shownK >= 1;
         if (gapStart === null && gapMonth) gapStart = t;
         // RT9: the run ends at its first covered month (the benefit took the net below half a cent); one run only, so a
         // later month is never a second start.
         else if (gapStart !== null && gapEnd === null && !gapMonth) gapEnd = t;
+        // RT10: a month of the reported run [gapStart, gapEnd), which is every month from its start until it closes.
+        inGap = gapStart !== null && gapEnd === null;
       }
+      draws.k401.push(payK);
+      draws.ssa.push(inForce && t >= S ? coveredMonthly * Math.pow(inflation, t / 12) : 0);
+      draws.other.push(payO);
+      // payK is 0 before V, so this is N − payO; the clamp only keeps float dust from reading as a negative amount.
+      draws.uncovered.push(inGap ? Math.max(0, due - payK - payO) : 0);
       k = (k - payK) * g;
       o = (o - payO) * g;
+    } else {
+      noDraw(); // before F nothing is withdrawn
     }
   }
 
@@ -464,6 +521,7 @@ function projectDrawdown(
   drawdown.endMonths = E;
   drawdown.monthlyCents = values;
   drawdown.monthlyK401Cents = k401Values;
+  drawdown.monthlyDraws = draws;
   // V ≤ C because the withdrawal age is at most RETIREMENT_MAX_AGE; the min only keeps a band off the far side of the axis.
   drawdown.gap = gapStart === null ? null : { startMonths: gapStart, endMonths: gapEnd ?? Math.min(V, C) };
 

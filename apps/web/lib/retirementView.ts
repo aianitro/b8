@@ -34,6 +34,15 @@
 // runs to that age the floor is the stored age exactly, as before. No headline changes: "Annual spending" keeps the typed
 // spend, not the net. The SSA tab's text values and their parse live here too (`retirementSsaFormValues`,
 // `parseSsaForm`), so the form's blank-is-null rule and its refusal sentence are unit-tested without rendering.
+//
+// RT10 TOOLTIP SECTIONS (plan/tasks/RT10-retirement-tooltip-sources, owner D1-D5, GATES A0). Every point now carries two
+// ready lists for the chart's tooltip. `balances` is the pools at that point (`balanceLines`). `source` is where the
+// spending of the window that STARTS at the point comes from: the months n ≤ t < min(n + 12, E), E the drawdown's end, so
+// a partial last year uses only the months left and the 'end' point has none. Each of the four amounts (401k, Social
+// Security covered, other investments, uncovered) is the sum of the projection's unrounded monthly draws over the window,
+// rounded ONCE to whole cents; rounding each month first would put a year's figure a few cents off the exact sum. The
+// percentages are of the lines shown, so they add to exactly 100 (`sourceLines`). Nothing here changes a figure the page
+// showed before: the new keys sit beside the old ones and are read from facts the projection already decided.
 
 import type { RetirementAccountChoice, RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
 import {
@@ -44,7 +53,15 @@ import {
   centsToDollarsText,
   dollarsToCents,
 } from '@b8/contracts/retirement';
-import { projectRetirement, ssaKey, startingValue, valueAfterMonths, type RetirementLasts, type RetirementMilestone } from './domain/retirementProjection';
+import {
+  projectRetirement,
+  ssaKey,
+  startingValue,
+  valueAfterMonths,
+  type RetirementLasts,
+  type RetirementMilestone,
+  type RetirementMonthlyDraws,
+} from './domain/retirementProjection';
 
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 
@@ -98,6 +115,33 @@ export interface RetirementChartPoint {
    * month on; the chart draws it as a line on its own right-hand axis.
    */
   ssa?: number;
+  /**
+   * RT10: the tooltip's Balances lines, in order 401k, Other investments, Total, integer cents. A pool line is present only
+   * when its cents would display as at least one whole dollar (50 cents or more); Total only beside two pool lines, or
+   * alone (at 0 at an 'end' point) when neither shows. Carried on every point, with or without a `split`, so a single-pool
+   * chart still names the pool that holds the money. The other value is the total minus the 401k, to the cent.
+   */
+  balances: RetirementTipLine[];
+  /**
+   * RT10: where the spending of the window starting at this point comes from (the tooltip's Source section). Absent when
+   * no line would show: no spend, a spend of 0, a window wholly before the retirement age, an 'end' point (or age 100),
+   * an unknown drawdown.
+   */
+  source?: RetirementPointSource;
+}
+
+/** RT10: one tooltip line. `cents` is integer cents (nominal dollars of that point's year). */
+export interface RetirementTipLine {
+  key: 'k401' | 'ssa' | 'other' | 'uncovered' | 'total';
+  cents: number;
+}
+
+/** RT10: the Source section of one point. */
+export interface RetirementPointSource {
+  /** The window's length, min(n + 12, E) − n, for the "next N months" hint. */
+  months: number;
+  /** The shown lines in the order 401k, Social Security, Other investments, Uncovered; percents add to exactly 100. */
+  lines: (RetirementTipLine & { key: 'k401' | 'ssa' | 'other' | 'uncovered'; percent: number })[];
 }
 
 export interface RetirementChartMarker {
@@ -294,6 +338,12 @@ export function buildRetirementView(input: {
       ? null
       : Math.round(benefit.monthlyCents * 12 * Math.pow((10000 + settings.inflationBp) / 10000, n / 12)) / 100;
 
+  // RT10: the window sums of month n, only beside a known drawdown (the arrays are empty for an unknown one).
+  const draws = lasts === null ? null : (drawdown?.monthlyDraws ?? null);
+  const drawEnd = drawdown?.endMonths ?? null;
+  const sourceAt = (n: number): RetirementPointSource | undefined =>
+    draws === null || drawEnd === null ? undefined : windowSource(draws, n, drawEnd);
+
   const points: RetirementChartPoint[] = projection.points.flatMap((p) =>
     p.valueCents === null
       ? []
@@ -309,6 +359,8 @@ export function buildRetirementView(input: {
           today: p.kind === 'today',
           ...(split === null ? {} : bandsAt(p.valueCents, k401At(p.monthsAhead))),
           ...(ssaAt(p.monthsAhead) === null ? {} : { ssa: ssaAt(p.monthsAhead)! }),
+          balances: balanceLines(p.valueCents, k401At(p.monthsAhead)),
+          ...(sourceAt(p.monthsAhead) === undefined ? {} : { source: sourceAt(p.monthsAhead)! }),
         }]
   );
 
@@ -359,6 +411,87 @@ export function buildRetirementView(input: {
 function bandsAt(totalCents: number, k401Cents: number | null): { k401: number; other: number } {
   const k = Math.min(Math.max(k401Cents ?? 0, 0), totalCents);
   return { k401: k / 100, other: (totalCents - k) / 100 };
+}
+
+/**
+ * RT10: the smallest once-rounded amount a tooltip line shows. The tooltip prints whole dollars, so 50 cents is the first
+ * amount that reads as one whole dollar; below it the line would read as a zero, and a zero line is noise (and, in Source,
+ * a share of nothing). Hidden lines are also left out of the percentage base.
+ */
+export const TIP_LINE_MIN_CENTS = 50;
+
+/**
+ * RT10: the Balances lines of one point. The pools are split exactly as `bandsAt` splits the bands (the 401k clamped into
+ * [0, total], the other investments the total minus it), so the two lines are the two bands to the cent. Total is drawn
+ * only beside two pool lines: with one it would repeat that line, and with none (the 'end' point, where the money is gone)
+ * it is the one line, so the tooltip is never empty.
+ */
+export function balanceLines(totalCents: number, k401Cents: number | null): RetirementTipLine[] {
+  const k = Math.min(Math.max(k401Cents ?? 0, 0), totalCents);
+  const pools: RetirementTipLine[] = [
+    { key: 'k401' as const, cents: k },
+    { key: 'other' as const, cents: totalCents - k },
+  ].filter((l) => l.cents >= TIP_LINE_MIN_CENTS);
+  if (pools.length === 1) return pools;
+  return [...pools, { key: 'total', cents: totalCents }];
+}
+
+/** Half away from zero for a non-negative sum, normalised so it is never -0. */
+const roundCents = (x: number): number => {
+  const r = x < 0 ? -Math.round(-x) : Math.round(x);
+  return r === 0 ? 0 : r;
+};
+
+/**
+ * RT10: the Source section of the window that starts at month n: months n ≤ t < min(n + 12, E). The draws are 0 before
+ * the first withdrawal month, so a window that opens before the retirement age counts only the months from it, and one that
+ * lies wholly before it has nothing to show. Each source's year is its unrounded monthly amounts summed, then rounded once.
+ */
+export function windowSource(draws: RetirementMonthlyDraws, n: number, endMonths: number): RetirementPointSource | undefined {
+  const stop = Math.min(n + 12, endMonths);
+  if (!(stop > n)) return undefined;
+  const sum = (a: readonly number[]) => {
+    let s = 0;
+    for (let t = n; t < stop; t++) s += a[t] ?? 0;
+    return roundCents(s);
+  };
+  const lines = sourceLines({ k401: sum(draws.k401), ssa: sum(draws.ssa), other: sum(draws.other), uncovered: sum(draws.uncovered) });
+  return lines.length === 0 ? undefined : { months: stop - n, lines };
+}
+
+/** The tie tolerance of two shares' fractional parts (spec "Yearly amounts and shares"). */
+const SHARE_TIE = 1e-9;
+
+/**
+ * RT10: the shown Source lines and their whole-number shares, from four once-rounded cent amounts. A line shows when it
+ * is at least `TIP_LINE_MIN_CENTS`. The shares are of the SHOWN lines' sum B, by the largest-remainder rule: each takes the
+ * floor of amount / B × 100, and the points still missing to 100 go one each to the largest fractional parts. Fractional
+ * parts within 1e-9 are ties, and a tie goes in the fixed order 401k, Social Security, Other investments, Uncovered, never
+ * in whatever order a sort happens to leave equal elements, so three exact thirds always read 34 / 33 / 33 with the extra
+ * point on the 401k. Rounding each share on its own would give 33 + 33 + 33 = 99. A shown line may read 0% (a one-dollar
+ * line in a very large year); that is accepted (spec Q4), and it keeps the shares adding to 100.
+ */
+export function sourceLines(amounts: { k401: number; ssa: number; other: number; uncovered: number }): RetirementPointSource['lines'] {
+  const shown = (['k401', 'ssa', 'other', 'uncovered'] as const)
+    .map((key) => ({ key, cents: amounts[key] }))
+    .filter((l) => l.cents >= TIP_LINE_MIN_CENTS);
+  if (shown.length === 0) return [];
+  const base = shown.reduce((s, l) => s + l.cents, 0);
+  const exact = shown.map((l) => (l.cents * 100) / base);
+  const floors = exact.map((x) => Math.floor(x));
+  let missing = 100 - floors.reduce((s, x) => s + x, 0);
+  // Indexes by fractional part, largest first; `shown` is already in the fixed order, so a tie keeps the earlier index.
+  const order = shown.map((_l, i) => i).sort((a, b) => {
+    const d = exact[b] - floors[b] - (exact[a] - floors[a]);
+    return Math.abs(d) < SHARE_TIE ? a - b : d;
+  });
+  const percent = [...floors];
+  for (const i of order) {
+    if (missing <= 0) break;
+    percent[i]++;
+    missing--;
+  }
+  return shown.map((l, i) => ({ ...l, percent: percent[i] }));
 }
 
 /**
