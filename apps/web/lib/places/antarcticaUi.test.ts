@@ -41,17 +41,16 @@ const typedFields = (country: string) => renderToStaticMarkup(createElement(City
 const TERRITORY_GROUP = /<optgroup label="Territories" data-city-territories="">[\s\S]*?<\/optgroup>/;
 const counts = (territories: number) => ({ countries: 3, states: 1, parks: 2, territories, cities: 4 });
 
-describe('PL6-U1: the Territory picker lists Antarctica after Anguilla, with its flag', () => {
-  it('catalog order, AQ right after AI and before AW', () => {
-    const codes = [...picker('territory').matchAll(/<option value="([A-Z]{2})">/g)].map((m) => m[1]);
-    expect(codes).toEqual(PLACE_TERRITORIES.map((t) => t.code));
+describe('PL6-U1: the Country list holds Antarctica as a territory, with its flag', () => {
+  it('every territory, AQ among them, as t:<code>', () => {
+    const codes = [...picker('country').matchAll(/<option value="t:([A-Z]{2})">/g)].map((m) => m[1]);
+    expect(codes.sort()).toEqual(PLACE_TERRITORIES.map((t) => t.code).sort());
     expect(codes).toHaveLength(47);
-    expect(codes.slice(codes.indexOf('AI'), codes.indexOf('AI') + 3)).toEqual(['AI', 'AQ', 'AW']);
   });
   it('the option reads the flag and "Antarctica"', () => {
-    expect(picker('territory')).toContain(`<option value="AQ">${AQ_FLAG} Antarctica</option>`);
+    expect(picker('territory')).toContain(`<option value="t:AQ">${AQ_FLAG} Antarctica</option>`);
   });
-  it('the Country list holds no Antarctica', () => {
+  it('Antarctica is never offered as a country', () => {
     expect(picker('country')).not.toContain('<option value="AQ">');
     expect(PLACE_COUNTRIES.some((c) => c.code === 'AQ')).toBe(false);
   });

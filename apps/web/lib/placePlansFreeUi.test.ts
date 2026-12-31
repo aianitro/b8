@@ -69,8 +69,8 @@ describe('free-form place plans UI (PL2a-UI1 to UI6)', () => {
 
   it('PL2a-UI4: the picker offers both modes, a name field and a parent kind list without parks', () => {
     const place = strip(read('components/PlacePlanPlace.tsx'));
-    // PL5 appended Territory to the catalog mode only; the typed mode's parents are still Country and State.
-    expect(place).toContain("KINDS_FOR_MODE: Record<PlanPlaceMode, readonly PlaceKind[]> = { catalog: ['country', 'state', 'park', 'territory'], typed: ['country', 'state'] }");
+    // Territories live inside the catalog Country list (2026-12-30); the typed mode's parents are still Country and State.
+    expect(place).toContain("KINDS_FOR_MODE: Record<PlanPlaceMode, readonly PlaceKind[]> = { catalog: ['country', 'state', 'park'], typed: ['country', 'state'] }");
     expect(place).toContain('{KINDS_FOR_MODE[mode].map((k) =>');
     expect(place).toMatch(/data-plan-field="name"/);
     expect(place).not.toMatch(/maxLength/);

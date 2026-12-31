@@ -5,9 +5,11 @@
 // the old plan form (removed in TV1d with the old place model) so that form stayed about the date, the
 // members and saving; today the travel item form (`TripItemForm`) owns the state and this draws it.
 //
-// TWO MODES, ONE PAIR OF SELECTS. "From the list" shows Kind (Country, US state, National park and, since PL5,
-// Territory) and
-// Place. "Type a place" shows a Place name field above the same two selects, which now name the PARENT,
+// TWO MODES, ONE PAIR OF SELECTS. "From the list" shows Kind (Country, US state, National park) and Place.
+// TERRITORIES SIT IN THE COUNTRY LIST (owner 2026-12-30, supersedes PL5 R10's separate Territory kind): the chips count
+// a territory as a country, so French Polynesia is looked for under Country. The list merges the countries and the
+// territories by name; a territory's value is `t:<CODE>` (as in the city picker's parent choice, since a few territory
+// codes are also US state codes), and picking one sets the kind to territory. "Type a place" shows a Place name field above the same two selects, which now name the PARENT,
 // so the kind list drops National park: a park is never a parent (ITEM.md D3), and offering it would
 // only lead to the route's refusal. Territory is dropped there too (PL5): a town in a territory is a City
 // (the form's City mode takes a territory as its parent), never a typed place. Switching mode is the form's `onMode`, which clears the chosen place
@@ -34,7 +36,15 @@ const CATALOG: Record<PlaceKind, readonly { code: string; name: string }[]> = {
 };
 const KIND_LABEL: Record<PlaceKind, string> = { country: 'Country', state: 'US state', park: 'National park', territory: 'Territory' };
 /** The kinds each mode offers. A typed place's parent is a country or a US state, never a park or a territory. */
-export const KINDS_FOR_MODE: Record<PlanPlaceMode, readonly PlaceKind[]> = { catalog: ['country', 'state', 'park', 'territory'], typed: ['country', 'state'] };
+export const KINDS_FOR_MODE: Record<PlanPlaceMode, readonly PlaceKind[]> = { catalog: ['country', 'state', 'park'], typed: ['country', 'state'] };
+/** The prefix of a territory's value in the catalog Country list (see the header). */
+export const TERRITORY_VALUE_PREFIX = 't:';
+type Option = { value: string; kind: PlaceKind; code: string; name: string };
+/** The catalog Country list: every country and every territory, by name. */
+export const COUNTRY_AND_TERRITORY_OPTIONS: readonly Option[] = [
+  ...PLACE_COUNTRIES.map((p) => ({ value: p.code, kind: 'country' as const, code: p.code, name: p.name })),
+  ...PLACE_TERRITORIES.map((p) => ({ value: `${TERRITORY_VALUE_PREFIX}${p.code}`, kind: 'territory' as const, code: p.code, name: p.name })),
+].sort((a, b) => a.name.localeCompare(b.name, 'en'));
 const MODE_LABEL: Record<PlanPlaceMode, string> = { catalog: 'From the list', typed: 'Type a place' };
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
 const LABEL = 'text-xs font-medium text-gray-500';
@@ -53,6 +63,14 @@ export default function PlacePlanPlace({ mode, kind, code, name, busy, onMode, o
   onName: (name: string) => void;
 }) {
   const typed = mode === 'typed';
+  // The catalog Country list holds the territories too; the typed mode's parents stay countries only.
+  const merged = !typed && (kind === 'country' || kind === 'territory');
+  function pick(value: string) {
+    if (!merged) { onCode(value); return; }
+    const isTerritory = value.startsWith(TERRITORY_VALUE_PREFIX);
+    onKind(isTerritory ? 'territory' : 'country');
+    onCode(isTerritory ? value.replace(TERRITORY_VALUE_PREFIX, '') : value);
+  }
   return (
     <>
       <div role="group" aria-label="How to give the place" className="flex flex-wrap gap-2 sm:col-span-2">
@@ -72,19 +90,22 @@ export default function PlacePlanPlace({ mode, kind, code, name, busy, onMode, o
       ) : null}
       <label className="block min-w-0">
         <span className={LABEL}>{typed ? 'In' : 'Kind'}</span>
-        <select data-plan-field="kind" value={kind} disabled={busy} className={FIELD}
+        <select data-plan-field="kind" value={kind === 'territory' ? 'country' : kind} disabled={busy} className={FIELD}
           onChange={(e) => { onKind(e.target.value as PlaceKind); onCode(''); }}>
           {KINDS_FOR_MODE[mode].map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
         </select>
       </label>
       <label className="block min-w-0">
         <span className={LABEL}>{typed ? KIND_LABEL[kind] : 'Place'}</span>
-        <select data-plan-field="place" value={code} disabled={busy} required className={FIELD} onChange={(e) => onCode(e.target.value)}>
+        <select data-plan-field="place" value={merged && kind === 'territory' && code !== '' ? `${TERRITORY_VALUE_PREFIX}${code}` : code}
+          disabled={busy} required className={FIELD} onChange={(e) => pick(e.target.value)}>
           <option value="">{typed ? `Choose a ${kind === 'state' ? 'state' : 'country'}` : 'Choose a place'}</option>
-          {CATALOG[kind].map((p) => {
-            const flag = kind === 'country' || kind === 'territory' ? countryFlag(p.code) : null;
-            return <option key={p.code} value={p.code}>{flag === null ? p.name : `${flag} ${p.name}`}</option>;
-          })}
+          {merged
+            ? COUNTRY_AND_TERRITORY_OPTIONS.map((o) => { const flag = countryFlag(o.code); return <option key={o.value} value={o.value}>{flag === null ? o.name : `${flag} ${o.name}`}</option>; })
+            : CATALOG[kind].map((p) => {
+              const flag = kind === 'country' ? countryFlag(p.code) : null;
+              return <option key={p.code} value={p.code}>{flag === null ? p.name : `${flag} ${p.name}`}</option>;
+            })}
         </select>
       </label>
     </>

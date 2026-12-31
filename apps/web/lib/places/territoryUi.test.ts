@@ -48,35 +48,39 @@ const TERRITORY_GROUP = /<optgroup label="Territories" data-city-territories="">
 
 const counts = (territories: number) => ({ countries: 3, states: 1, parks: 2, territories, cities: 4 });
 
-describe('PL5-U1: the place picker offers Territory in catalog mode only', () => {
-  it('catalog mode lists Country, US state, National park, Territory', () => {
+describe('PL5-U1: territories sit in the catalog Country list (owner 2026-12-30, supersedes the Territory kind)', () => {
+  it('catalog mode lists Country, US state, National park', () => {
     const html = picker('catalog', 'country');
     expect([...html.matchAll(/<option value="(country|state|park|territory)"[^>]*>([^<]+)<\/option>/g)].map((m) => m[2]))
-      .toEqual(['Country', 'US state', 'National park', 'Territory']);
+      .toEqual(['Country', 'US state', 'National park']);
   });
-  it('Territory lists the 47 territories with their flags, in catalog order', () => {
-    const html = picker('catalog', 'territory');
-    const opts = [...html.matchAll(/<option value="([A-Z]{2})">([^<]+)<\/option>/g)];
-    expect(opts.map((m) => m[1])).toEqual(PLACE_TERRITORIES.map((t) => t.code));
-    expect(opts.find((m) => m[1] === 'PF')?.[2]).toBe(`${flagOf('PF')} French Polynesia`);
-    expect(opts).toHaveLength(PLACE_TERRITORY_COUNT);
-    // PL6: Antarctica sits right after Anguilla, with its flag.
-    expect(opts.map((m) => m[1]).indexOf('AQ')).toBe(opts.map((m) => m[1]).indexOf('AI') + 1);
-    expect(opts.find((m) => m[1] === 'AQ')?.[2]).toBe(`${flagOf('AQ')} Antarctica`);
-  });
-  it('the Country list holds no territory', () => {
+  it('the Country list holds the 47 territories as t:<code>, with their flags, merged by name', () => {
     const html = picker('catalog', 'country');
-    for (const code of ['PF', 'CW', 'GL', 'XK', 'PR']) expect(html).not.toContain(`<option value="${code}">`);
+    const terr = [...html.matchAll(/<option value="t:([A-Z]{2})">([^<]+)<\/option>/g)];
+    expect(terr.map((m) => m[1]).sort()).toEqual(PLACE_TERRITORIES.map((t) => t.code).sort());
+    expect(terr).toHaveLength(PLACE_TERRITORY_COUNT);
+    expect(terr.find((m) => m[1] === 'PF')?.[2]).toBe(`${flagOf('PF')} French Polynesia`);
+    const names = [...html.matchAll(/<option value="(?:t:)?[A-Z]{2}">(?:\S+ )?([^<]+)<\/option>/g)].map((m) => m[1]);
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en')));
+    expect(names.slice(names.indexOf('France'), names.indexOf('France') + 3)).toEqual(['France', 'French Guiana', 'French Polynesia']);
+  });
+  it('a territory kind renders the same list, the territory selected and the Kind shown as Country', () => {
+    const html = renderToStaticMarkup(createElement(PlacePlanPlace, {
+      mode: 'catalog', kind: 'territory', code: 'PF', name: '', busy: false, onMode: noop, onKind: noop, onCode: noop, onName: noop,
+    }));
+    expect(html).toContain('<option value="t:PF" selected="">');
+    expect(html).toContain('<option value="country" selected="">Country</option>');
   });
 });
 
 describe('PL5-U2: the typed-place mode offers Country and State only', () => {
   it('KINDS_FOR_MODE keeps the typed parents', () => {
     expect(KINDS_FOR_MODE.typed).toEqual(['country', 'state']);
-    expect(KINDS_FOR_MODE.catalog).toEqual(['country', 'state', 'park', 'territory']);
+    expect(KINDS_FOR_MODE.catalog).toEqual(['country', 'state', 'park']);
   });
-  it('the typed mode renders no Territory option', () => {
+  it('the typed mode renders no Territory option and no territory in its Country list', () => {
     expect(picker('typed', 'country')).not.toContain(TERRITORY_OPTION);
+    expect(picker('typed', 'country')).not.toContain('value="t:');
   });
   it('switching to the typed mode moves a territory kind back to Country (source)', () => {
     expect(readFileSync(join(WEB, 'components/TripItemForm.tsx'), 'utf8'))
@@ -198,8 +202,9 @@ describe('PL5-U10: the existing country, state, park and city markup is byte-ide
   for (const [mode, kind] of [['catalog', 'country'], ['catalog', 'state'], ['catalog', 'park'], ['typed', 'country'], ['typed', 'state']] as const) {
     it(`PlacePlanPlace ${mode} ${kind}`, () => {
       const html = picker(mode, kind);
-      expect(html.split(TERRITORY_OPTION).length - 1).toBe(mode === 'catalog' ? 1 : 0);
-      expect(sha(html.replace(TERRITORY_OPTION, ''))).toBe(HEAD[`${mode} ${kind}`]);
+      // Since 2026-12-30 the catalog Country list carries the territories as t:<code> options; nothing else changed.
+      expect(html).not.toContain(TERRITORY_OPTION);
+      expect(sha(html.replace(/<option value="t:[A-Z]{2}">[^<]*<\/option>/g, ''))).toBe(HEAD[`${mode} ${kind}`]);
     });
   }
   for (const country of ['', 'FR', 'US']) {
