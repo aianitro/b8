@@ -11,6 +11,11 @@
 // RT3 — any investment account (RT3-U1 to RT3-U3, plan/tasks/RT3-retirement-any-investment/SPEC.md as amended by GATES.md
 // A0-1): the copy names investment accounts, not retirement ones (RT3 D1, supersedes RT1 A0-1), a no-subtype account still
 // gets a picker row, and the withdrawal marker and field drop "401k". Fabricated `zqrt3_` ids.
+//
+// RT8 — two pools on the page (RT8-U1 to RT8-U9, plan/tasks/RT8-retirement-withdrawal-order/SPEC.md, GATES.md A0): the
+// bands are the real per-pool balances, the "Lasts" card carries an "Uncovered from age …" line and the chart an amber
+// "Uncovered" band when the other investments run out before the withdrawal age. RT8 supersedes RT5 proportional bands,
+// so the RT-split assertions on the old share now expect the two pool sums. Fabricated `zqrt8_` ids.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,11 +27,14 @@ import type { RetirementReading, RetirementSettings } from '@b8/contracts/retire
 import {
   buildRetirementView,
   isFourOhOneK,
+  retirementPools,
   retirementSplit,
   formatCents,
   formatRate,
   milestoneText,
   retirementDrawdownFormValues,
+  uncoveredLabelFits,
+  UNCOVERED_LABEL_MIN_SHARE,
   retirementFormValues,
   type RetirementView,
 } from './retirementView';
@@ -538,8 +546,8 @@ describe('RT-split — 401k and other investments drawn as two bands (owner 2026
 
   it("splits today's balance by kind and skips accounts with no reading", () => {
     const s = retirementSplit([reading('zqrt1_a', 300_000), reading('zqrt1_b', 500_000), reading('zqrt1_c', 200_000)], ACCOUNTS);
-    expect(s).toEqual({ k401Share: 0.3 });
-    expect(retirementSplit([reading('zqrt1_a', 100_000), reading('zqrt1_b', null), reading('zqrt1_c', 100_000)], ACCOUNTS)).toEqual({ k401Share: 0.5 });
+    expect(s).toEqual({ k401Cents: 300_000, otherCents: 700_000 }); // RT8 supersedes the RT5 k401Share of 0.3
+    expect(retirementSplit([reading('zqrt1_a', 100_000), reading('zqrt1_b', null), reading('zqrt1_c', 100_000)], ACCOUNTS)).toEqual({ k401Cents: 100_000, otherCents: 100_000 });
   });
 
   it('is null when only one kind holds a balance, or no accounts are given', () => {
@@ -553,7 +561,7 @@ describe('RT-split — 401k and other investments drawn as two bands (owner 2026
     const v = projection(buildRetirementView({
       settings: SETTINGS, readings: [reading('zqrt1_a', 100_000), reading('zqrt1_b', 300_000)], today: TODAY, accounts: ACCOUNTS,
     }));
-    expect(v.split).toEqual({ k401Share: 0.25 });
+    expect(v.split).toEqual({ k401Cents: 100_000, otherCents: 300_000 }); // RT8 supersedes the RT5 k401Share of 0.25
     expect(projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', 100_000)], today: TODAY })).split).toBeNull();
     const page = strip(read(PAGE));
     expect(page).toMatch(/accounts: data\.accounts/);
@@ -561,5 +569,210 @@ describe('RT-split — 401k and other investments drawn as two bands (owner 2026
     const chart = strip(read(CHART));
     expect(chart).toMatch(/stackId="split"/);
     expect(chart).toContain('Other investments');
+  });
+});
+
+// ─── RT8: two pools ──────────────────────────────────────────────────────────────────────────
+
+const RT8_ACCOUNTS = [
+  { id: 'zqrt8_k', name: 'ZQRT8 Plan', type: 'investment', subtype: '401k' },
+  { id: 'zqrt8_b', name: 'ZQRT8 Brokerage', type: 'investment', subtype: 'brokerage' },
+  { id: 'zqrt8_n', name: 'ZQRT8 Other', type: 'investment', subtype: null },
+];
+/** The RT8 worked examples' settings: birth 1966-12 (age 60), ages 60/62, no growth or inflation, spend 2,400,000. */
+const TWO: RetirementSettings = {
+  birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 62, growthBp: 0, annualSpendCents: 2_400_000, inflationBp: 0,
+  accountIds: ['zqrt8_k', 'zqrt8_b'],
+};
+const view8 = (k: number | null, o: number | null, over: Partial<RetirementSettings> = {}) =>
+  projection(buildRetirementView({
+    settings: { ...TWO, ...over }, readings: [reading('zqrt8_k', k), reading('zqrt8_b', o)], today: TODAY, accounts: RT8_ACCOUNTS,
+  }));
+const VX1 = () => view8(10_000_000, 1_000_000);
+const VX3 = () => view8(3_000_000, 5_000_000);
+const VX4 = () => view8(4_800_000, null);
+const VX5 = () => view8(null, 600_000, { withdrawalAge: 65 });
+const VX6 = () => view8(4_800_000, null, { birthYear: 1967 });
+const VX8 = () => view8(1_000_000, 2_000_000, { birthYear: 1960, birthMonth: 1, withdrawalAge: 65, annualSpendCents: 1_200_000 });
+const VX11 = () => view8(1_000_000, 500_000, { growthBp: 1200, annualSpendCents: null });
+
+describe('RT8-U1 the view of X1', () => {
+  it('RT8-U1 four headlines; "Lasts until age 66", sub "February 2033", line "Uncovered from age 60 to 62"; markers, gap band and domain', () => {
+    const v = VX1();
+    expect(v.headlines).toHaveLength(4);
+    expect(v.headlines.slice(0, 3)).toEqual([
+      { title: 'Today', value: formatCents(11_000_000), sub: 'Age 60 years' },
+      { title: 'At 60', value: formatCents(11_000_000), sub: 'December 2026' },
+      { title: 'Annual spending', value: formatCents(2_400_000), sub: "From age 60, in today's dollars" },
+    ]);
+    expect(joined(v)).toBe('Lasts until age 66');
+    expect(v.headlines[3].sub).toBe('February 2033');
+    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 62');
+    expect(v.markers).toEqual([{ age: 60, label: 'Retire' }, { age: 62, label: 'Withdrawals' }, { age: 794 / 12, label: 'Runs out' }]);
+    expect(v.gap).toEqual({ from: 725 / 12, to: 62, label: true });
+    expect(v.domain).toEqual([60, 794 / 12]);
+    // Negative control: a gap read as depletion would end the axis at 725/12, and a hard-coded 65 would end the band there.
+    expect(v.domain[1]).not.toBe(725 / 12);
+    expect(v.gap?.to).not.toBe(65);
+  });
+});
+
+describe('RT8-U2 the gap line and band appear only with a gap', () => {
+  it('RT8-U2 X3 and X8 have none; X4 and X6 have both, with the start age shown as 60', () => {
+    for (const v of [VX3(), VX8()]) {
+      expect(v.gap).toBeNull();
+      expect(v.headlines[3].note).toBeUndefined();
+    }
+    const x4 = VX4();
+    expect(x4.gap).toEqual({ from: 60, to: 62, label: true });
+    expect(x4.headlines[3].note).toBe('Uncovered from age 60 to 62');
+    const x6 = VX6();
+    expect(x6.gap).toEqual({ from: 60, to: 62, label: true });
+    expect(x6.headlines[3].note).toBe('Uncovered from age 60 to 62');
+  });
+});
+
+describe('RT8-U3 per-point bands are the real pools', () => {
+  it('RT8-U3 X1 and X3: the two bands add to the total in whole cents; X1 at 61 is all 401k (negative control: not a share)', () => {
+    for (const v of [VX1(), VX3()]) {
+      for (const p of v.points) {
+        expect(p.k401, String(p.age)).toBeDefined();
+        expect(Math.round(p.k401! * 100) + Math.round(p.other! * 100)).toBe(Math.round(p.value * 100));
+        expect(p.k401!).toBeGreaterThanOrEqual(0);
+        expect(p.other!).toBeGreaterThanOrEqual(0);
+      }
+    }
+    const at61 = VX1().points.find((p) => p.age === 61)!;
+    expect(at61.other).toBe(0);
+    expect(at61.k401).toBe(100_000);
+    expect(Math.round(at61.other! * 100)).not.toBe(909_091);
+    const x3 = VX3().points.map((p) => [p.age, p.k401, p.other]);
+    expect(x3.slice(0, 4)).toEqual([[60, 30_000, 50_000], [61, 30_000, 26_000], [62, 30_000, 2_000], [63, 6_000, 2_000]]);
+  });
+});
+
+describe('RT8-U4 two bands only when both pools hold money', () => {
+  it('RT8-U4 X1 and X3 two bands; X4, X5 and no accounts one series; X11 spend null has two bands of each pool grown', () => {
+    expect(VX1().split).not.toBeNull();
+    expect(VX3().split).not.toBeNull();
+    // With `accounts` omitted every reading is other investments, so X1's two pools draw one series.
+    const noAccounts = projection(buildRetirementView({
+      settings: TWO, readings: [reading('zqrt8_k', 10_000_000), reading('zqrt8_b', 1_000_000)], today: TODAY,
+    }));
+    expect(noAccounts.gap).toBeNull();
+    for (const v of [VX4(), VX5(), noAccounts]) {
+      expect(v.split).toBeNull();
+      for (const p of v.points) expect('k401' in p).toBe(false);
+    }
+    const x11 = VX11();
+    expect(x11.split).toEqual({ k401Cents: 1_000_000, otherCents: 500_000 });
+    expect(x11.points.map((p) => [p.age, p.value, p.k401, p.other])).toEqual([
+      [60, 15_000, 10_000, 5_000], [61, 16_800, 11_200, 5_600], [62, 18_816, 12_544, 6_272],
+    ]);
+  });
+});
+
+describe('RT8-U5 when the gap line is absent', () => {
+  it('RT8-U5 no line with a null spend, no start, an unknown drawdown or no gap; with a gap the grid still has four cards', () => {
+    const noSpend = view8(10_000_000, 1_000_000, { annualSpendCents: null });
+    expect(noSpend.headlines).toHaveLength(3);
+    expect(noSpend.gap).toBeNull();
+    expect(noSpend.headlines.some((h) => h.note !== undefined)).toBe(false);
+    const noStart = view8(null, null);
+    expect(noStart.gap).toBeNull();
+    expect(noStart.headlines[3].note).toBeUndefined();
+    const huge = view8(4_000_000_000_000_000, 5_000_000_000_000_000, { birthYear: 2000, birthMonth: 1, growthBp: 2500 });
+    expect(huge.headlines[3].value).toBe('—');
+    expect(huge.gap).toBeNull();
+    expect(huge.headlines[3].note).toBeUndefined();
+    expect(VX3().headlines[3].note).toBeUndefined();
+    expect(VX1().headlines).toHaveLength(4);
+    expect(read(PAGE)).toContain("view.headlines.length === 4 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4'");
+  });
+});
+
+describe('RT8-U6 the chart source', () => {
+  it('RT8-U6 stacked bands, an amber ReferenceArea labelled "Uncovered", the tooltip words, 12 px, 260 px, no fetch and no share product', () => {
+    const src = strip(read(CHART));
+    expect(src).toMatch(/stackId="split"/);
+    expect(src).toContain('<ReferenceArea');
+    expect(src).toContain("value: 'Uncovered'");
+    for (const w of ['Other investments', '401k', 'Total']) expect(src).toContain(w);
+    expect(src).toMatch(/value: 'Uncovered', position: 'insideTopLeft', fontSize: 12/);
+    expect(src).toMatch(/<ResponsiveContainer width="100%" height=\{260\}/);
+    expect(src).not.toContain('fetch(');
+    expect(src).not.toContain('k401Share');
+    expect(src).not.toMatch(/value \*/);
+    expect(src).toMatch(/const UNCOVERED = '#d97706'/);
+    const area = /<ReferenceArea[\s\S]*?\/>/.exec(src)?.[0] ?? '';
+    expect(area).toContain('fill={UNCOVERED}');
+    expect(area).not.toContain('LANDSCAPE_HEX');
+    expect(area).not.toContain('OTHER');
+  });
+});
+
+describe('RT8-U6 the "Uncovered" label only on a band wide enough for it (GATES A2-2)', () => {
+  it('RT8-U6 a one-month gap on a long domain carries no label; X1 does; the boundary is 8% of the domain; the chart obeys gap.label', () => {
+    expect(UNCOVERED_LABEL_MIN_SHARE).toBe(0.08);
+    // One month at the start of a forty-year axis (60 to 100): a sliver, so the band is drawn bare.
+    expect(uncoveredLabelFits({ from: 60, to: 60 + 1 / 12 }, [60, 100])).toBe(false);
+    // X1: the band 725/12 to 62 on [60, 794/12] is about a quarter of the axis.
+    expect(uncoveredLabelFits({ from: 725 / 12, to: 62 }, [60, 794 / 12])).toBe(true);
+    expect(VX1().gap?.label).toBe(true);
+    // Exactly 8% carries the label; just under does not. A zero-width domain never does.
+    expect(uncoveredLabelFits({ from: 0, to: 8 }, [0, 100])).toBe(true);
+    expect(uncoveredLabelFits({ from: 0, to: 7.99 }, [0, 100])).toBe(false);
+    expect(uncoveredLabelFits({ from: 60, to: 60 }, [60, 60])).toBe(false);
+    // The view gives a one-month gap on a long axis no label: 401k only, birth 1965-01 is age 61 years 11 months today, so
+    // the retirement age is behind, the withdrawal age (62) is one month ahead, and the gap is [0, 1); the 401k then pays
+    // for over twelve years, so the axis is far wider than the band.
+    const sliver = view8(30_000_000, null, { birthYear: 1965, birthMonth: 1 });
+    expect(sliver.gap).not.toBeNull();
+    expect(sliver.gap!.to - sliver.gap!.from).toBeCloseTo(1 / 12, 10);
+    expect(sliver.gap!.label).toBe(false);
+    expect(sliver.headlines[3].note).toBeDefined(); // the card line still names the ages
+    const src = strip(read(CHART));
+    expect(src).toMatch(/label=\{gap\.label \? \{ value: 'Uncovered'/);
+  });
+});
+
+describe('RT8-U7 the page source', () => {
+  it('RT8-U7 the drawdown footnote names the order and keeps its words; the no-spend footnote keeps "no withdrawals"; the gap reaches the chart', () => {
+    const page = read(PAGE).replace(/\s+/g, ' ');
+    const note = /<p data-note="drawdown"[^>]*>([^<]*)<\/p>/.exec(page)?.[1] ?? '';
+    for (const w of ['other investments', '401k', 'future dollars', 'today&apos;s dollars', 'no contributions', 'first-withdrawal age']) {
+      expect(note).toContain(w);
+    }
+    expect(page).toContain('Growth only: no contributions and no withdrawals are included');
+    expect(page).toMatch(/gap=\{view\.gap\}/);
+    expect(page).toMatch(/\{h\.note \?/);
+  });
+});
+
+describe('RT8-U8 which readings count where', () => {
+  it('RT8-U8 a reading whose account is not among the choices is other investments; a 401k with no reading is not a zero', () => {
+    expect(retirementPools([reading('zqrt8_k', 100_000), reading('zqrt8_gone', 200_000)], RT8_ACCOUNTS)).toEqual({ k401Cents: 100_000, otherCents: 200_000 });
+    expect(retirementPools([reading('zqrt8_k', null), reading('zqrt8_b', 200_000)], RT8_ACCOUNTS)).toEqual({ k401Cents: null, otherCents: 200_000 });
+    const gone = projection(buildRetirementView({
+      settings: TWO, readings: [reading('zqrt8_k', 10_000_000), reading('zqrt8_gone', 1_000_000)], today: TODAY, accounts: RT8_ACCOUNTS,
+    }));
+    expect(gone).toEqual(VX1());
+    // A 401k with no reading beside a positive other is X5's single pool, the same as linking the other account alone.
+    const x5 = VX5();
+    const alone = projection(buildRetirementView({
+      settings: { ...TWO, withdrawalAge: 65 }, readings: [reading('zqrt8_b', 600_000)], today: TODAY, accounts: RT8_ACCOUNTS,
+    }));
+    expect(x5.points).toEqual(alone.points);
+    expect(x5.headlines.slice(1)).toEqual(alone.headlines.slice(1));
+    expect(joined(x5)).toBe('Lasts until age 60');
+    expect(x5.gap).toBeNull();
+    expect(x5.notices).toEqual(["Today's value is not counting 1 account with no balance yet."]);
+  });
+});
+
+describe('RT8-U9 the 401k test is RT5\'s', () => {
+  it('RT8-U9 401k, 401K, 401(k) and " 401 k " are a 401k; null, brokerage, ira, 403b and stock plan are not', () => {
+    for (const s of ['401k', '401K', '401(k)', ' 401 k ']) expect(isFourOhOneK(s), s).toBe(true);
+    for (const s of [null, 'brokerage', 'ira', '403b', 'stock plan']) expect(isFourOhOneK(s), String(s)).toBe(false);
   });
 });

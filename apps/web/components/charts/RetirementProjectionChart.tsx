@@ -22,12 +22,20 @@
 //
 // 401k SPLIT (owner 2026-12-30): with both a 401k and another investment account holding a balance, the area is two stacked
 // bands, 401k in the capital violet at the bottom and other investments in teal on top, with a legend under the plot and
-// both amounts plus the total in the tooltip. The bands are the point's value times each share (see `RetirementChartSplit`),
-// so the top edge is exactly the single-series line it replaces.
+// both amounts plus the total in the tooltip. RT8 supersedes RT5 proportional bands: each band is that pool's own projected
+// balance, read from the point (`k401`, `other`), where the other band is the total minus the 401k band, so the top edge is
+// exactly the total line to the cent.
+//
+// RT8 UNCOVERED STRETCH: when the other investments run out before the withdrawal age and the 401k is kept closed until
+// then, an amber band (uiux-promax: amber is the warning colour, kept apart from the capital violet and the teal of the
+// bands) covers those ages, labelled "Uncovered" inside its top-left corner. The top-left keeps the label off "Retire"
+// (above the plot), "Withdrawals" (bottom edge of its line, the band's right end) and "Runs out" (top right of the plot).
+// It is drawn at low opacity before the series, so the bands stay readable through it. The label is left off a band narrower
+// than 8% of the axis (`gap.label`, decided in the view, GATES A2-2): there it would spill out of the band onto "Runs out".
 
-import { Area, CartesianGrid, ComposedChart, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, CartesianGrid, ComposedChart, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { LANDSCAPE_HEX } from '@/lib/chartColors';
-import type { RetirementChartMarker, RetirementChartPoint, RetirementChartSplit } from '@/lib/retirementView';
+import type { RetirementChartGap, RetirementChartMarker, RetirementChartPoint, RetirementChartSplit } from '@/lib/retirementView';
 
 const fmt = (v: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(v);
 
@@ -36,17 +44,21 @@ const axisMoney = (v: number) => (Math.abs(v) >= 1_000_000 ? `$${(v / 1_000_000)
 
 const MARKER = '#94a3b8'; // slate-400
 const OTHER = '#14b8a6'; // teal-500: other investments, beside the 401k's capital violet
+const UNCOVERED = '#d97706'; // amber-600: the uiux-promax warning token
+const UNCOVERED_TEXT = '#b45309'; // amber-700, for the label's contrast on white
 
 const TIP_STYLE = { border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: 12, boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.05)' };
 
 export default function RetirementProjectionChart({
   points,
   split = null,
+  gap = null,
   markers,
   domain,
 }: {
   points: RetirementChartPoint[];
   split?: RetirementChartSplit | null;
+  gap?: RetirementChartGap | null;
   markers: RetirementChartMarker[];
   domain: [number, number];
 }) {
@@ -58,12 +70,11 @@ export default function RetirementProjectionChart({
   const withdraw = markers.find((m) => m.label === 'Withdrawals');
   const runsOut = markers.find((m) => m.label === 'Runs out');
   const labelOf = (age: unknown) => points.find((p) => p.age === Number(age))?.label ?? `Age ${String(age)}`;
-  const data = split === null ? points : points.map((p) => ({ ...p, k401: p.value * split.k401Share, other: p.value * (1 - split.k401Share) }));
 
   return (
     <>
     <ResponsiveContainer width="100%" height={260}>
-      <ComposedChart data={data} margin={{ top: 24, right: 16, left: 0, bottom: 0 }}>
+      <ComposedChart data={points} margin={{ top: 24, right: 16, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
         <XAxis
           dataKey="age" type="number" domain={domain} ticks={ticks} allowDecimals={false}
@@ -79,17 +90,23 @@ export default function RetirementProjectionChart({
         ) : (
           <Tooltip
             content={({ active, payload, label }) => {
-              const p = active ? (payload?.[0]?.payload as (typeof data)[number] & { k401: number; other: number } | undefined) : undefined;
+              const p = active ? (payload?.[0]?.payload as RetirementChartPoint | undefined) : undefined;
               if (!p) return null;
               return (
                 <div style={TIP_STYLE} className="bg-white px-3 py-2">
                   <p className="mb-1 text-slate-500">{labelOf(label)}</p>
-                  <p style={{ color: OTHER }}>Other investments: {fmt(p.other)}</p>
-                  <p style={{ color: LANDSCAPE_HEX.capital }}>401k: {fmt(p.k401)}</p>
+                  <p style={{ color: OTHER }}>Other investments: {fmt(p.other ?? 0)}</p>
+                  <p style={{ color: LANDSCAPE_HEX.capital }}>401k: {fmt(p.k401 ?? 0)}</p>
                   <p className="mt-1 font-semibold text-slate-900">Total: {fmt(p.value)}</p>
                 </div>
               );
             }}
+          />
+        )}
+        {gap && (
+          <ReferenceArea
+            x1={gap.from} x2={gap.to} fill={UNCOVERED} fillOpacity={0.12} stroke="none" ifOverflow="hidden"
+            label={gap.label ? { value: 'Uncovered', position: 'insideTopLeft', fontSize: 12, fill: UNCOVERED_TEXT } : undefined}
           />
         )}
         {split === null ? (

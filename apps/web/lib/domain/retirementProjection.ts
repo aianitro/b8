@@ -58,6 +58,30 @@
 // whole drawdown unknown (`lasts: null`), never a precision-damaged depletion age.
 //
 // The first-withdrawal age (the 401k marker) never gates spending: spending starts at the retirement age (owner D1).
+// RT8 keeps that for the money outside the 401k and gates ONLY the 401k pool on it (below).
+//
+// ─── RT8: TWO POOLS (plan/tasks/RT8-retirement-withdrawal-order, SPEC "The model, fully stated", owner D1-D4) ─────────
+//
+// RT8 supersedes RT5 proportional bands: the drawdown now runs two real pools instead of one lump drawn as two shares.
+// K is the 401k pool (`k401StartCents`, the part of `startCents` held in 401k-subtype accounts) and O is everything else
+// (`startCents - k401StartCents`). Both grow at the one rate. With V = max(0, 12×withdrawalAge − ageMonths):
+//   t ≤ F           K(t) = K0 × growth^(t/12), O(t) = O0 × growth^(t/12)     (no withdrawal, the RT1 expression per pool)
+//   F ≤ t < V       payK = 0, payO = min(O, W)                               (D2: the 401k is not touched)
+//   t ≥ V           payK = min(K, W), payO = min(O, W − payK)                (D3: the 401k first, O completes the month)
+//   then            K(t+1) = (K − payK) × g, O(t+1) = (O − payO) × g          (withdraw at the START, then grow, as RT2)
+// The part of a phase-2 month's spend that O could not pay is DROPPED (D4): never taken from the 401k early, never carried
+// to a later month. A month where that dropped part is at least half a cent while the 401k still reports a cent is a GAP
+// month; the gap is one run from its first month to V, because an empty O stays empty and K only grows before V.
+//
+// ONE ROUNDING STILL: both pools are carried unrounded. The reported total is the unrounded SUM rounded once (so for
+// t ≤ F it is the RT1 value of the summed start, and "At <retirement age>" cannot move). The 401k band is K rounded once;
+// the other band is total minus the 401k band, so the two bands add to the total to the cent and the chart's stack top is
+// the total line. Rounding the two pools apart and adding them would disagree with the total by a cent in some months.
+// Depletion is still decided on the reported TOTAL: a gap month has a 401k of at least a cent, so it is never depletion.
+//
+// SINGLE POOL IS RT2 EXACTLY. With no 401k (K0 null or 0) K stays 0, `0 + O` is O, payK is 0 and min(O, W) withdraws the
+// same double RT2's `balance − W` did until the month O runs short, where RT2 went below zero and this stops at zero:
+// both report 0 at the next instant. So every RT2 value, point, milestone and depletion age is unchanged byte for byte.
 
 import { RETIREMENT_INFLATION_DEFAULT_BP, RETIREMENT_MAX_AGE } from '@b8/contracts/retirement';
 import { cents } from './giftMatch';
@@ -109,6 +133,12 @@ export interface RetirementProjectionInput {
   /** The sum of the linked accounts' latest readings in integer cents, or null when there is none. */
   startCents: number | null;
   /**
+   * RT8: the part of `startCents` held in 401k accounts (pool K), integer cents. `null`, absent or 0 is "no 401k": every
+   * cent of the start is pool O and the result is RT2's. Ignored when `startCents` is null (nothing is projected). Pool O
+   * is `startCents − k401StartCents`, so a pool with no reading is a null and never a summed zero.
+   */
+  k401StartCents?: number | null;
+  /**
    * RT2: the yearly spend in today's dollars, integer cents. `null` or absent is "no drawdown" (the RT1 result exactly);
    * 0 is a real drawdown that withdraws nothing (GATES A0-1).
    */
@@ -142,6 +172,18 @@ export interface RetirementDrawdown {
    * it. Empty when `lasts` is null. The points and the withdrawal milestone are read from this same array.
    */
   monthlyCents: number[];
+  /**
+   * RT8: the reported 401k band at every month 0..E (pool K rounded once, clamped at 0), the same length as
+   * `monthlyCents`. The other-investments band of month t is `monthlyCents[t] − monthlyK401Cents[t]`, never rounded on
+   * its own, so the two bands add to the total exactly. Empty when `lasts` is null.
+   */
+  monthlyK401Cents: number[];
+  /**
+   * RT8 (D4): the uncovered stretch, in months from today. `startMonths` is the first gap month s, `endMonths` the month
+   * the 401k starts paying (V, capped at C). The months s..endMonths−1 withdrew less than the spend and that shortfall is
+   * not carried forward. Null when there is no gap month or `lasts` is null.
+   */
+  gap: { startMonths: number; endMonths: number } | null;
 }
 
 export type RetirementProjection =
@@ -261,6 +303,7 @@ function projectDrawdown(
 ): RetirementProjection & { ok: true } {
   const { startCents, growthBp } = input;
   const F = Math.max(0, 12 * input.retirementAge - ageMonths);
+  const V = Math.max(0, 12 * input.withdrawalAge - ageMonths);
   const C = Math.max(0, 12 * RETIREMENT_MAX_AGE - ageMonths);
   const retirement = milestone(input.retirementAge);
   const rt1Withdrawal = milestone(input.withdrawalAge);
@@ -272,6 +315,8 @@ function projectDrawdown(
     lasts: null,
     endMonths: null,
     monthlyCents: [],
+    monthlyK401Cents: [],
+    gap: null,
   };
   const calendar = (n: number) => {
     const total = now.year * 12 + (now.month - 1) + n;
@@ -283,23 +328,36 @@ function projectDrawdown(
     return { ok: true, ageMonths, startCents, retirement, withdrawal: rt1Withdrawal, points: [], drawdown };
   }
 
+  // The two starting pools (RT8). A null 401k part is a 401k of 0, which is the RT2 single pool.
+  const k0 = input.k401StartCents ?? 0;
+  const o0 = startCents - k0;
   const growth = (10000 + growthBp) / 10000;
   const g = Math.pow(growth, 1 / 12);
   const inflation = (10000 + inflationBp) / 10000;
   const monthly = spend / 12; // a fraction of a cent on purpose: never rounded per month
-  const values: number[] = []; // the reported value of every instant 0..E
-  let balance = 0;
+  const values: number[] = []; // the reported total of every instant 0..E
+  const k401Values: number[] = []; // the reported 401k band of every instant 0..E
+  let k = 0;
+  let o = 0;
+  let gapStart: number | null = null;
   let overflow = false;
   let lasts: RetirementLasts | null = null;
   for (let t = 0; ; t++) {
-    // Up to F the balance is the RT1 closed form of the same month, so it cannot drift from the growth-only figure.
-    if (t <= F) balance = startCents * Math.pow(growth, t / 12);
-    const shown = reported(balance);
+    // Up to F each pool is the RT1 closed form of the same month, and the total is the RT1 value of the summed start
+    // itself (not the sum of the two pools' powers), so the growth-only figure cannot drift by a cent.
+    if (t <= F) {
+      k = k0 * Math.pow(growth, t / 12);
+      o = o0 * Math.pow(growth, t / 12);
+    }
+    const shown = reported(t <= F ? startCents * Math.pow(growth, t / 12) : k + o);
     if (shown === null) {
       overflow = true;
       break;
     }
+    // K ≤ K + O, so a total inside the safe range has a 401k inside it too.
+    const shownK = reported(k) ?? 0;
     values.push(shown);
+    k401Values.push(shownK);
     if (t >= F && shown <= 0) {
       const at = calendar(t);
       lasts = { kind: 'until', monthsAhead: t, ageMonths: ageMonths + t, year: at.year, month: at.month };
@@ -309,12 +367,22 @@ function projectDrawdown(
       lasts = { kind: 'past', age: RETIREMENT_MAX_AGE };
       break;
     }
-    if (t >= F) balance = (balance - monthly * Math.pow(inflation, t / 12)) * g;
+    if (t >= F) {
+      const due = monthly * Math.pow(inflation, t / 12);
+      // Phase 2 (before the withdrawal age) never touches the 401k; phase 3 takes it first and O completes the month.
+      const payK = t >= V ? Math.min(k, due) : 0;
+      const payO = Math.min(o, due - payK);
+      // The uncovered part of a phase-2 month is dropped. It is a gap month only when it would show as a cent and the
+      // 401k, which the rule keeps closed, still holds a reported cent; otherwise an empty O with no 401k is depletion.
+      if (t < V && gapStart === null && due - payO >= 0.5 && shownK >= 1) gapStart = t;
+      k = (k - payK) * g;
+      o = (o - payO) * g;
+    }
   }
 
   if (overflow || lasts === null) {
     // The whole drawdown is unknown. Today's point keeps the start (it is a reading, not a projection); every later
-    // value is null, so the page draws no series past today and states no depletion age.
+    // value is null, so the page draws no series past today and states no depletion age, and no gap is claimed.
     const points: RetirementPoint[] = [
       { kind: 'today', age: ageMonths / 12, monthsAhead: 0, year: now.year, month: now.month, valueCents: valueAfterMonths(startCents, growthBp, 0) },
     ];
@@ -330,6 +398,9 @@ function projectDrawdown(
   drawdown.lasts = lasts;
   drawdown.endMonths = E;
   drawdown.monthlyCents = values;
+  drawdown.monthlyK401Cents = k401Values;
+  // V ≤ C because the withdrawal age is at most RETIREMENT_MAX_AGE; the min only keeps a band off the far side of the axis.
+  drawdown.gap = gapStart === null ? null : { startMonths: gapStart, endMonths: Math.min(V, C) };
 
   // Today's point, every whole age strictly after today up to E, then E itself when it is not already one of them.
   const points: RetirementPoint[] = [{ kind: 'today', age: ageMonths / 12, monthsAhead: 0, year: now.year, month: now.month, valueCents: values[0] }];

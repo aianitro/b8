@@ -21,6 +21,10 @@ export const dynamic = 'force-dynamic';
 // lasts, a line states the spend in today's dollars and the inflation it rises with, and the footnote says withdrawals ARE
 // included. With no spend (`view.drawdown === null`) every element below renders exactly as RT1's, including the
 // three-column headline grid and the "no withdrawals" footnote.
+//
+// RT8 TWO POOLS (plan/tasks/RT8-retirement-withdrawal-order): the spend comes from the other investments until the
+// first-withdrawal age and from the 401k first after it. When the other investments run out before that age, the "Lasts"
+// card carries one small amber line naming the uncovered ages and the chart shades them; the footnote says the order.
 
 import { loadRetirement, databaseToday } from '@/lib/retirementStore';
 import { buildRetirementView } from '@/lib/retirementView';
@@ -60,6 +64,7 @@ export default async function RetirementPage() {
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{h.title}</p>
                 <p className="mt-1 break-words font-mono text-xl font-semibold sm:text-2xl text-slate-900">{h.value}</p>
                 <p className="mt-1 text-xs text-slate-400">{h.sub}</p>
+                {h.note ? <p data-note="uncovered" className="mt-1 break-words text-xs text-amber-700">{h.note}</p> : null}
               </div>
             ))}
           </div>
@@ -72,7 +77,7 @@ export default async function RetirementPage() {
 
           {view.points.length > 0 ? (
             <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
-              <RetirementProjectionChart points={view.points} split={view.split} markers={view.markers} domain={view.domain} />
+              <RetirementProjectionChart points={view.points} split={view.split} gap={view.gap} markers={view.markers} domain={view.domain} />
             </section>
           ) : null}
 
@@ -84,7 +89,9 @@ export default async function RetirementPage() {
           ) : (
             <p data-note="drawdown" className="text-xs text-slate-400">
               Projected value in future dollars. The yearly spend, in today&apos;s dollars and rising with inflation, is withdrawn
-              monthly from the retirement age; no contributions are included, and the rate is a steady average, not a forecast.
+              monthly from the retirement age: from other investments until the first-withdrawal age, then from the 401k first
+              and from other investments once the 401k is empty; no contributions are included, and the rate is a steady
+              average, not a forecast.
             </p>
           )}
         </>

@@ -18,10 +18,16 @@
 // its age is inside that shorter or longer axis. With the spend null nothing here changes: three headlines, RT1's notices,
 // markers and domain, so an existing row's page is RT1's exactly. The page's own copy (the subtitle and the footnote) is
 // chosen by `drawdown` being null or not.
+//
+// RT8 TWO POOLS (plan/tasks/RT8-retirement-withdrawal-order). RT8 supersedes RT5 proportional bands: the readings are summed
+// into a 401k pool and an other-investments pool here (`retirementPools`), the projection runs both, and each chart point
+// carries the two real per-pool balances it returned. When the money outside the 401k runs out before the withdrawal age,
+// the stretch until that age is "uncovered": the fourth card gains one line ("Uncovered from age 60 to 62") and the chart
+// gets a shaded band over the same ages. A gap is not depletion, so the "Lasts until" figure is unchanged by it.
 
 import type { RetirementAccountChoice, RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
 import { RETIREMENT_DEFAULTS, RETIREMENT_INFLATION_DEFAULT_BP, centsToDollarsText } from '@b8/contracts/retirement';
-import { projectRetirement, startingValue, type RetirementLasts, type RetirementMilestone } from './domain/retirementProjection';
+import { projectRetirement, startingValue, valueAfterMonths, type RetirementLasts, type RetirementMilestone } from './domain/retirementProjection';
 
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 
@@ -62,6 +68,13 @@ export interface RetirementChartPoint {
   /** Dollars, for the axis and the tooltip only. Never null: a point with no value is left out. */
   value: number;
   today: boolean;
+  /**
+   * RT8, only when the view has a `split`: the 401k pool and the other investments at this point, in dollars, from the
+   * projection's per-pool integer cents. `k401 + other` is `value` to the cent (the other band is the total minus the 401k
+   * band), so the stacked top of the chart is the total line.
+   */
+  k401?: number;
+  other?: number;
 }
 
 export interface RetirementChartMarker {
@@ -75,6 +88,32 @@ export interface RetirementHeadline {
   value: string;
   /** "June 2027", or the reason a slot has no figure. */
   sub: string;
+  /** RT8: one extra small line on the "Lasts" card, "Uncovered from age 60 to 62", present only when there is a gap. */
+  note?: string;
+}
+
+/** RT8: the uncovered stretch on the chart's age axis, from the first gap month's age to the withdrawal age. */
+export interface RetirementChartGap {
+  from: number;
+  to: number;
+  /** Whether the band is wide enough to carry its "Uncovered" label (`uncoveredLabelFits`). The band is drawn either way. */
+  label: boolean;
+}
+
+/**
+ * The narrowest uncovered band, as a share of the chart's x-domain, that still carries its "Uncovered" label (GATES A2-2,
+ * REVIEW-1 N1). The label sits inside the band's top-left and is about seventy pixels wide at 12 px; a one-month band on a
+ * forty-year axis is a sliver, and the label would spill out of it onto "Runs out" or the plot's edge. Eight percent of a
+ * phone-width plot is roughly the label's own width, so below it the band is drawn bare and the card line still names the
+ * ages.
+ */
+export const UNCOVERED_LABEL_MIN_SHARE = 0.08;
+
+/** RT8: true when the gap band spans at least `UNCOVERED_LABEL_MIN_SHARE` of the domain's width. */
+export function uncoveredLabelFits(span: { from: number; to: number }, domain: [number, number]): boolean {
+  const width = domain[1] - domain[0];
+  if (!(width > 0)) return false;
+  return (span.to - span.from) / width >= UNCOVERED_LABEL_MIN_SHARE;
 }
 
 export type RetirementView =
@@ -91,20 +130,24 @@ export type RetirementView =
       /** Sentences shown above the chart: why there is no figure, how many accounts are not counted, both ages reached. */
       notices: string[];
       points: RetirementChartPoint[];
-      /** 401k vs other investments, as the 401k share of today's balance; null when only one kind has a balance. */
+      /** 401k vs other investments today; null when only one kind has a balance (one band, RT5's single series). */
       split: RetirementChartSplit | null;
+      /** RT8: the uncovered stretch; null when there is none, no spend, no start, or an unknown drawdown. */
+      gap: RetirementChartGap | null;
       markers: RetirementChartMarker[];
       domain: [number, number];
     };
 
 /**
- * The chart draws 401k accounts and every other investment account as two stacked bands (owner 2026-12-30). Every account
- * grows at the one rate and a drawdown is taken in proportion, so each kind's share of the total never changes along the
- * projection: a band is the point's value times its share, and no second projection is run.
+ * The chart draws 401k accounts and every other investment account as two stacked bands (owner 2026-12-30).
+ * RT8 supersedes RT5 proportional bands: the band values are the projection's real per-pool balances, carried on each
+ * point (`k401`, `other`). This only says that both kinds hold money today, so two bands are drawn.
  */
 export interface RetirementChartSplit {
-  /** The 401k accounts' fraction of today's balance, strictly between 0 and 1. */
-  k401Share: number;
+  /** Today's 401k pool, integer cents, above 0. */
+  k401Cents: number;
+  /** Today's other-investments pool, integer cents, above 0. */
+  otherCents: number;
 }
 
 /** A 401k by its stored subtype ("401k", "401(k)"); anything else is "other investments". */
@@ -112,18 +155,31 @@ export function isFourOhOneK(subtype: string | null): boolean {
   return subtype !== null && /^401\s*\(?k\)?$/i.test(subtype.trim());
 }
 
-/** The split of today's balance, or null when the 401k side or the other side holds nothing (one band is the old chart). */
-export function retirementSplit(readings: readonly RetirementReading[], accounts: readonly RetirementAccountChoice[]): RetirementChartSplit | null {
+/**
+ * The two starting pools (RT8), as integer sums of the readings that exist. A pool with no account holding a reading is
+ * null, never a summed 0. A reading whose account is not among the choices, or whose subtype is not a 401k, is other
+ * investments; with `accounts` empty every reading is.
+ */
+export function retirementPools(
+  readings: readonly RetirementReading[],
+  accounts: readonly RetirementAccountChoice[],
+): { k401Cents: number | null; otherCents: number | null } {
   const subtype = new Map(accounts.map((a) => [a.id, a.subtype]));
-  let k401 = 0;
-  let total = 0;
+  let k401: number | null = null;
+  let other: number | null = null;
   for (const r of readings) {
     if (r.valueCents === null) continue;
-    total += r.valueCents;
-    if (isFourOhOneK(subtype.get(r.accountId) ?? null)) k401 += r.valueCents;
+    if (isFourOhOneK(subtype.get(r.accountId) ?? null)) k401 = (k401 ?? 0) + r.valueCents;
+    else other = (other ?? 0) + r.valueCents;
   }
-  if (total <= 0 || k401 <= 0 || k401 >= total) return null;
-  return { k401Share: k401 / total };
+  return { k401Cents: k401, otherCents: other };
+}
+
+/** Today's two pools when both hold money, or null when the 401k side or the other side holds nothing (one band). */
+export function retirementSplit(readings: readonly RetirementReading[], accounts: readonly RetirementAccountChoice[]): RetirementChartSplit | null {
+  const { k401Cents, otherCents } = retirementPools(readings, accounts);
+  if (k401Cents === null || otherCents === null || k401Cents <= 0 || otherCents <= 0) return null;
+  return { k401Cents, otherCents };
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -144,7 +200,8 @@ export function buildRetirementView(input: {
   if (settings === null) return { kind: 'empty' };
 
   const start = startingValue(readings);
-  const projection = projectRetirement({ ...settings, today, startCents: start.startCents });
+  const pools = retirementPools(readings, accounts);
+  const projection = projectRetirement({ ...settings, today, startCents: start.startCents, k401StartCents: pools.k401Cents });
   if (!projection.ok) {
     return {
       kind: 'invalid',
@@ -184,7 +241,23 @@ export function buildRetirementView(input: {
       ? { title: 'Annual spending', value: '—', sub: 'Not set' }
       : { title: 'Annual spending', value: formatCents(spend), sub: `From age ${retirement.age}, in today's dollars` },
   ];
-  if (drawdown !== undefined) headlines.push(lastsHeadline(lasts, start.startCents === null));
+  // RT8: the uncovered stretch, only beside a known "lasts" (an unknown drawdown claims no gap). Its start age is whole
+  // years, floored, as the "Lasts until" age is (spec Q2); its end is the stored withdrawal age.
+  const gapMonths = lasts === null ? null : (drawdown?.gap ?? null);
+  const gapSpan =
+    gapMonths === null ? null : { from: (projection.ageMonths + gapMonths.startMonths) / 12, to: (projection.ageMonths + gapMonths.endMonths) / 12 };
+  if (drawdown !== undefined) {
+    const card = lastsHeadline(lasts, start.startCents === null);
+    headlines.push(gapSpan === null ? card : { ...card, note: `Uncovered from age ${Math.floor(gapSpan.from)} to ${withdrawal.age}` });
+  }
+
+  // RT8: the 401k band of month n. With a spend it is the drawdown's own per-pool figure; with none (or for today's
+  // point of an unknown drawdown) it is the 401k pool grown alone, which is the RT1 expression of that pool.
+  const split = retirementSplit(readings, accounts);
+  const k401At = (n: number): number | null => {
+    if (drawdown !== undefined && n < drawdown.monthlyK401Cents.length) return drawdown.monthlyK401Cents[n];
+    return pools.k401Cents === null ? 0 : valueAfterMonths(pools.k401Cents, settings.growthBp, n);
+  };
 
   const points: RetirementChartPoint[] = projection.points.flatMap((p) =>
     p.valueCents === null
@@ -199,6 +272,7 @@ export function buildRetirementView(input: {
                 : `Age ${p.age} · ${monthYear(p.year, p.month)}`,
           value: p.valueCents / 100,
           today: p.kind === 'today',
+          ...(split === null ? {} : bandsAt(p.valueCents, k401At(p.monthsAhead))),
         }]
   );
 
@@ -208,6 +282,8 @@ export function buildRetirementView(input: {
   const from = projection.ageMonths / 12;
   const end = drawdown?.endMonths ?? null;
   const domain: [number, number] = end === null ? [from, Math.max(from, withdrawal.age)] : [from, (projection.ageMonths + end) / 12];
+  // The band's label is decided here, against the domain, so the chart stays a drawing of ready facts (GATES A2-2).
+  const gap: RetirementChartGap | null = gapSpan === null ? null : { ...gapSpan, label: uncoveredLabelFits(gapSpan, domain) };
 
   // A marker only for an age that is not behind today, and only when there is a series to mark. An age reached this month
   // ('now') is exactly today's x (12 × age = ageMonths), so its marker sits on today's point. Without a spend the domain
@@ -229,10 +305,20 @@ export function buildRetirementView(input: {
     drawdown: spend === null ? null : { spendText: spendText(spend, settings.inflationBp, retirement) },
     notices,
     points,
-    split: retirementSplit(readings, accounts),
+    split,
+    gap,
     markers,
     domain,
   };
+}
+
+/**
+ * The two bands of one point in dollars (RT8): the 401k is its own once-rounded cents and the other investments are the
+ * total minus that, so the two add to the point's value exactly and neither is drawn below zero.
+ */
+function bandsAt(totalCents: number, k401Cents: number | null): { k401: number; other: number } {
+  const k = Math.min(Math.max(k401Cents ?? 0, 0), totalCents);
+  return { k401: k / 100, other: (totalCents - k) / 100 };
 }
 
 /**
