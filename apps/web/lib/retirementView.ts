@@ -92,6 +92,12 @@ export interface RetirementChartPoint {
    */
   k401?: number;
   other?: number;
+  /**
+   * The yearly Social Security benefit at this point, in dollars (owner 2026-12-31): 12 × the typed monthly amount, inflated
+   * from today at the spend's rate, as the projection applies it. Present only for a benefit in force and from the claim
+   * month on; the chart draws it as a line on its own right-hand axis.
+   */
+  ssa?: number;
 }
 
 export interface RetirementChartMarker {
@@ -281,6 +287,13 @@ export function buildRetirementView(input: {
     return pools.k401Cents === null ? 0 : valueAfterMonths(pools.k401Cents, settings.growthBp, n);
   };
 
+  // The yearly benefit of month n in dollars, rounded to the cent once, or null before the claim month / with no benefit.
+  const benefit = drawdown?.ssa;
+  const ssaAt = (n: number): number | null =>
+    benefit === undefined || n < benefit.claimMonths
+      ? null
+      : Math.round(benefit.monthlyCents * 12 * Math.pow((10000 + settings.inflationBp) / 10000, n / 12)) / 100;
+
   const points: RetirementChartPoint[] = projection.points.flatMap((p) =>
     p.valueCents === null
       ? []
@@ -295,6 +308,7 @@ export function buildRetirementView(input: {
           value: p.valueCents / 100,
           today: p.kind === 'today',
           ...(split === null ? {} : bandsAt(p.valueCents, k401At(p.monthsAhead))),
+          ...(ssaAt(p.monthsAhead) === null ? {} : { ssa: ssaAt(p.monthsAhead)! }),
         }]
   );
 

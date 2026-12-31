@@ -43,11 +43,16 @@
 // label's box is 16 px tall in the browser, so 20 px clears "Withdrawals" with a gap, and the plot is far taller than two
 // rows, so it never reaches "Runs out" or the gap band's "Uncovered" on the top row. No other label moves, and which
 // markers render, and in what order, is the view's and unchanged.
+// SSA LINE (owner 2026-12-31): the yearly Social Security benefit (`ssa` on each point, from the claim month, inflated
+// like the spend) is a blue line on its own right-hand axis: a few tens of thousands a year beside a balance in the
+// millions would lie flat on the left axis. Blue is the operational colour, apart from the violet and teal bands and the
+// amber gap; the legend names it and the tooltip gives the yearly and monthly amounts. With no benefit in force no point
+// carries `ssa`, and neither the axis nor the line is drawn.
 // "Claims SSA" and "Runs out" are drawn from one small list, each with its own fixed position, row and label, so the
 // source keeps the three ReferenceLine elements RT1-U1 pins (that test, frozen since RT2, counts the elements written in
 // this file).
 
-import { Area, CartesianGrid, ComposedChart, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { LANDSCAPE_HEX } from '@/lib/chartColors';
 import type { RetirementChartGap, RetirementChartMarker, RetirementChartPoint, RetirementChartSplit } from '@/lib/retirementView';
 
@@ -59,6 +64,18 @@ const axisMoney = (v: number) => (Math.abs(v) >= 1_000_000 ? `$${(v / 1_000_000)
 const MARKER = '#94a3b8'; // slate-400
 /** RT9: how far above the bottom row the "Claims SSA" label sits, in px (negative is up), so it never shares a row. */
 const CLAIMS_ROW_DY = -20;
+/**
+ * The right axis tops out at this multiple of the largest benefit, so the line runs through the middle of the plot and
+ * stays clear of the top row of labels ("Runs out", "Uncovered"); at 'auto' it hugged the top edge through "Runs out".
+ */
+const SSA_HEADROOM = 1.6;
+/** Rounds an axis top up to 1, 2 or 5 times a power of ten, so the right axis's ticks are round figures. */
+const niceCeil = (v: number) => {
+  if (!(v > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  return ([1, 2, 5, 10].find((m) => m * p >= v) ?? 10) * p;
+};
+const SSA = LANDSCAPE_HEX.operational; // blue-500: the SSA benefit line, on the right axis
 const OTHER = '#14b8a6'; // teal-500: other investments, beside the 401k's capital violet
 const UNCOVERED = '#d97706'; // amber-600: the uiux-promax warning token
 const UNCOVERED_TEXT = '#b45309'; // amber-700, for the label's contrast on white
@@ -90,39 +107,52 @@ export default function RetirementProjectionChart({
     claims && { age: claims.age, value: 'Claims SSA', position: 'insideBottomLeft' as const, dy: CLAIMS_ROW_DY },
     runsOut && { age: runsOut.age, value: 'Runs out', position: 'insideTopRight' as const, dy: 0 },
   ].filter((m) => m !== undefined);
+  const hasSsa = points.some((p) => p.ssa !== undefined);
   const labelOf = (age: unknown) => points.find((p) => p.age === Number(age))?.label ?? `Age ${String(age)}`;
 
   return (
     <>
     <ResponsiveContainer width="100%" height={260}>
-      <ComposedChart data={points} margin={{ top: 24, right: 16, left: 0, bottom: 0 }}>
+      <ComposedChart data={points} margin={{ top: 24, right: hasSsa ? 0 : 16, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
         <XAxis
           dataKey="age" type="number" domain={domain} ticks={ticks} allowDecimals={false}
           tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={8}
         />
         <YAxis domain={[0, 'auto']} tick={{ fontSize: 12, fill: '#94a3b8' }} tickFormatter={axisMoney} axisLine={false} tickLine={false} width={56} />
-        {split === null ? (
+        {hasSsa && (
+          <YAxis yAxisId="ssa" orientation="right" domain={[0, (max: number) => niceCeil(max * SSA_HEADROOM)]} tick={{ fontSize: 12, fill: SSA }} tickFormatter={axisMoney} axisLine={false} tickLine={false} width={48} />
+        )}
+        {split === null && !hasSsa ? (
           <Tooltip
             formatter={(v) => [fmt(Number(v)), 'Projected']}
             labelFormatter={labelOf}
             contentStyle={TIP_STYLE}
           />
         ) : (
-          <Tooltip
-            content={({ active, payload, label }) => {
-              const p = active ? (payload?.[0]?.payload as RetirementChartPoint | undefined) : undefined;
-              if (!p) return null;
-              return (
-                <div style={TIP_STYLE} className="bg-white px-3 py-2">
-                  <p className="mb-1 text-slate-500">{labelOf(label)}</p>
-                  <p style={{ color: OTHER }}>Other investments: {fmt(p.other ?? 0)}</p>
-                  <p style={{ color: LANDSCAPE_HEX.capital }}>401k: {fmt(p.k401 ?? 0)}</p>
-                  <p className="mt-1 font-semibold text-slate-900">Total: {fmt(p.value)}</p>
-                </div>
-              );
-            }}
-          />
+        <Tooltip
+          content={({ active, payload, label }) => {
+            const p = active ? (payload?.[0]?.payload as RetirementChartPoint | undefined) : undefined;
+            if (!p) return null;
+            return (
+              <div style={TIP_STYLE} className="bg-white px-3 py-2">
+                <p className="mb-1 text-slate-500">{labelOf(label)}</p>
+                {split === null ? null : (
+                  <>
+                    <p style={{ color: OTHER }}>Other investments: {fmt(p.other ?? 0)}</p>
+                    <p style={{ color: LANDSCAPE_HEX.capital }}>401k: {fmt(p.k401 ?? 0)}</p>
+                  </>
+                )}
+                <p className={split === null ? 'font-semibold text-slate-900' : 'mt-1 font-semibold text-slate-900'}>
+                  {split === null ? 'Projected' : 'Total'}: {fmt(p.value)}
+                </p>
+                {p.ssa === undefined ? null : (
+                  <p className="mt-1" style={{ color: SSA }}>SSA benefit: {fmt(p.ssa)} a year ({fmt(p.ssa / 12)} a month)</p>
+                )}
+              </div>
+            );
+          }}
+        />
         )}
         {gap && (
           <ReferenceArea
@@ -147,6 +177,9 @@ export default function RetirementProjectionChart({
             />,
           ]
         )}
+        {hasSsa && (
+          <Line yAxisId="ssa" dataKey="ssa" type="linear" stroke={SSA} strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false} />
+        )}
         {retire && (
           <ReferenceLine x={retire.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: 'Retire', position: 'top', fontSize: 12, fill: '#64748b' }} />
         )}
@@ -159,10 +192,17 @@ export default function RetirementProjectionChart({
         {today && <ReferenceDot x={today.age} y={today.value} r={5} fill={split === null ? LANDSCAPE_HEX.capital : OTHER} stroke="#fff" strokeWidth={2} />}
       </ComposedChart>
     </ResponsiveContainer>
-    {split !== null ? (
+    {split !== null || hasSsa ? (
       <div data-split-legend className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-slate-500">
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: LANDSCAPE_HEX.capital }} />401k</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: OTHER }} />Other investments</span>
+        {split !== null ? (
+          <>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: LANDSCAPE_HEX.capital }} />401k</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: OTHER }} />Other investments</span>
+          </>
+        ) : null}
+        {hasSsa ? (
+          <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full" style={{ background: SSA }} />SSA benefit a year (right axis)</span>
+        ) : null}
       </div>
     ) : null}
     </>

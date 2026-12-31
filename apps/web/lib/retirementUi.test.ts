@@ -1088,3 +1088,19 @@ describe('RT9-U12 RT8 and RT5 behaviour is untouched', () => {
     expect(x3.slice(0, 4)).toEqual([[60, 30_000, 50_000], [61, 30_000, 26_000], [62, 30_000, 2_000], [63, 6_000, 2_000]]);
   });
 });
+
+describe('RT9-U6 the SSA benefit line (owner 2026-12-31)', () => {
+  it('RT9-U6 points carry the yearly benefit from the claim age on, inflated like the spend; none without a benefit in force', () => {
+    const v = VS3(); // claim 62; the fixture's yearly benefit is 12 × the typed monthly amount
+    const f = (10000 + TWO.inflationBp) / 10000;
+    for (const p of v.points) {
+      if (p.age < 62) expect(p.ssa, String(p.age)).toBeUndefined();
+      else expect(p.ssa, String(p.age)).toBeCloseTo(12_000 * Math.pow(f, p.age - 60), 2);
+    }
+    expect(v.points.some((p) => p.ssa !== undefined)).toBe(true);
+    // Negative controls: no claim age, and a claim age whose amount is a typed 0.
+    for (const none of [view9(withClaim(TWO, null, {}), [reading('zqrt8_b', 1_000_000)]), view9(withClaim(TWO, 62, { 62: 0 }), [reading('zqrt8_b', 1_000_000)])]) {
+      expect(none.points.every((p) => p.ssa === undefined)).toBe(true);
+    }
+  });
+});
