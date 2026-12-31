@@ -54,11 +54,11 @@ export default async function RetirementPage() {
         <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{view.message}</p>
       ) : (
         <>
-          <div className={view.headlines.length === 4 ? 'mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4' : 'mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3'}>
+          <div className={view.headlines.length === 4 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4' : 'mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3'}>
             {view.headlines.map((h) => (
-              <div key={h.title} className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div key={h.title} className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{h.title}</p>
-                <p className="mt-1 break-words font-mono text-2xl font-semibold text-slate-900">{h.value}</p>
+                <p className="mt-1 break-words font-mono text-xl font-semibold sm:text-2xl text-slate-900">{h.value}</p>
                 <p className="mt-1 text-xs text-slate-400">{h.sub}</p>
               </div>
             ))}
