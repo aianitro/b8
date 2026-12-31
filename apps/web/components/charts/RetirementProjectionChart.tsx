@@ -43,20 +43,20 @@
 // label's box is 16 px tall in the browser, so 20 px clears "Withdrawals" with a gap, and the plot is far taller than two
 // rows, so it never reaches "Runs out" or the gap band's "Uncovered" on the top row. No other label moves, and which
 // markers render, and in what order, is the view's and unchanged.
-// SSA LINE (owner 2026-12-31): the yearly Social Security benefit (`ssa` on each point, from the claim month, inflated
-// like the spend) is a line on its own right-hand axis: a few tens of thousands a year beside a balance in the millions
-// would lie flat on the left axis. It is dark slate and dashed (owner 2026-12-31: the first blue-500 line was not seen at
-// all, since it sat on the violet 401k edge and vanished into the teal band), so it reads as a third line OVER both bands
-// rather than as one more band edge; the slate-800 is the app's "line over the chart" colour (CASHFLOW_HEX.net). The right
-// axis has five even ticks from 0 to its rounded top, so its labels never crowd. The legend names it and the tooltip gives
-// the yearly and monthly amounts. With no benefit in force no point carries `ssa`, and neither the axis nor the line is
+// SSA TRACK (owner 2026-12-31, supersedes the right-axis SSA line of RT9a/RT9b, "quite brutal"): the yearly Social Security
+// benefit (`ssa` on each point, from the claim month, inflated like the spend) is drawn on a slim track UNDER the chart that
+// shares its age axis, not as a line over the bands on a second axis. A benefit of tens of thousands a year has nothing to say
+// on a scale of millions, a dual axis invites a false comparison, and the line kept crossing the bands and the marker labels.
+// The track is a soft blue area that starts at the claim age and rises with inflation, labelled once with the first monthly
+// amount; the tooltip still gives yearly and monthly amounts for every age. The track uses the main chart's side margins and
+// left axis width, so its ages line up with the plot above. With no benefit in force no point carries `ssa`, and no track is
 // drawn.
 // "Claims SSA" and "Runs out" are drawn from one small list, each with its own fixed position, row and label, so the
 // source keeps the three ReferenceLine elements RT1-U1 pins (that test, frozen since RT2, counts the elements written in
 // this file).
 
-import { Area, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { CASHFLOW_HEX, LANDSCAPE_HEX } from '@/lib/chartColors';
+import { Area, AreaChart, CartesianGrid, ComposedChart, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { LANDSCAPE_HEX } from '@/lib/chartColors';
 import type { RetirementChartGap, RetirementChartMarker, RetirementChartPoint, RetirementChartSplit } from '@/lib/retirementView';
 
 const fmt = (v: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(v);
@@ -67,24 +67,10 @@ const axisMoney = (v: number) => (Math.abs(v) >= 1_000_000 ? `$${(v / 1_000_000)
 const MARKER = '#94a3b8'; // slate-400
 /** RT9: how far above the bottom row the "Claims SSA" label sits, in px (negative is up), so it never shares a row. */
 const CLAIMS_ROW_DY = -20;
-/**
- * The right axis tops out at this multiple of the largest benefit, so the line runs through the middle of the plot and
- * stays clear of the top row of labels ("Runs out", "Uncovered"); at 'auto' it hugged the top edge through "Runs out".
- */
-const SSA_HEADROOM = 1.6;
-/**
- * A white outline under every marker label (stroke painted first), so the dashed SSA line, which starts at the claim age,
- * never runs through the "Claims SSA" text. Set in CSS on a wrapper so each ReferenceLine's label props stay as they are.
- */
-const LABEL_HALO =
-  '[&_.recharts-label]:[stroke:#fff] [&_.recharts-label]:[stroke-width:3px] [&_.recharts-label]:[paint-order:stroke]';
-/** Rounds an axis top up to 1, 2 or 5 times a power of ten, so the right axis's ticks are round figures. */
-const niceCeil = (v: number) => {
-  if (!(v > 0)) return 1;
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  return ([1, 2, 5, 10].find((m) => m * p >= v) ?? 10) * p;
-};
-const SSA = CASHFLOW_HEX.net; // slate-800: the SSA benefit line, dashed, on the right axis
+const SSA = LANDSCAPE_HEX.operational; // blue-500: the Social Security track under the chart
+/** The main chart's left axis width and right margin, shared with the SSA track so their ages line up. */
+const Y_AXIS_W = 56;
+const RIGHT_M = 16;
 const OTHER = '#14b8a6'; // teal-500: other investments, beside the 401k's capital violet
 const UNCOVERED = '#d97706'; // amber-600: the uiux-promax warning token
 const UNCOVERED_TEXT = '#b45309'; // amber-700, for the label's contrast on white
@@ -117,23 +103,18 @@ export default function RetirementProjectionChart({
     runsOut && { age: runsOut.age, value: 'Runs out', position: 'insideTopRight' as const, dy: 0 },
   ].filter((m) => m !== undefined);
   const hasSsa = points.some((p) => p.ssa !== undefined);
-  const ssaTop = niceCeil(Math.max(0, ...points.map((p) => p.ssa ?? 0)) * SSA_HEADROOM);
-  const ssaTicks = [0, 1, 2, 3, 4, 5].map((i) => (ssaTop * i) / 5);
   const labelOf = (age: unknown) => points.find((p) => p.age === Number(age))?.label ?? `Age ${String(age)}`;
 
   return (
-    <div className={LABEL_HALO}>
+    <div>
     <ResponsiveContainer width="100%" height={260}>
-      <ComposedChart data={points} margin={{ top: 24, right: hasSsa ? 0 : 16, left: 0, bottom: 0 }}>
+      <ComposedChart data={points} margin={{ top: 24, right: RIGHT_M, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
         <XAxis
           dataKey="age" type="number" domain={domain} ticks={ticks} allowDecimals={false}
           tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={8}
         />
-        <YAxis domain={[0, 'auto']} tick={{ fontSize: 12, fill: '#94a3b8' }} tickFormatter={axisMoney} axisLine={false} tickLine={false} width={56} />
-        {hasSsa && (
-          <YAxis yAxisId="ssa" orientation="right" domain={[0, ssaTop]} ticks={ssaTicks} interval={0} tick={{ fontSize: 12, fill: SSA }} tickFormatter={axisMoney} axisLine={false} tickLine={false} width={48} />
-        )}
+        <YAxis domain={[0, 'auto']} tick={{ fontSize: 12, fill: '#94a3b8' }} tickFormatter={axisMoney} axisLine={false} tickLine={false} width={Y_AXIS_W} />
         {split === null && !hasSsa ? (
           <Tooltip
             formatter={(v) => [fmt(Number(v)), 'Projected']}
@@ -158,7 +139,7 @@ export default function RetirementProjectionChart({
                   {split === null ? 'Projected' : 'Total'}: {fmt(p.value)}
                 </p>
                 {p.ssa === undefined ? null : (
-                  <p className="mt-1" style={{ color: SSA }}>SSA benefit: {fmt(p.ssa)} a year ({fmt(p.ssa / 12)} a month)</p>
+                  <p className="mt-1" style={{ color: SSA }}>Social Security: {fmt(p.ssa)} a year ({fmt(p.ssa / 12)} a month)</p>
                 )}
               </div>
             );
@@ -188,9 +169,6 @@ export default function RetirementProjectionChart({
             />,
           ]
         )}
-        {hasSsa && (
-          <Line yAxisId="ssa" dataKey="ssa" type="linear" stroke={SSA} strokeWidth={2.5} strokeDasharray="6 4" dot={false} connectNulls={false} isAnimationActive={false} />
-        )}
         {retire && (
           <ReferenceLine x={retire.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: 'Retire', position: 'top', fontSize: 12, fill: '#64748b' }} />
         )}
@@ -203,19 +181,50 @@ export default function RetirementProjectionChart({
         {today && <ReferenceDot x={today.age} y={today.value} r={5} fill={split === null ? LANDSCAPE_HEX.capital : OTHER} stroke="#fff" strokeWidth={2} />}
       </ComposedChart>
     </ResponsiveContainer>
-    {split !== null || hasSsa ? (
+    {hasSsa ? <SsaTrack points={points} domain={domain} /> : null}
+    {split !== null ? (
       <div data-split-legend className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-slate-500">
-        {split !== null ? (
-          <>
-            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: LANDSCAPE_HEX.capital }} />401k</span>
-            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: OTHER }} />Other investments</span>
-          </>
-        ) : null}
-        {hasSsa ? (
-          <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed" style={{ borderColor: SSA }} />SSA benefit a year (right axis)</span>
-        ) : null}
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: LANDSCAPE_HEX.capital }} />401k</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: OTHER }} />Other investments</span>
       </div>
     ) : null}
+    </div>
+  );
+}
+
+/**
+ * The Social Security track: a 32 px strip under the chart, on the same age axis, whose soft area starts at the claim age
+ * and rises with inflation. One label on its own row above names it and the first monthly amount; it starts at the claim
+ * age, or ends there when the claim falls in the right half of the axis, so it never runs off the edge.
+ */
+function SsaTrack({ points, domain }: { points: RetirementChartPoint[]; domain: [number, number] }) {
+  const first = points.find((p) => p.ssa !== undefined);
+  if (!first || first.ssa === undefined || !(first.ssa > 0)) return null;
+  const span = domain[1] - domain[0];
+  const frac = span > 0 ? Math.min(1, Math.max(0, (first.age - domain[0]) / span)) : 0;
+  const plot = `(100% - ${Y_AXIS_W + RIGHT_M}px)`;
+  const at = frac <= 0.5
+    ? { left: `calc(${Y_AXIS_W}px + ${plot} * ${frac})` }
+    : { right: `calc(${RIGHT_M}px + ${plot} * ${1 - frac})` };
+  const top = Math.max(0, ...points.map((p) => p.ssa ?? 0));
+  return (
+    <div data-ssa-track className="relative mt-1">
+      <p className="relative h-4 whitespace-nowrap text-xs leading-4 text-slate-500">
+        <span className="absolute" style={at}>
+          <span className="font-medium" style={{ color: SSA }}>Social Security</span> · {fmt(first.ssa / 12)}/mo
+        </span>
+      </p>
+      <ResponsiveContainer width="100%" height={32}>
+        <AreaChart data={points} margin={{ top: 4, right: RIGHT_M, left: 0, bottom: 0 }}>
+          <XAxis dataKey="age" type="number" domain={domain} hide />
+          <YAxis domain={[0, top]} width={Y_AXIS_W} tick={false} axisLine={false} tickLine={false} />
+          <Area
+            dataKey="ssa" type="monotone" stroke={SSA} strokeWidth={1.5} fill={SSA} fillOpacity={0.12}
+            connectNulls={false} dot={false} activeDot={false} isAnimationActive={false}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+      <div className="pointer-events-none absolute bottom-0 h-px bg-slate-200" style={{ left: Y_AXIS_W, right: RIGHT_M }} />
     </div>
   );
 }
