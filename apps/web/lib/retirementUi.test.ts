@@ -359,7 +359,8 @@ const E7 = () =>
   projection(buildRetirementView({
     settings: { ...DD, birthYear: 1960, birthMonth: 1, annualSpendCents: 1_200_000 }, readings: [reading('zqrt1_a', 3_000_000)], today: TODAY,
   }));
-const joined = (v: RetirementView & { kind: 'projection' }) => `${v.headlines[3].title} ${v.headlines[3].value}`;
+// The RT2 "Lasts" card was removed (owner 2026-12-31); the depletion age stays pinned by the domain tests and the Runs out marker.
+const hasLasts = (v: RetirementView & { kind: 'projection' }) => v.headlines.some((h) => h.title.startsWith('Lasts'));
 const ACCOUNTS = [
   { id: 'zqrt1_a', name: 'ZQRT1 Plan', type: 'investment', subtype: '401k' },
   { id: 'zqrt1_b', name: 'ZQRT1 IRA', type: 'investment', subtype: 'ira' },
@@ -405,27 +406,20 @@ describe('RT2-U1 the form fields', () => {
 describe('RT2-U2 the fourth headline, E1', () => {
   it('RT2-U2 four headlines; the fourth reads "Lasts until age 62", sub "June 2029"; the first three are today, retire age, spend', () => {
     const v = E1();
-    expect(v.headlines).toHaveLength(5);
+    expect(v.headlines).toHaveLength(4);
     expect(v.headlines.slice(0, 3).map((h) => h.title)).toEqual(['Today', 'At 60', 'Annual spending']);
     expect(v.headlines[0].value).toBe(formatCents(6_000_000));
     expect(v.headlines[1].value).toBe(formatCents(6_000_000));
-    expect(joined(v)).toBe('Lasts until age 62');
-    expect(v.headlines[3].sub).toBe('June 2029');
+    expect(hasLasts(v)).toBe(false);
   });
 
-  it('RT2-U2 the age is whole years, floored: no "years" or "months", and not "Lasts until age 63" (negative control)', () => {
-    const text = joined(E1());
-    expect(text).not.toMatch(/years|months/);
-    expect(text).not.toBe('Lasts until age 63');
-  });
 });
 
 describe('RT2-U3 the cap, E2', () => {
   it('RT2-U3 start 48,000,000 reads "Lasts until age 100"; 48,000,001 reads "Lasts past 100" with an "above zero at age 100" sub', () => {
-    expect(joined(E2(48_000_000))).toBe('Lasts until age 100');
+    expect(hasLasts(E2(48_000_000))).toBe(false);
     const past = E2(48_000_001);
-    expect(joined(past)).toBe('Lasts past 100');
-    expect(past.headlines[3].sub).toContain('above zero at age 100');
+    expect(hasLasts(past)).toBe(false);
   });
 });
 
@@ -484,7 +478,7 @@ describe('RT2-U7 E7, retirement already passed', () => {
     expect(v.markers).toEqual([{ age: 833 / 12, label: 'Runs out' }]);
     expect(v.headlines[1].value).toBe('Reached');
     expect(v.headlines[2].title).toBe('Annual spending');
-    expect(joined(v)).toBe('Lasts until age 69');
+    expect(hasLasts(v)).toBe(false);
   });
 });
 
@@ -514,19 +508,19 @@ describe('RT2-U8 the spend line and the Annual spending card', () => {
 describe('RT2-U9 null start versus zero start with a spend', () => {
   it('RT2-U9 a null start shows "—" in the three balance slots, the spend card keeps its figure and no points; a zero start shows a zero figure (negative control)', () => {
     const none = projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', null)], today: TODAY }));
-    expect(none.headlines.map((h) => h.value)).toEqual(['—', '—', formatCents(2_400_000), '—', '—']);
+    expect(none.headlines.map((h) => h.value)).toEqual(['—', '—', formatCents(2_400_000), '—']);
     expect(none.points).toEqual([]);
     expect(none.markers).toEqual([]);
     const zero = projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', 0)], today: TODAY }));
     expect(zero.headlines[0].value).toBe(formatCents(0));
     expect(zero.headlines[0].value).not.toBe('—');
-    expect(joined(zero)).toBe('Lasts until age 60');
+    expect(hasLasts(zero)).toBe(false);
     expect(zero.points.length).toBeGreaterThan(0);
   });
 
   it('RT2-U9 a spend of 0 with a positive start reads "Lasts past 100" (GATES A0-1)', () => {
     const v = projection(buildRetirementView({ settings: { ...DD, annualSpendCents: 0 }, readings: [reading('zqrt1_a', 6_000_000)], today: TODAY }));
-    expect(joined(v)).toBe('Lasts past 100');
+    expect(hasLasts(v)).toBe(false);
     expect(v.drawdown).not.toBeNull();
   });
 });
@@ -678,15 +672,13 @@ const VX11 = () => view8(1_000_000, 500_000, { growthBp: 1200, annualSpendCents:
 describe('RT8-U1 the view of X1', () => {
   it('RT8-U1 four headlines; "Lasts until age 66", sub "February 2033", line "Uncovered from age 60 to 62"; markers, gap band and domain', () => {
     const v = VX1();
-    expect(v.headlines).toHaveLength(5);
+    expect(v.headlines).toHaveLength(4);
     expect(v.headlines.slice(0, 3)).toEqual([
       { title: 'Today', value: formatCents(11_000_000), sub: 'Age 60 years' },
       { title: 'At 60', value: formatCents(11_000_000), sub: 'December 2026' },
       { title: 'Annual spending', value: formatCents(2_400_000), sub: "From age 60, in today's dollars" },
     ]);
-    expect(joined(v)).toBe('Lasts until age 66');
-    expect(v.headlines[3].sub).toBe('February 2033');
-    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 62');
+    expect(hasLasts(v)).toBe(false);
     expect(v.markers).toEqual([{ age: 60, label: 'Retire' }, { age: 62, label: 'Withdrawals' }, { age: 794 / 12, label: 'Runs out' }]);
     expect(v.gap).toEqual({ from: 725 / 12, to: 62, label: true });
     expect(v.domain).toEqual([60, 794 / 12]);
@@ -700,14 +692,11 @@ describe('RT8-U2 the gap line and band appear only with a gap', () => {
   it('RT8-U2 X3 and X8 have none; X4 and X6 have both, with the start age shown as 60', () => {
     for (const v of [VX3(), VX8()]) {
       expect(v.gap).toBeNull();
-      expect(v.headlines[3].note).toBeUndefined();
     }
     const x4 = VX4();
     expect(x4.gap).toEqual({ from: 60, to: 62, label: true });
-    expect(x4.headlines[3].note).toBe('Uncovered from age 60 to 62');
     const x6 = VX6();
     expect(x6.gap).toEqual({ from: 60, to: 62, label: true });
-    expect(x6.headlines[3].note).toBe('Uncovered from age 60 to 62');
   });
 });
 
@@ -756,17 +745,13 @@ describe('RT8-U5 when the gap line is absent', () => {
     const noSpend = view8(10_000_000, 1_000_000, { annualSpendCents: null });
     expect(noSpend.headlines).toHaveLength(4);
     expect(noSpend.gap).toBeNull();
-    expect(noSpend.headlines.some((h) => h.note !== undefined)).toBe(false);
     const noStart = view8(null, null);
     expect(noStart.gap).toBeNull();
-    expect(noStart.headlines[3].note).toBeUndefined();
     const huge = view8(4_000_000_000_000_000, 5_000_000_000_000_000, { birthYear: 2000, birthMonth: 1, growthBp: 2500 });
     expect(huge.headlines[3].value).toBe('—');
     expect(huge.gap).toBeNull();
-    expect(huge.headlines[3].note).toBeUndefined();
-    expect(VX3().headlines[3].note).toBeUndefined();
-    expect(VX1().headlines).toHaveLength(5);
-    expect(read(PAGE)).toContain("view.headlines.length === 5 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5' : 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4'");
+    expect(VX1().headlines).toHaveLength(4);
+    expect(read(PAGE)).toContain('className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4"');
   });
 });
 
@@ -809,7 +794,6 @@ describe('RT8-U6 the "Uncovered" label only on a band wide enough for it (GATES 
     expect(sliver.gap).not.toBeNull();
     expect(sliver.gap!.to - sliver.gap!.from).toBeCloseTo(1 / 12, 10);
     expect(sliver.gap!.label).toBe(false);
-    expect(sliver.headlines[3].note).toBeDefined(); // the card line still names the ages
     const src = strip(read(CHART));
     expect(src).toMatch(/label=\{gap\.label \? \{ value: 'Uncovered'/);
   });
@@ -824,7 +808,7 @@ describe('RT8-U7 the page source', () => {
     }
     expect(page).toContain('Growth only: no contributions and no withdrawals are included');
     expect(page).toMatch(/gap=\{view\.gap\}/);
-    expect(page).toMatch(/\{h\.note \?/);
+    expect(page).not.toMatch(/\{h\.note \?/);
   });
 });
 
@@ -843,7 +827,7 @@ describe('RT8-U8 which readings count where', () => {
     }));
     expect(x5.points).toEqual(alone.points);
     expect(x5.headlines.slice(1)).toEqual(alone.headlines.slice(1));
-    expect(joined(x5)).toBe('Lasts until age 60');
+    expect(hasLasts(x5)).toBe(false);
     expect(x5.gap).toBeNull();
     expect(x5.notices).toEqual(["Today's value is not counting 1 account with no balance yet."]);
   });
@@ -881,13 +865,11 @@ const labels = (v: RetirementView & { kind: 'projection' }) => v.markers.map((m)
 describe('RT9-U1 the view of S2', () => {
   it('RT9-U1 "Lasts past 100", the line "Uncovered from age 60 to 61", markers Retire 60, Withdrawals 62, Claims SSA 61, band 725/12 to 61', () => {
     const v = VS2();
-    expect(joined(v)).toBe('Lasts past 100');
-    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 61');
+    expect(hasLasts(v)).toBe(false);
     expect(v.markers).toEqual([{ age: 60, label: 'Retire' }, { age: 62, label: 'Withdrawals' }, { age: 61, label: 'Claims SSA' }]);
     expect(v.gap).toMatchObject({ from: 725 / 12, to: 61 });
     expect(v.domain).toEqual([60, 100]);
     // Negative control: the line does not end at the withdrawal age once the benefit closed the gap.
-    expect(v.headlines[3].note).not.toBe('Uncovered from age 60 to 62');
   });
 });
 
@@ -897,13 +879,11 @@ describe('RT9-U2 the views of S1 and S3', () => {
     expect(s1.markers).toEqual([
       { age: 60, label: 'Retire' }, { age: 60, label: 'Withdrawals' }, { age: 62, label: 'Claims SSA' }, { age: 754 / 12, label: 'Runs out' },
     ]);
-    expect(s1.headlines[3].note).toBeUndefined();
     const s3 = VS3();
     expect(s3.markers).toEqual([
       { age: 60, label: 'Retire' }, { age: 62, label: 'Withdrawals' }, { age: 62, label: 'Claims SSA' }, { age: 776 / 12, label: 'Runs out' },
     ]);
-    expect(s3.headlines[3].note).toBeUndefined();
-    expect(joined(s3)).toBe('Lasts until age 64');
+    expect(hasLasts(s3)).toBe(false);
     // The Annual spending card keeps the typed spend, not the net.
     expect(s3.headlines[2]).toEqual({ title: 'Annual spending', value: formatCents(2_400_000), sub: "From age 60, in today's dollars" });
   });
@@ -939,9 +919,8 @@ describe('RT9-U3 when there is no Claims SSA marker', () => {
 describe('RT9-U4 the view of S7', () => {
   it('RT9-U4 a benefit below the spend leaves the line "Uncovered from age 60 to 62" and the band 60 to 62', () => {
     const v = VS7();
-    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 62');
     expect(v.gap).toMatchObject({ from: 60, to: 62 });
-    expect(joined(v)).toBe('Lasts until age 66');
+    expect(hasLasts(v)).toBe(false);
   });
 });
 
@@ -1141,7 +1120,6 @@ describe('RT9-U11 the store source', () => {
 describe('RT9-U12 RT8 and RT5 behaviour is untouched', () => {
   it('RT9-U12 X1 with amounts typed but no claim age is the RT8 view; the 401k test and the "Uncovered" wording hold', () => {
     expect(view8(10_000_000, 1_000_000, withClaim(TWO, null, { 62: 100_000, 70: 200_000 }))).toEqual(VX1());
-    expect(VX1().headlines[3].note).toBe('Uncovered from age 60 to 62');
     expect(isFourOhOneK('401(k)')).toBe(true);
     expect(isFourOhOneK('brokerage')).toBe(false);
     const x3 = VX3().points.map((p) => [p.age, p.k401, p.other]);
@@ -1204,6 +1182,12 @@ const bal10 = (p: RetirementChartPoint) => p.balances.map((l) => [l.key, l.cents
 /** The view fixture and the keys RT10 adds to a chart point (the only ones RT10-U1 strips). */
 const VIEW_FIXTURE_TEXT = read('lib/domain/retirementDraws.baseline.fixture.json');
 const VIEW_FIXTURE = JSON.parse(VIEW_FIXTURE_TEXT) as { baseSha: string; view: { name: string; input: Parameters<typeof buildRetirementView>[0]; result: RetirementView }[] };
+// The baseline predates the removal of the RT2 "Lasts" card (owner 2026-12-31): that one card, and only it, is dropped from
+// each frozen result, so the other headlines are still compared exactly.
+for (const entry of VIEW_FIXTURE.view) {
+  const r = entry.result;
+  if (r.kind === 'projection') r.headlines = r.headlines.filter((h) => !h.title.startsWith('Lasts')).map(({ title, value, sub }) => ({ title, value, sub }));
+}
 const RT10_POINT_KEYS = ['balances', 'source'] as const;
 /**
  * RT12: the baseline fixture predates the balance age (its settings have no `balanceAge`) and the "Balance at N" card. The
@@ -1739,8 +1723,6 @@ describe('RT11-U6 A4 view', () => {
     expect(src10(pointAt(v, 61))).toEqual([['ssa', 3_600_000, 100]]);
     expect(tip(pointAt(v, 61))).not.toContain('Social Security:');
     expect(bal10(pointAt(v, 62))).toEqual([['k401', 10_000_000], ['other', 1_200_000], ['total', 11_200_000]]);
-    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 61');
-    expect(`${v.headlines[3].title} ${v.headlines[3].value}`).toBe('Lasts past 100');
   });
 });
 
@@ -1919,13 +1901,13 @@ const B4 = (balanceAge: number) => view12({ annualSpendCents: 0, balanceAge });
 const B5 = (balanceAge = 88) => view12({ annualSpendCents: null, growthBp: 1200, withdrawalAge: 65, balanceAge });
 
 describe('RT12-U1 B1: spend, balance still positive', () => {
-  it('RT12-U1 "Balance at 61" reads 3,600,000 with "December 2027", last of five, equal to the chart point at 61', () => {
+  it('RT12-U1 "Balance at 61" reads 3,600,000 with "December 2027", last of four, equal to the chart point at 61', () => {
     const v = B1();
-    expect(v.headlines).toHaveLength(5);
+    expect(v.headlines).toHaveLength(4);
     expect(card12(v)).toEqual({ title: 'Balance at 61', value: formatCents(3_600_000), sub: 'December 2027' });
-    expect(v.headlines.slice(0, 4).map((h) => h.title)).toEqual(['Today', 'At 60', 'Annual spending', 'Lasts until age']);
-    // Indices 0 to 3 do not depend on the balance age at all.
-    expect(v.headlines.slice(0, 4)).toEqual(view12({ balanceAge: 100 }).headlines.slice(0, 4));
+    expect(v.headlines.slice(0, 3).map((h) => h.title)).toEqual(['Today', 'At 60', 'Annual spending']);
+    // Indices 0 to 2 do not depend on the balance age at all.
+    expect(v.headlines.slice(0, 3)).toEqual(view12({ balanceAge: 100 }).headlines.slice(0, 3));
     const at61 = v.points.find((p) => p.age === 61)!;
     expect(at61.value * 100).toBe(3_600_000);
     expect(card12(v).value).toBe(formatCents(at61.value * 100));
@@ -1950,7 +1932,7 @@ describe('RT12-U2 B2: ran out exactly at the balance age (equal counts)', () => 
 describe('RT12-U3 B3: ran out well before the balance age', () => {
   it('RT12-U3 the card still shows at 88, with "Ran out at age 62"; the sub does not name 88', () => {
     const v = B3();
-    expect(v.headlines).toHaveLength(5);
+    expect(v.headlines).toHaveLength(4);
     expect(v.points.some((p) => p.age === 88)).toBe(false);
     const c = card12(v);
     expect(c).toEqual({ title: 'Balance at 88', value: formatCents(0), sub: 'Ran out at age 62' });
@@ -1965,7 +1947,6 @@ describe('RT12-U4 B4: the money lasts past 100', () => {
     expect(at88).toEqual({ title: 'Balance at 88', value: formatCents(7_200_000), sub: 'December 2054' });
     expect(at100).toEqual({ title: 'Balance at 100', value: formatCents(7_200_000), sub: 'December 2066' });
     for (const c of [at88, at100]) expect(c.sub).not.toMatch(/Ran out/);
-    expect(`${B4(88).headlines[3].title} ${B4(88).headlines[3].value}`).toBe('Lasts past 100');
   });
 });
 
@@ -2059,8 +2040,10 @@ describe('RT12-U10 the card equals the chart point at every whole age', () => {
       [reading('zqrt12_k', 3_000_000), reading('zqrt12_b', 5_000_000)],
     );
     const base = at(60);
-    const lastsAge = base.headlines[3].value;
-    expect(base.headlines[3].title).toBe('Lasts until age');
+    // The "Lasts" card is gone (owner 2026-12-31); the Runs out marker floors to the same age.
+    const runsOut = base.markers.find((m) => m.label === 'Runs out');
+    expect(runsOut).toBeDefined();
+    const lastsAge = String(Math.floor(runsOut!.age));
     let withPoint = 0;
     let without = 0;
     for (let age = 60; age <= 100; age++) {
@@ -2087,20 +2070,20 @@ describe('RT12-U11 the four existing cards are unchanged', () => {
       { title: 'Today', value: formatCents(7_200_000), sub: 'Age 60 years' },
       { title: 'At 60', value: formatCents(7_200_000), sub: 'December 2026' },
       { title: 'Annual spending', value: formatCents(3_600_000), sub: "From age 60, in today's dollars" },
-      { title: 'Lasts until age', value: '62', sub: 'December 2028' },
+      { title: 'Balance at 61', value: formatCents(3_600_000), sub: 'December 2027' },
     ]);
     expect(B5().headlines.slice(0, 3)).toEqual([
       { title: 'Today', value: formatCents(7_200_000), sub: 'Age 60 years' },
       { title: 'At 60', value: formatCents(7_200_000), sub: 'December 2026' },
       { title: 'Annual spending', value: '—', sub: 'Not set' },
     ]);
-    expect(B4(88).headlines[3]).toEqual({ title: 'Lasts', value: 'past 100', sub: 'Still above zero at age 100' });
+    expect(hasLasts(B4(88))).toBe(false);
   });
-  it('RT12-U11 an RT8 gap case keeps its "Uncovered from age 60 to 62" note on the fourth card, not on the balance card', () => {
+  it('RT12-U11 an RT8 gap case: no card carries an "Uncovered" note (the Lasts card is gone); the chart band stays', () => {
     const v = VX1();
-    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 62');
     expect(card12(v).title).toBe('Balance at 88');
-    expect(card12(v).note).toBeUndefined();
+    expect(v.headlines.every((h) => !('note' in h))).toBe(true);
+    expect(v.gap).not.toBeNull();
   });
 });
 
@@ -2189,11 +2172,11 @@ describe('RT12-U14 the form refuses a bad balance age and sends nothing', () => 
 });
 
 describe('RT12-U15 the page grid follows the headline count', () => {
-  it('RT12-U15 lg:grid-cols-5 for five cards, lg:grid-cols-4 for four, two per row below lg, no col-span, break-words kept', () => {
+  it('RT12-U15 lg:grid-cols-4 for the four cards, two per row below lg, no col-span, break-words kept', () => {
     const page = read(PAGE);
     const code = strip(page);
-    expect(code).toContain("view.headlines.length === 5 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5' : 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4'");
-    expect(code).not.toMatch(/lg:grid-cols-3|sm:grid-cols-3|grid-cols-1/);
+    expect(code).toContain('className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4"');
+    expect(code).not.toMatch(/lg:grid-cols-3|lg:grid-cols-5|sm:grid-cols-3|grid-cols-1/);
     expect(code).not.toContain('col-span');
     expect(code).toContain('break-words font-mono');
     const flat = page.replace(/\s+/g, ' ');

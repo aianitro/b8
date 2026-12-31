@@ -177,16 +177,11 @@ export interface RetirementChartMarker {
 }
 
 export interface RetirementHeadline {
-  /** "Today", "At 60" (the stored age, never a fixed number), "Annual spending". RT2's fourth: "Lasts until age" or "Lasts". */
+  /** "Today", "At 60" (the stored age, never a fixed number), "Annual spending", "Balance at N". */
   title: string;
   value: string;
   /** "June 2027", or the reason a slot has no figure. */
   sub: string;
-  /**
-   * RT8: one extra small line on the "Lasts" card, "Uncovered from age 60 to 62", present only when there is a gap. RT9: the
-   * end age is the gap's end floored, which is the withdrawal age unless a benefit closed the gap first.
-   */
-  note?: string;
 }
 
 /** RT8: the uncovered stretch on the chart's age axis, from the first gap month's age to its end (the withdrawal age, or RT9's claim age). */
@@ -348,10 +343,7 @@ export function buildRetirementView(input: {
   const gapMonths = lasts === null ? null : (drawdown?.gap ?? null);
   const gapSpan =
     gapMonths === null ? null : { from: (projection.ageMonths + gapMonths.startMonths) / 12, to: (projection.ageMonths + gapMonths.endMonths) / 12 };
-  if (drawdown !== undefined) {
-    const card = lastsHeadline(lasts, start.startCents === null);
-    headlines.push(gapSpan === null ? card : { ...card, note: `Uncovered from age ${Math.floor(gapSpan.from)} to ${Math.floor(gapSpan.to)}` });
-  }
+  // The RT2 "Lasts" card was removed (owner 2026-12-31); the chart's Runs out marker and uncovered band still show both.
   // RT12: the balance card, last, in every projection view (see the header and `balanceHeadline`).
   headlines.push(
     balanceHeadline({
@@ -570,23 +562,6 @@ export function sourceLines(amounts: { k401: number; ssa: number; other: number;
     missing--;
   }
   return shown.map((l, i) => ({ ...l, percent: percent[i] }));
-}
-
-/**
- * The fourth headline (RT2). The age is whole years, floored (GATES A0-3): depletion at 62 years 6 months reads "62",
- * never "63". Title and value joined by a space read "Lasts until age 62" or "Lasts past 100"; "—" when nothing is
- * projected (no balance yet) or the figures leave the range a double holds exactly.
- */
-function lastsHeadline(lasts: RetirementLasts | null, noStart: boolean): RetirementHeadline {
-  if (lasts === null) {
-    return {
-      title: 'Lasts until age',
-      value: '—',
-      sub: noStart ? 'No balance to spend from yet' : 'Too large to project exactly',
-    };
-  }
-  if (lasts.kind === 'past') return { title: 'Lasts', value: `past ${lasts.age}`, sub: `Still above zero at age ${lasts.age}` };
-  return { title: 'Lasts until age', value: String(Math.floor(lasts.ageMonths / 12)), sub: monthYear(lasts.year, lasts.month) };
 }
 
 /**

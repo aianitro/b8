@@ -23,16 +23,15 @@ export const dynamic = 'force-dynamic';
 // three-column headline grid and the "no withdrawals" footnote.
 //
 // RT8 TWO POOLS (plan/tasks/RT8-retirement-withdrawal-order): the spend comes from the other investments until the
-// first-withdrawal age and from the 401k first after it. When the other investments run out before that age, the "Lasts"
-// card carries one small amber line naming the uncovered ages and the chart shades them; the footnote says the order.
+// first-withdrawal age and from the 401k first after it. When the other investments run out before that age, the chart
+// shades the uncovered ages; the footnote says the order.
 //
 // RT9 SOCIAL SECURITY (plan/tasks/RT9-retirement-ssa-benefits): a chosen benefit reduces each withdrawal from the claim age.
 // The page itself only gains one clause in the drawdown footnote; the marker and the shorter gap arrive in the view.
 //
 // RT12 BALANCE AT N (plan/tasks/RT12-retirement-balance-at-age): the view always ends the headlines with "Balance at N", so
-// a projection has four cards without a spend and five with one. The grid class is chosen from that count: five across at
-// lg with a spend, four without, and two per row below lg in both, the fifth card alone on its last row. RT1's three-card
-// row can no longer happen on a projection, so its class is gone.
+// a projection has four cards. The RT2 "Lasts" card was removed (owner 2026-12-31), so the grid is four across at lg and
+// two per row below it.
 
 import { loadRetirement, databaseToday } from '@/lib/retirementStore';
 import { buildRetirementView } from '@/lib/retirementView';
@@ -66,13 +65,12 @@ export default async function RetirementPage() {
         <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{view.message}</p>
       ) : (
         <>
-          <div className={view.headlines.length === 5 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5' : 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4'}>
+          <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {view.headlines.map((h) => (
               <div key={h.title} className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{h.title}</p>
                 <p className="mt-1 break-words font-mono text-xl font-semibold sm:text-2xl text-slate-900">{h.value}</p>
                 <p className="mt-1 text-xs text-slate-400">{h.sub}</p>
-                {h.note ? <p data-note="uncovered" className="mt-1 break-words text-xs text-amber-700">{h.note}</p> : null}
               </div>
             ))}
           </div>
