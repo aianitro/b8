@@ -15,6 +15,7 @@ import { layoutPlanPins } from '@/lib/places/planPins';
 import { visitsOfKind } from '@/lib/places/fill';
 import { travelHollowPins, travelPinTips } from '@/lib/travel/travelMap';
 import type { PinTip } from '@/lib/places/pinTips';
+import { placeFlag } from '@/lib/places/flag';
 
 // PL5: a World outline is a country's or a territory's; the two code sets are disjoint, so the code says which.
 const OUTLINE_KINDS: Record<PlaceMapView, readonly OutlineKind[]> = { world: ['country', 'territory'], us: ['state'] };
@@ -35,9 +36,9 @@ export function outlineTips(view: PlaceMapView, geo: PlaceMapGeometry, members: 
     const lines = byRow[`${kind}-${code}`]?.lines ?? [];
     const place = placeLookup(kind, code);
     // Nobody went or plans to, and it is a catalog place the form can add: the tip offers to plan a trip there.
-    out[outlineTipKey(code)] = lines.length === 0 && place !== undefined
-      ? { place: place.name, lines, plan: { kind, code } }
-      : { place: place?.name ?? code, lines };
+    const flag = placeFlag({ kind, code });
+    const named = { place: place?.name ?? code, ...(flag ? { flag } : {}) };
+    out[outlineTipKey(code)] = lines.length === 0 && place !== undefined ? { ...named, lines, plan: { kind, code } } : { ...named, lines };
   }
   return out;
 }

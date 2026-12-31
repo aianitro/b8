@@ -37,6 +37,7 @@ import { fillStep, mapFill, regionFills } from './fill';
 import { layoutPins, mapLabel, rowPosition } from './pins';
 import { layoutPlanPins } from './planPins';
 import { outlineTips } from './outlineTips';
+import { countryFlag } from './flag';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -324,7 +325,7 @@ describe('PL6-M7: tips', () => {
     expect(tips['outline-AQ'].plan).toBeUndefined();
   });
   it('an AQ nobody visited or planned offers "Plan a trip" with kind territory, never country', () => {
-    expect(outlineTips('world', mapWorld, THREE, [], [], null)['outline-AQ']).toEqual({ place: 'Antarctica', lines: [], plan: { kind: 'territory', code: 'AQ' } });
+    expect(outlineTips('world', mapWorld, THREE, [], [], null)['outline-AQ']).toEqual({ place: 'Antarctica', flag: countryFlag('AQ'), lines: [], plan: { kind: 'territory', code: 'AQ' } });
   });
   it('the pin tip is keyed territory-AQ and links the item', () => {
     const facts = [fact(4, 'territory', 'AQ', 'visited', 31, '2001')];

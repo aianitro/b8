@@ -334,7 +334,7 @@ export default function PlacesMapZoom({ children, tips }: { children: ReactNode;
           onPointerEnter={(e) => { if (e.pointerType === 'mouse') keepTip(); }}
           onPointerLeave={(e) => { if (e.pointerType === 'mouse') hideTipSoon(); }}
           className="absolute left-0 top-0 z-20 w-max max-w-[min(16rem,100%)] rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600 shadow-md">
-          <p className="font-medium text-gray-900">{tip.place}</p>
+          <p className="font-medium text-gray-900">{tip.flag ? <span className="mr-1" aria-hidden="true">{tip.flag}</span> : null}{tip.place}</p>
           {tip.lines.map((l) => {
             const body = (
               <>

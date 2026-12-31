@@ -19,6 +19,8 @@ export interface PinTipLine {
 }
 export interface PinTip {
   place: string;
+  /** The emoji flag of a country or territory tip (owner 2026-12-30); absent for states, parks and cities. */
+  flag?: string;
   lines: PinTipLine[];
   /**
    * An outline nobody went to or plans: the tip offers "Plan a trip" with this place (owner 2026-12-29). Since

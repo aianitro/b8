@@ -29,6 +29,7 @@ import { FILL_RAMP, LEGEND_PREFIX, fillStep, legendFor, mapFill, regionFills } f
 import { layoutPins, mapLabel, openParks } from './pins';
 import { layoutPlanPins } from './planPins';
 import { outlineTips } from './outlineTips';
+import { countryFlag } from './flag';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -463,9 +464,13 @@ describe('PL5-M10: outline tips', () => {
   });
   it('a territory outline nobody visited or planned offers "Plan a trip" with kind territory', () => {
     const tips = outlineTips('world', mapWorld, THREE, [], [], null);
-    expect(tips['outline-GL']).toEqual({ place: 'Greenland', lines: [], plan: { kind: 'territory', code: 'GL' } });
-    expect(tips['outline-NC']).toEqual({ place: 'New Caledonia', lines: [], plan: { kind: 'territory', code: 'NC' } });
+    expect(tips['outline-GL']).toEqual({ place: 'Greenland', flag: countryFlag('GL'), lines: [], plan: { kind: 'territory', code: 'GL' } });
+    expect(tips['outline-NC']).toEqual({ place: 'New Caledonia', flag: countryFlag('NC'), lines: [], plan: { kind: 'territory', code: 'NC' } });
     expect(tips['outline-FR'].plan).toEqual({ kind: 'country', code: 'FR' });
+  });
+  it('country and territory tips carry their flag; state tips carry none (owner 2026-12-30)', () => {
+    expect(outlineTips('world', mapWorld, THREE, [], [], null)['outline-FR'].flag).toBe(countryFlag('FR'));
+    expect(outlineTips('us', mapUs, THREE, [], [], null)['outline-CA'].flag).toBeUndefined();
   });
   it('a planned territory outline lists the hollow line; focus view lists only the focused member', () => {
     const facts = [fact(9, 'territory', 'TW', 'planned', 8, 'Jun 2098'), fact(4, 'territory', 'TW', 'visited', 6)];

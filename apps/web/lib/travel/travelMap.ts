@@ -29,6 +29,7 @@ import { PIN_PALETTE, PLACE_KINDS, placeLookup, type PlaceMember, type PlaceVisi
 import type { TravelMapFact, TravelMapResponse } from '@b8/contracts/travel';
 import type { HollowPin, PlanPinRow } from '@/lib/places/planPins';
 import type { PinTip, PinTipLine } from '@/lib/places/pinTips';
+import { placeFlag } from '@/lib/places/flag';
 
 /** A household member's name and colour, from `household_members` (the map answer carries no name). */
 export interface MemberName {
@@ -146,7 +147,8 @@ export function travelPinTips(rows: readonly PlanPinRow[], members: readonly Pla
     const name = placeLookup(row.kind, row.code)?.name;
     // A park's tip reads "Yosemite NP" (owner 2026-12-29); the catalog keeps the bare name for lists and pickers.
     const place = name === undefined ? row.code : row.kind === 'park' ? `${name} NP` : name;
-    out[`${row.kind}-${row.code}`] = { place, lines };
+    const flag = placeFlag(row);
+    out[`${row.kind}-${row.code}`] = { place, ...(flag ? { flag } : {}), lines };
   }
   return out;
 }
