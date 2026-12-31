@@ -2,7 +2,7 @@
 // ready-to-render points and markers, and the form's prefilled values. The page (`app/retirement/page.tsx`) is a thin
 // server component over this, so every rule below is unit-tested without rendering (retirementUi.test.ts, RT1-U4..U8).
 //
-// NULL IS "—", NEVER A ZERO FIGURE. A missing start renders "—" in all three headline slots and the chart gets no points at all, so it
+// NULL IS "—", NEVER A ZERO FIGURE. A missing start renders "—" in both balance headline slots and the chart gets no points at all, so it
 // draws no series rather than a flat line at zero. A zero start is a real reading and renders as a zero figure.
 //
 // A PASSED AGE IS "Reached". It carries no value and no marker: a marker drawn at an age behind today would sit outside the
@@ -70,7 +70,7 @@ export interface RetirementChartMarker {
 }
 
 export interface RetirementHeadline {
-  /** "Today", "At 60", "At 65": the stored ages, never fixed numbers. RT2's fourth: "Lasts until age" or "Lasts". */
+  /** "Today", "At 60" (the stored age, never a fixed number), "Annual spending". RT2's fourth: "Lasts until age" or "Lasts". */
   title: string;
   value: string;
   /** "June 2027", or the reason a slot has no figure. */
@@ -84,7 +84,7 @@ export type RetirementView =
       kind: 'projection';
       ageMonths: number;
       rateText: string;
-      /** Three slots (today, at the retirement age, at the withdrawal age); a fourth, "how long it lasts", with a spend. */
+      /** Three slots (today, at the retirement age, the yearly spend); a fourth, "how long it lasts", with a spend. */
       headlines: RetirementHeadline[];
       /** RT2: null with no spend (the RT1 page); otherwise the line that states the spend. */
       drawdown: { spendText: string } | null;
@@ -142,16 +142,14 @@ export function buildRetirementView(input: {
 
   const lasts = drawdown?.lasts ?? null;
   const milestoneSub = (m: RetirementMilestone) => (m.status === 'passed' ? `Age ${m.age} is behind today` : monthYear(m.year, m.month));
-  // "At W" once the money has gone is a real zero, and its sub-line says why. The retirement milestone never is: spending
-  // starts there, so its value is the balance before any withdrawal.
-  const withdrawalSub =
-    lasts?.kind === 'until' && withdrawal.status !== 'passed' && withdrawal.monthsAhead >= lasts.monthsAhead
-      ? `${monthYear(withdrawal.year, withdrawal.month)}, after the money runs out in ${monthYear(lasts.year, lasts.month)}`
-      : milestoneSub(withdrawal);
+  // The third slot is the yearly spend the drawdown runs on (owner 2026-12-30, replaces "At <withdrawal age>"). It is a
+  // setting, not a projection, so it shows even with no starting balance; blank spend is "—".
   const headlines: RetirementHeadline[] = [
     { title: 'Today', value: formatCents(start.startCents), sub: `Age ${ageText(projection.ageMonths)}` },
     { title: `At ${retirement.age}`, value: milestoneText(retirement), sub: milestoneSub(retirement) },
-    { title: `At ${withdrawal.age}`, value: milestoneText(withdrawal), sub: withdrawalSub },
+    spend === null
+      ? { title: 'Annual spending', value: '—', sub: 'Not set' }
+      : { title: 'Annual spending', value: formatCents(spend), sub: `From age ${retirement.age}, in today's dollars` },
   ];
   if (drawdown !== undefined) headlines.push(lastsHeadline(lasts, start.startCents === null));
 

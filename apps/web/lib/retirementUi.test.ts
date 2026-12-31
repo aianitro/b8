@@ -75,7 +75,7 @@ describe('RT1-U1 the chart', () => {
   it('RT1-U1 the marker ages come from the stored settings, so other ages move the markers', () => {
     const v = projection(buildRetirementView({ settings: { ...SETTINGS, retirementAge: 58, withdrawalAge: 62 }, readings: [reading('zqrt1_a', 100_000)], today: TODAY }));
     expect(v.markers).toEqual([{ age: 58, label: 'Retire' }, { age: 62, label: 'Withdrawals' }]);
-    expect(v.headlines.map((h) => h.title)).toEqual(['Today', 'At 58', 'At 62']);
+    expect(v.headlines.map((h) => h.title)).toEqual(['Today', 'At 58', 'Annual spending']);
     // The axis starts at today's fractional age and reaches the withdrawal marker.
     expect(v.domain).toEqual([46.5, 62]);
     expect(src).not.toMatch(/\b(60|65)\b/);
@@ -109,7 +109,7 @@ describe('RT1-U3 the page copy', () => {
 });
 
 describe('RT1-U4 no starting value', () => {
-  it('RT1-U4 a null start renders "—" in all three headline slots and no series', () => {
+  it('RT1-U4 a null start renders "—" in every headline slot (spend blank) and no series', () => {
     for (const readings of [[], [reading('zqrt1_a', null)]]) {
       const v = projection(buildRetirementView({ settings: SETTINGS, readings, today: TODAY }));
       expect(v.headlines.map((h) => h.value)).toEqual(['—', '—', '—']);
@@ -124,7 +124,7 @@ describe('RT1-U4 no starting value', () => {
     const unread = projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', null)], today: TODAY }));
     expect(unread.notices.join(' ')).toMatch(/None of the linked accounts has a balance yet/);
     const zero = projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', 0)], today: TODAY }));
-    expect(zero.headlines.map((h) => h.value)).toEqual([formatCents(0), formatCents(0), formatCents(0)]);
+    expect(zero.headlines.map((h) => h.value)).toEqual([formatCents(0), formatCents(0), '—']);
     expect(zero.points.length).toBeGreaterThan(0);
     // The figure itself: whole dollars with a currency sign and grouping, and the dash only for null.
     expect(formatCents(0)).not.toBe('—');
@@ -155,12 +155,12 @@ describe('RT1-U6 a passed age', () => {
       settings: { ...SETTINGS, birthYear: 1963, birthMonth: 1 }, readings: [reading('zqrt1_a', 100_000)], today: TODAY,
     }));
     expect(v.headlines[1].value).toBe('Reached');
-    expect(v.headlines[2].value).not.toBe('Reached');
+    expect(v.headlines[2].title).toBe('Annual spending');
     expect(v.markers.map((m) => m.label)).toEqual(['Withdrawals']);
     const both = projection(buildRetirementView({
       settings: { ...SETTINGS, birthYear: 1960, birthMonth: 1 }, readings: [reading('zqrt1_a', 100_000)], today: TODAY,
     }));
-    expect(both.headlines.map((h) => h.value)).toEqual([formatCents(100_000), 'Reached', 'Reached']);
+    expect(both.headlines.map((h) => h.value)).toEqual([formatCents(100_000), 'Reached', '—']);
     expect(both.markers).toEqual([]);
     expect(both.points).toHaveLength(1);
     expect(both.notices.join(' ')).toMatch(/already reached/);
@@ -225,14 +225,14 @@ describe('RT1-U10 the axis holds the markers', () => {
 });
 
 describe('RT1-U11 the headline figures', () => {
-  it('RT1-U11 the three slots are today, at the retirement age and at the withdrawal age, from the projection\'s own cents', () => {
+  it('RT1-U11 the three slots are today, at the retirement age and the yearly spend (blank here)', () => {
     const v = projection(buildRetirementView({
       settings: { ...SETTINGS, birthYear: 1967, birthMonth: 6, retirementAge: 60, withdrawalAge: 61 }, readings: [reading('zqrt1_a', 10_000_000)], today: TODAY,
     }));
     expect(v.headlines).toEqual([
       { title: 'Today', value: formatCents(10_000_000), sub: 'Age 59 years 6 months' },
       { title: 'At 60', value: formatCents(10_344_080), sub: 'June 2027' },
-      { title: 'At 61', value: formatCents(11_068_166), sub: 'June 2028' },
+      { title: 'Annual spending', value: '—', sub: 'Not set' },
     ]);
     expect(v.rateText).toBe('7%');
   });
@@ -316,10 +316,10 @@ describe('RT2-U1 the form fields', () => {
 });
 
 describe('RT2-U2 the fourth headline, E1', () => {
-  it('RT2-U2 four headlines; the fourth reads "Lasts until age 62", sub "June 2029"; the first three are the RT1 slots', () => {
+  it('RT2-U2 four headlines; the fourth reads "Lasts until age 62", sub "June 2029"; the first three are today, retire age, spend', () => {
     const v = E1();
     expect(v.headlines).toHaveLength(4);
-    expect(v.headlines.slice(0, 3).map((h) => h.title)).toEqual(['Today', 'At 60', 'At 65']);
+    expect(v.headlines.slice(0, 3).map((h) => h.title)).toEqual(['Today', 'At 60', 'Annual spending']);
     expect(v.headlines[0].value).toBe(formatCents(6_000_000));
     expect(v.headlines[1].value).toBe(formatCents(6_000_000));
     expect(joined(v)).toBe('Lasts until age 62');
@@ -396,12 +396,12 @@ describe('RT2-U7 E7, retirement already passed', () => {
     expect(v.points).toHaveLength(5);
     expect(v.markers).toEqual([{ age: 833 / 12, label: 'Runs out' }]);
     expect(v.headlines[1].value).toBe('Reached');
-    expect(v.headlines[2].value).toBe('Reached');
+    expect(v.headlines[2].title).toBe('Annual spending');
     expect(joined(v)).toBe('Lasts until age 69');
   });
 });
 
-describe('RT2-U8 the spend line and "At 65" after depletion', () => {
+describe('RT2-U8 the spend line and the Annual spending card', () => {
   it('RT2-U8 a spend of 4,800,000 at 300 bp states the formatted amount, "today\'s dollars" and "3%"; null states nothing', () => {
     const v = projection(buildRetirementView({
       settings: { ...SETTINGS, annualSpendCents: 4_800_000, inflationBp: 300 }, readings: [reading('zqrt1_a', 10_000_000)], today: TODAY,
@@ -415,17 +415,19 @@ describe('RT2-U8 the spend line and "At 65" after depletion', () => {
     expect(strip(read(PAGE))).toMatch(/view\.drawdown !== null \? \([\s\S]*?\{view\.drawdown\.spendText\}/);
   });
 
-  it('RT2-U8 E1 "At 65" after the money has run out is a zero figure with a sub-line saying it runs out', () => {
-    const h = E1().headlines[2];
-    expect(h.value).toBe(formatCents(0));
-    expect(h.sub).toContain('runs out');
+  it('RT2-U8 E1 the third card is the yearly spend from the retirement age, in today\'s dollars', () => {
+    const v = E1();
+    const h = v.headlines[2];
+    expect(h.title).toBe('Annual spending');
+    expect(h.value).toBe(formatCents(2_400_000));
+    expect(h.sub).toBe("From age 60, in today's dollars");
   });
 });
 
 describe('RT2-U9 null start versus zero start with a spend', () => {
-  it('RT2-U9 a null start shows "—" in all four slots and no points; a zero start shows a zero figure (negative control)', () => {
+  it('RT2-U9 a null start shows "—" in the three balance slots, the spend card keeps its figure and no points; a zero start shows a zero figure (negative control)', () => {
     const none = projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', null)], today: TODAY }));
-    expect(none.headlines.map((h) => h.value)).toEqual(['—', '—', '—', '—']);
+    expect(none.headlines.map((h) => h.value)).toEqual(['—', '—', formatCents(2_400_000), '—']);
     expect(none.points).toEqual([]);
     expect(none.markers).toEqual([]);
     const zero = projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', 0)], today: TODAY }));

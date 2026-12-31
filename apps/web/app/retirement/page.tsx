@@ -2,8 +2,8 @@ export const dynamic = 'force-dynamic';
 
 // Retirement (RT1) — /retirement: the household's linked investment accounts (any non-liability investment account, RT3
 // D1, supersedes RT1 A0-1) projected forward by age at a steady yearly growth rate, from today to the first-withdrawal age
-// (plan/tasks/RT1-retirement-projection, owner decisions D1-D4). Three headline figures (today, at the retirement age, at
-// the withdrawal age), a chart of value by age with a "Retire" and a "Withdrawals" marker, and an Edit control. Until
+// (plan/tasks/RT1-retirement-projection, owner decisions D1-D4). Three headline figures (today, at the retirement age, the
+// yearly spend), a chart of value by age with a "Retire" and a "Withdrawals" marker, and an Edit control. Until
 // settings are saved the page is a short form instead.
 //
 // TODAY IS THE DATABASE'S. The age, and so every milestone, is computed from CURRENT_DATE read here, never from the JS
