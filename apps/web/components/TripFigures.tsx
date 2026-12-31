@@ -13,10 +13,15 @@
 // "nothing charged" from "charges netting to zero", as on the list). The headline shows even with no
 // charges, because a budget is a known figure. Every figure is the payload's text, formatted; nothing
 // is added or subtracted here.
+//
+// TR1w: the Budget figure is edited in place (`TripBudgetEdit`, a button showing the same formatted
+// text). An item with no budget is offered "Set budget" by `TripBudgetSet` on the page, outside this
+// strip, so the strip still renders nothing without a budget.
 
 import type { TripDetail } from '@b8/contracts/trips';
 import { formatMoney } from '@/lib/domain/trips';
 import { budgetHeadline } from '@/lib/domain/tripBudget';
+import TripBudgetEdit from './TripBudgetEdit';
 
 export default function TripFigures({ trip }: { trip: TripDetail }) {
   if (trip.budget === null || trip.budgetDifference === null) return null;
@@ -25,7 +30,7 @@ export default function TripFigures({ trip }: { trip: TripDetail }) {
     <dl data-trip-figures="" aria-label="Trip budget" className="mb-6 grid grid-cols-2 gap-4 rounded-xl border border-gray-200 p-4 sm:grid-cols-4">
       <div className="min-w-0">
         <dt className="text-xs text-gray-400">Budget</dt>
-        <dd data-figure="budget" className="font-mono text-lg font-semibold text-gray-900 break-words">{formatMoney(trip.budget)}</dd>
+        <dd data-figure="budget" className="font-mono text-lg font-semibold text-gray-900 break-words"><TripBudgetEdit tripId={trip.id} budget={trip.budget} /></dd>
       </div>
       <div className="min-w-0">
         <dt className="text-xs text-gray-400">Planned</dt>

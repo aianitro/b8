@@ -83,7 +83,8 @@ describe('PL5-U2: the typed-place mode offers Country and State only', () => {
     expect(picker('typed', 'country')).not.toContain('value="t:');
   });
   it('switching to the typed mode moves a territory kind back to Country (source)', () => {
-    expect(readFileSync(join(WEB, 'components/TripItemForm.tsx'), 'utf8'))
+    // TR1w: the place picker's state moved, unchanged, from TripItemForm into TripPlaceAdder (shared with the item page).
+    expect(readFileSync(join(WEB, 'components/TripPlaceAdder.tsx'), 'utf8'))
       .toContain("if (next === 'typed' && (kind === 'park' || kind === 'territory')) setKind('country');");
   });
 });

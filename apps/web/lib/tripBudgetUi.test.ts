@@ -39,6 +39,10 @@ const CHANGED = [
   'components/TripItemForm.tsx', 'components/TripItemHeader.tsx', 'components/TripsList.tsx',
   // TV1b: the trip pages moved to /travel and /travel/[id].
   'components/TripRollup.tsx', 'components/TripFigures.tsx', 'app/travel/[id]/page.tsx',
+  // TR1w: the inline editors of the item page (the budget among them), and the pieces shared with the Add form.
+  'components/TripPeriodFields.tsx', 'components/TripPlaceAdder.tsx', 'components/TripFieldStatus.tsx',
+  'components/TripNameEdit.tsx', 'components/TripNoteEdit.tsx', 'components/TripDatesEdit.tsx',
+  'components/TripPlacesEdit.tsx', 'components/TripMembersEdit.tsx', 'components/TripBudgetEdit.tsx',
 ];
 const NO_SUGGEST = ['components/TripsList.tsx', 'components/TripRollup.tsx', 'app/travel/page.tsx'];
 

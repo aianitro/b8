@@ -37,6 +37,10 @@ const TRIP_COMPONENTS = [
   'components/TripsList.tsx', 'components/TripItemHeader.tsx', 'components/TripLines.tsx', 'components/TripCharges.tsx',
   'components/TripCandidates.tsx', 'components/TripPicker.tsx', 'components/TripSuggestions.tsx',
   'components/TripFigures.tsx',
+  // TR1w: the inline editors of the item page, and the period controls and pickers shared with the Add form.
+  'components/TripPeriodFields.tsx', 'components/TripPlaceAdder.tsx', 'components/TripFieldStatus.tsx',
+  'components/TripNameEdit.tsx', 'components/TripNoteEdit.tsx', 'components/TripDatesEdit.tsx',
+  'components/TripPlacesEdit.tsx', 'components/TripMembersEdit.tsx', 'components/TripBudgetEdit.tsx',
 ];
 // TV1b: /trips and /trips/[id] moved to /travel and /travel/[id] (the old URLs redirect).
 const TRIP_PAGES = ['app/travel/page.tsx', 'app/travel/[id]/page.tsx'];
@@ -180,7 +184,8 @@ describe('trips UI', () => {
     expect(otherBranch).toContain('setConfirming(true)');
     expect(src.split('onClick={remove}').length - 1).toBe(1);
     const html = renderToStaticMarkup(createElement(TripItemHeader, { trip: DETAIL, members: [], today: '2099-01-01' }));
-    expect(textOf(html)).toContain('Delete');
+    // TR1w: Delete sits behind the closed "More" (⋯) menu, so the head as served names the menu button, not Delete.
+    expect(html).toMatch(/<button [^>]*aria-label="More"/);
     expect(html).not.toContain('data-confirm="delete-trip"');
     expect(textOf(html)).not.toContain('Delete item');
   });

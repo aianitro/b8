@@ -239,7 +239,8 @@ const allProblems = (sources: Src[]) => [
   ...actionProblems(sources, 'apply', 'Apply'),
   ...actionProblems(sources.filter((s) => s.file !== 'components/LoyaltyStaysSection.tsx' && s.file !== 'components/LoyaltyFlightsSection.tsx'), 'not_mine', 'Not mine'),
   ...actionProblems(sources.filter((s) => s.file !== 'components/LoyaltyStaysSection.tsx' && s.file !== 'components/LoyaltyFlightsSection.tsx'), 'ignore', 'Ignore'),
-  ...applyDisabledProblems(sources),
+  // TR1w A1: the inbox's Apply rule is about loyalty files only; /travel/[id]'s dates panel has its own Apply.
+  ...applyDisabledProblems(sources.filter((s) => s.file.startsWith('components/Loyalty'))),
   ...hygieneProblems(sources),
   ...nullAsZeroProblems(sources),
 ];

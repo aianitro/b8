@@ -41,6 +41,10 @@ const PAGES = ['app/travel/page.tsx', 'app/travel/[id]/page.tsx'];
 const NEW_COMPONENTS = [
   'components/TripItemsList.tsx', 'components/TripItemAnswer.tsx', 'components/TripItemForm.tsx', 'components/TripItemAddControl.tsx',
   'components/TripItemHeader.tsx', 'components/TripFareLine.tsx',
+  // TR1w: the inline editors of the item page, and the period controls and pickers shared with the Add form.
+  'components/TripPeriodFields.tsx', 'components/TripPlaceAdder.tsx', 'components/TripFieldStatus.tsx',
+  'components/TripNameEdit.tsx', 'components/TripNoteEdit.tsx', 'components/TripDatesEdit.tsx',
+  'components/TripPlacesEdit.tsx', 'components/TripMembersEdit.tsx', 'components/TripBudgetEdit.tsx',
 ];
 const CHANGED_COMPONENTS = [
   'components/PlacesMap.tsx', 'components/PlacesMembers.tsx', 'components/PlacesTabs.tsx', 'components/TripRollup.tsx',
@@ -487,6 +491,11 @@ describe('the travel item form', () => {
     expect(textOf(html)).toContain('Japan');
     expect(textOf(html)).toContain('Kyoto, Japan');
     expect(textOf(html)).toContain('ZQTV Ann');
-    expect(textOf(html)).not.toContain('ZQTV Cy');
+    expect(textOf(html)).toContain('ZQTV Cy');
+    // TR1w: every household member is a toggle chip; the members on the item are pressed, the others not.
+    const chip = (id: number) => html.match(new RegExp(`<button [^>]*data-item-member-chip="${id}"[^>]*>`))?.[0] ?? '';
+    expect(chip(1)).toContain('aria-pressed="true"');
+    expect(chip(2)).toContain('aria-pressed="true"');
+    expect(chip(3)).toContain('aria-pressed="false"');
   });
 });

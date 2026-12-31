@@ -2,33 +2,47 @@
 
 // Travel (TV1b, SPEC-TV1b.md Q10, Q11) — the head of /travel/<id>: the back link to the Travel list on the item's own
 // tab, the name, the period ("Date unknown" for an undated item), the "Did you go?" answers of a pending item, the
-// "We already went" mark, the note, the item's places by their labels and the members who went (name and colour), then
-// Edit (the travel item form, with places, members and dates, including "No date") and Delete behind a confirmation.
+// "We already went" mark, the note, the item's places by their labels and who went, and Delete behind a confirmation.
+//
+// NO EDIT MODE (TR1w, plan/tasks/TR1w-trip-inline-edit/SPEC.md, owner 2026-12-31). The head no longer swaps itself for the
+// item form. Every value is edited where it is read and saved by itself: the name (`TripNameEdit`), the dates through a
+// panel saved only by Apply (`TripDatesEdit`), the "We already went" chip, the note (`TripNoteEdit`), the places and cities
+// (`TripPlacesEdit`) and who went (`TripMembersEdit`). Each save sends only the keys its field owns, built by the pure rules
+// of `lib/travel/inlineEdit.ts` from the latest item the server confirmed, and `useTripSaves` keeps one save in flight per
+// field, the optimistic value, the tick, and on failure the old value back with the server's sentence and a Try again.
+// There is no page-level Save and nothing "unsaved" (owner decision 1). The item form's edit path still exists but is no
+// longer reached from here (SPEC Q1).
 //
 // It replaced the old trip page's head (removed in TV1d) and keeps its rules: deleting an item removes its lines and releases its charges
-// (the ledger rows stay exactly as they were, which the confirmation says), and its places and members go with it.
+// (the ledger rows stay exactly as they were, which the confirmation says), and its places and members go with it. Delete
+// now sits in a "More" (⋯) menu beside the title; choosing it shows the same confirmation, and only "Delete item" sends.
 //
 // An item with places and nobody who went is on no map; the head says so in one sentence (`NO_MEMBER_NOTE`).
 //
 // PLACE DATES (TR1u, SPEC.md R7). A place or city with a visit date shows it beside its label as '14 Mar 2026' (the
 // contract's `tripPlaceDateLabel`, the one copy of that format), and the list runs dated lines first by date, then the
-// rest in the old order (`itemPlaceLines`). A line with no date gets no span and no placeholder, so an item with no dates
-// renders exactly the markup it did before.
+// rest in the old order (`itemPlaceLines`). A line with no date gets no date span and no placeholder text.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
-import { travelPlaceLabel } from '@b8/contracts/travel';
-import { placeFlag } from '@/lib/places/flag';
-import { CITY_UNRESOLVED_TEXT, cityFlag } from '@/lib/travel/travelPage';
-import { cityLabel } from '@b8/contracts/travelCities';
-import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
-import { tripPlaceDateLabel, type TripDetail } from '@b8/contracts/trips';
+import { MoreHorizontal } from 'lucide-react';
+import type { PinColor } from '@b8/contracts/places';
+import type { TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
-import { NO_MEMBER_NOTE, itemPlaceLines } from '@/lib/travel/travelPage';
-import TripItemForm from './TripItemForm';
+import { NO_MEMBER_NOTE, sameCities, samePlaces } from '@/lib/travel/travelPage';
+import {
+  cityAdd, cityDate, cityRemove, cityUndo, memberToggle, nameSave, noteSave, offersWentChip, periodSave, placeAdd, placeDate,
+  placeRemove, placeUndo, wentSave,
+} from '@/lib/travel/inlineEdit';
+import { useTripSaves } from '@/lib/travel/useTripSaves';
 import TripItemAnswer from './TripItemAnswer';
+import TripNameEdit from './TripNameEdit';
+import TripNoteEdit from './TripNoteEdit';
+import TripDatesEdit from './TripDatesEdit';
+import TripPlacesEdit, { type PlaceEntry } from './TripPlacesEdit';
+import TripMembersEdit from './TripMembersEdit';
+import { FieldError, FieldTick } from './TripFieldStatus';
 
 export interface HeaderMember {
   id: number;
@@ -36,14 +50,25 @@ export interface HeaderMember {
   pinColor: PinColor;
 }
 
+const CHIP = 'text-xs px-2 py-0.5 rounded-full font-medium';
+
 export default function TripItemHeader({ trip, members, today }: { trip: TripDetail; members: readonly HeaderMember[]; today: string }) {
   const router = useRouter();
-  const [editing, setEditing] = useState(false);
+  const { shown, server, fields, save, clear } = useTripSaves(trip);
+  const [menu, setMenu] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const byId = new Map(members.map((m) => [m.id, m]));
-  const went = trip.memberIds.map((id) => byId.get(id)).filter((m): m is HeaderMember => m !== undefined);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const household = members.map((m) => m.id);
+  const hasPlaces = shown.places.length > 0 || shown.cities.length > 0;
+
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (e: PointerEvent) => { if (!moreButton.current?.parentElement?.contains(e.target as Node)) setMenu(false); };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [menu]);
 
   async function remove() {
     setBusy(true);
@@ -57,114 +82,115 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
     }
   }
 
+  // Each handler names its field, how the body is built from the latest confirmed item, and what the head shows meanwhile.
+  const saveName = (draft: string) => {
+    const name = draft.trim();
+    void save('name', (b) => nameSave(b, draft), nameSave(server, draft).kind === 'save' ? (t) => ({ ...t, name }) : undefined);
+  };
+  const saveNote = (draft: string) => {
+    const note = draft.trim();
+    void save('note', (b) => noteSave(b, draft), (t) => ({ ...t, note: note === '' ? null : note }));
+  };
+  const placeField = (e: PlaceEntry) => (e.type === 'place' ? 'places' : 'cities');
+  const withDate = (t: TripDetail, e: PlaceEntry, day: string | null): TripDetail => (e.type === 'place'
+    ? { ...t, places: t.places.map((p) => (samePlaces([p], [e.place]) ? { ...p, visitedOn: day } : p)) }
+    : { ...t, cities: t.cities.map((c) => (sameCities([c], [e.city]) ? { ...c, visitedOn: day } : c)) });
+  const without = (t: TripDetail, e: PlaceEntry): TripDetail => (e.type === 'place'
+    ? { ...t, places: t.places.filter((p) => !samePlaces([p], [e.place])) }
+    : { ...t, cities: t.cities.filter((c) => !sameCities([c], [e.city])) });
+
   return (
     <div className="mb-6 min-w-0">
       <Link href={`/travel?tab=${trip.tab}`} data-back="travel" className="inline-flex min-h-11 items-center text-sm text-gray-500 hover:text-gray-800 sm:min-h-0">‹ Travel</Link>
-      {editing ? (
-        <div className="mt-3">
-          <TripItemForm item={trip} members={members} today={today} onDone={() => setEditing(false)} />
-        </div>
-      ) : (
-        <>
-          <div data-item-head="" className="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-2xl font-semibold text-gray-900 break-words">{trip.name}</h1>
-              <p className="mt-1 text-sm text-gray-500">
-                {trip.periodLabel}
-                {trip.spansTwoYears && trip.start !== null && <span className="ml-2 text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600">spans two years · counts in {trip.start.slice(0, 4)}</span>}
-                {trip.went && <span data-went="" className="ml-2 text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600">We already went</span>}
-              </p>
-              {trip.note && <p className="mt-2 text-sm text-gray-600 whitespace-pre-wrap break-words">{trip.note}</p>}
-            </div>
-            <div className="flex flex-wrap items-center gap-3 text-sm">
-              <button type="button" data-item-edit="" onClick={() => setEditing(true)} className="min-h-11 text-gray-500 hover:text-gray-800 sm:min-h-0">Edit</button>
-              {confirming ? (
-                <span data-confirm="delete-trip" className="flex flex-wrap items-center gap-2">
-                  <span className="text-gray-600">Delete this item? Its charges stay in the ledger.</span>
-                  <button type="button" disabled={busy} onClick={remove} className="min-h-11 font-medium text-red-600 hover:text-red-700 disabled:opacity-50 sm:min-h-0">
-                    {busy ? 'Deleting…' : 'Delete item'}
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => setConfirming(false)} className="min-h-11 text-gray-500 hover:text-gray-800 disabled:opacity-50 sm:min-h-0">Keep</button>
-                </span>
-              ) : (
-                <button type="button" onClick={() => setConfirming(true)} className="min-h-11 text-red-400 hover:text-red-600 sm:min-h-0">Delete</button>
-              )}
-            </div>
+      <div data-item-head="" className="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="min-w-0 flex-1 text-2xl font-semibold text-gray-900 break-words"><TripNameEdit name={shown.name} onSave={saveName} onEdit={() => clear('name')} /></h1>
+            <FieldTick state={fields.name} />
           </div>
-          {trip.needsConfirm ? <TripItemAnswer id={trip.id} afterRemove="list" /> : null}
-          <section data-item-where="" aria-label="Places and who went" className="mt-4 grid min-w-0 gap-3 rounded-xl border border-gray-200 p-4 sm:grid-cols-2">
-            <div className="min-w-0">
-              <h2 className="text-xs font-medium text-gray-400">Places</h2>
-              {trip.places.length === 0 && trip.cities.length === 0 ? <p className="mt-1 text-sm text-gray-400">No places yet.</p> : (
-                <ul data-item-places="" className="mt-1 min-w-0 space-y-1 text-sm text-gray-700">
-                  {/* One place per line: a fixed icon column (flag, or a fir tree for a national park), then the label, then
-                      the visit date when there is one. PL4: a city reads alike, and an unresolved one says it has no pin of
-                      its own. TR1u: dated lines first by date, then the rest with places before cities, as before. */}
-                  {itemPlaceLines(trip).map((line) => {
-                    if (line.type === 'place') {
-                      const p = line.place;
-                      return (
-                        <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} data-item-place={p.kind} className="flex min-w-0 items-start gap-2">
-                          <PlaceIcon flag={placeFlag(p)} park={p.kind === 'park'} />
-                          <span className="min-w-0 break-words">{travelPlaceLabel(p) ?? p.code}</span>
-                          <PlaceDate day={p.visitedOn} />
-                        </li>
-                      );
-                    }
-                    const c = line.city;
-                    return (
-                      <li key={`city-${c.parentKind}-${c.code}-${c.name}`} data-item-city={c.source} className="flex min-w-0 items-start gap-2">
-                        <PlaceIcon flag={cityFlag(c)} park={false} />
-                        <span className="min-w-0 break-words">
-                          {cityLabel(c) ?? c.name}
-                          {c.source === 'unresolved' ? <span data-city-unresolved="" className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
-                        </span>
-                        <PlaceDate day={c.visitedOn} />
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-xs font-medium text-gray-400">Who went</h2>
-              {went.length === 0 ? <p className="mt-1 text-sm text-gray-400">Nobody picked yet.</p> : (
-                <ul data-item-members="" className="mt-1 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-sm text-gray-700">
-                  {went.map((m) => (
-                    <li key={m.id} data-item-member={m.id} className="flex min-w-0 items-center gap-1.5">
-                      <span aria-hidden="true" style={{ backgroundColor: (PIN_PALETTE.find((c) => c.key === m.pinColor) ?? PIN_PALETTE[0]).hex }}
-                        className="inline-block h-3 w-3 shrink-0 rounded-full" />
-                      <span className="min-w-0 break-words">{m.displayName}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            {(trip.places.length > 0 || trip.cities.length > 0) && trip.memberIds.length === 0 ? <p data-no-member-note="" className="text-xs text-gray-500 sm:col-span-2">{NO_MEMBER_NOTE}</p> : null}
-          </section>
-        </>
-      )}
+          <FieldError field="name" state={fields.name} />
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-500">
+            <TripDatesEdit trip={shown} today={today} onApply={(d) => { void save('dates', (b) => periodSave(b, d, today)); }} />
+            {shown.spansTwoYears && shown.start !== null && <span className={`${CHIP} bg-gray-100 text-gray-600`}>spans two years · counts in {shown.start.slice(0, 4)}</span>}
+            {offersWentChip(shown, today) ? (
+              <button type="button" aria-pressed={shown.went} data-went={shown.went ? '' : undefined} data-went-chip=""
+                onClick={() => { void save('went', (b) => wentSave(b), (t) => ({ ...t, went: !t.went })); }}
+                className={`${CHIP} min-h-11 border transition-colors sm:min-h-0 ${shown.went ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50'}`}>
+                We already went
+              </button>
+            ) : null}
+            <FieldTick state={fields.dates ?? fields.went} />
+          </div>
+          <FieldError field="dates" state={fields.dates} />
+          <FieldError field="went" state={fields.went} />
+          <TripNoteEdit note={shown.note} onSave={saveNote} onEdit={() => clear('note')} />
+          <FieldTick state={fields.note} />
+          <FieldError field="note" state={fields.note} />
+        </div>
+        <div className="relative flex flex-wrap items-center gap-3 text-sm">
+          {confirming ? (
+            <span data-confirm="delete-trip" className="flex flex-wrap items-center gap-2">
+              <span className="text-gray-600">Delete this item? Its charges stay in the ledger.</span>
+              <button type="button" disabled={busy} onClick={remove} className="min-h-11 font-medium text-red-600 hover:text-red-700 disabled:opacity-50 sm:min-h-0">
+                {busy ? 'Deleting…' : 'Delete item'}
+              </button>
+              <button type="button" disabled={busy} onClick={() => setConfirming(false)} className="min-h-11 text-gray-500 hover:text-gray-800 disabled:opacity-50 sm:min-h-0">Keep</button>
+            </span>
+          ) : (
+            <span className="relative" onKeyDown={(e) => { if (e.key === 'Escape' && menu) { e.preventDefault(); setMenu(false); moreButton.current?.focus(); } }}>
+              <button ref={moreButton} type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={menu} data-item-more=""
+                onClick={() => setMenu(!menu)}
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-50 hover:text-gray-800 sm:min-h-8 sm:min-w-8">
+                <MoreHorizontal size={18} aria-hidden="true" />
+              </button>
+              {menu ? (
+                <span role="menu" aria-label="Item actions" className="absolute right-0 top-full z-30 mt-1 flex min-w-36 flex-col rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+                  <button type="button" role="menuitem" autoFocus data-item-delete="" onClick={() => { setMenu(false); setConfirming(true); }}
+                    className="min-h-11 px-3 text-left text-red-500 hover:bg-gray-50 hover:text-red-600 sm:min-h-0 sm:py-1.5">Delete</button>
+                </span>
+              ) : null}
+            </span>
+          )}
+        </div>
+      </div>
+      {trip.needsConfirm ? <TripItemAnswer id={trip.id} afterRemove="list" /> : null}
+      <section data-item-where="" aria-label="Places and who went" className="mt-4 grid min-w-0 gap-3 rounded-xl border border-gray-200 p-4 sm:grid-cols-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs font-medium text-gray-400">Places</h2>
+            <FieldTick state={fields.places ?? fields.cities} />
+          </div>
+          <TripPlacesEdit trip={shown} today={today}
+            onRemove={(e) => save(placeField(e), (b) => (e.type === 'place' ? placeRemove(b, e.place) : cityRemove(b, e.city)), (t) => without(t, e))}
+            onRestore={(e) => { void save(placeField(e), (b) => (e.type === 'place' ? placeUndo(b, e.place) : cityUndo(b, e.city))); }}
+            onDate={(e, day) => { void save(placeField(e), (b) => (e.type === 'place' ? placeDate(b, e.place, day, today) : cityDate(b, e.city, day, today)), (t) => withDate(t, e, day)); }}
+            onAddPlace={(p) => {
+              const out = placeAdd(shown, p);
+              if (out.kind === 'refused') return out.message;
+              void save('places', (b) => placeAdd(b, p));
+              return null;
+            }}
+            onAddCity={(c) => {
+              const out = cityAdd(shown, c);
+              if (out.kind === 'refused') return out.message;
+              void save('cities', (b) => cityAdd(b, c));
+              return null;
+            }} />
+          <FieldError field="places" state={fields.places} />
+          <FieldError field="cities" state={fields.cities} />
+        </div>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs font-medium text-gray-400">Who went</h2>
+            <FieldTick state={fields.members} />
+          </div>
+          <TripMembersEdit members={members} memberIds={shown.memberIds}
+            onToggle={(id) => { void save('members', (b) => memberToggle(b, id, household), (t) => ({ ...t, memberIds: t.memberIds.includes(id) ? t.memberIds.filter((m) => m !== id) : [...t.memberIds, id] })); }} />
+          <FieldError field="members" state={fields.members} />
+        </div>
+        {hasPlaces && shown.memberIds.length === 0 ? <p data-no-member-note="" className="text-xs text-gray-500 sm:col-span-2">{NO_MEMBER_NOTE}</p> : null}
+      </section>
       {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
     </div>
   );
-}
-
-/** The icon column of a places line: the flag, a green fir tree for a national park, or an empty slot so labels align. */
-function PlaceIcon({ flag, park }: { flag: string | null; park: boolean }) {
-  return (
-    <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
-      {park
-        ? <svg data-park-tree="" width={11} height={15} viewBox="0 0 24 33" className="text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>
-        : flag}
-    </span>
-  );
-}
-
-/**
- * TR1u: a line's visit date, '14 Mar 2026', after its label; nothing at all when the line has none (no dash, no "Date
- * unknown"). It never shrinks or wraps, so on a phone a long label wraps beside it instead of running under it.
- */
-function PlaceDate({ day }: { day: string | null | undefined }) {
-  if (typeof day !== 'string' || day === '') return null;
-  return <span data-item-place-date="" className="shrink-0 whitespace-nowrap text-xs leading-5 text-gray-500">{tripPlaceDateLabel(day)}</span>;
 }

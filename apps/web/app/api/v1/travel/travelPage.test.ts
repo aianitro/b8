@@ -415,8 +415,15 @@ describe('TB-P8: the item page, dated', () => {
     expect(textOf(html)).toContain('Kyoto, Japan');
     expect(textOf(html)).toContain('ZQTV Ann');
     expect(textOf(html)).toContain('ZQTV Cy');
-    expect(textOf(html)).not.toContain('ZQTV Bob');
-    expect(html).toContain('data-item-edit=""');
+    // TR1w: every household member is a toggle chip, so Bob is named too, as a chip that is not pressed; and there is no
+    // Edit mode: the name and the dates are buttons of their own.
+    const chip = (id: number) => html.match(new RegExp(`<button [^>]*data-item-member-chip="${id}"[^>]*>`))?.[0] ?? '';
+    expect(chip(ann)).toContain('aria-pressed="true"');
+    expect(chip(cy)).toContain('aria-pressed="true"');
+    expect(chip(bob)).toContain('aria-pressed="false"');
+    expect(html).not.toContain('data-item-edit');
+    expect(html).toMatch(/<button [^>]*aria-label="Edit name"/);
+    expect(html).toMatch(/<button [^>]*aria-label="Edit dates"/);
     expect(html).toContain('href="/travel?tab=upcoming"');
   });
 });

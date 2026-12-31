@@ -40,65 +40,23 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { tripPeriodBounds } from '@b8/contracts/placePlans';
-import type { PlaceKind } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
-import { tripPeriodProblem, type TripDetail, type TripItemPlaceKey, type TripPrecision } from '@b8/contracts/trips';
+import { tripPeriodProblem, type TripDetail, type TripItemPlaceKey } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
 import {
   NO_MEMBER_NOTE, blankStaleDates, createItemBody, editItemBody, formValueOf, offersAlreadyWent, offersNoDate, placeDateBounds,
   removeFormCity, removeFormPlace, samePlaces, setCityDate, setPlaceDate, type TravelItemFormValue,
 } from '@/lib/travel/travelPage';
-import PlacePlanPlace, { type PlanPlaceMode } from './PlacePlanPlace';
-import CityPlacePicker from './CityPlacePicker';
+import TripPeriodFields from './TripPeriodFields';
+import TripPlaceAdder from './TripPlaceAdder';
 import { placeFlag } from '@/lib/places/flag';
 import { CITY_UNRESOLVED_TEXT, cityText, sameCities, type FormCity } from '@/lib/travel/travelPage';
 import { cityLabel } from '@b8/contracts/travelCities';
 
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
 const LABEL = 'text-xs font-medium text-gray-500';
-const TOGGLE = 'min-h-11 px-3 py-1.5 text-sm rounded-lg transition-colors disabled:opacity-50 sm:min-h-0';
-/** What the Places part adds: a catalog or typed place (PL2a's picker), or a city (PL4). */
-type AddWhat = 'place' | 'city';
-const ADD_WHAT_LABEL: Record<AddWhat, string> = { place: 'Country, state or park', city: 'City' };
-const PRECISION_LABEL: Record<TripPrecision, string> = { day: 'Exact days', month: 'Month', year: 'Year' };
-/** Any Unicode whitespace, so a typed place of only invisible spaces counts as blank. */
-const WHITE_SPACE = new RegExp('\\p{White_Space}', 'gu');
-
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-/**
- * A month as two plain controls, a month list and a four-digit year: the former trip form's month field, the same markup
- * and the same rule (the value is `YYYY-MM` once both are filled and `''` until then, so a half-filled month never reaches
- * the request; no native `<input type="month">`, which desktop Safari and Firefox show as a bare text box). It was
- * repeated here rather than shared because PL2-UI8 pinned that form as untouched; the form itself went in TV1d with the
- * old trips page's head and Add control, so this is now the one copy.
- */
-function MonthField({ label, value, onChange, disabled, required }: {
-  label: string; value: string; onChange: (v: string) => void; disabled: boolean; required?: boolean;
-}) {
-  const [month, setMonth] = useState(value.slice(5, 7));
-  const [year, setYear] = useState(value.slice(0, 4));
-  const emit = (m: string, y: string) => onChange(m !== '' && /^[0-9]{4}$/.test(y) ? `${y}-${m}` : '');
-  return (
-    <div className="min-w-0">
-      <span className={LABEL}>{label}</span>
-      {/* A grid, not flex: FIELD's w-full outranks a w-24 in the generated CSS, so a flex-none year box took the whole
-          row and pushed past the edge on a phone. Here each field fills its own column. */}
-      <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
-        <select value={month} disabled={disabled} required={required} aria-label={`${label} — month`}
-          onChange={(e) => { setMonth(e.target.value); emit(e.target.value, year); }}
-          className={FIELD}>
-          <option value="">Month</option>
-          {MONTHS.map((name, i) => <option key={name} value={String(i + 1).padStart(2, '0')}>{name}</option>)}
-        </select>
-        <input value={year} disabled={disabled} required={required} aria-label={`${label} — year`}
-          inputMode="numeric" maxLength={4} placeholder="YYYY"
-          onChange={(e) => { const y = e.target.value.replace(/[^0-9]/g, ''); setYear(y); emit(month, y); }}
-          className={FIELD} />
-      </div>
-    </div>
-  );
-}
+// TR1w: the period controls (with the month field) and the "what to add" pickers moved to `TripPeriodFields` and
+// `TripPlaceAdder`, shared with the inline editors of the item page; their markup is unchanged (acceptance #3).
 
 export interface FormMember {
   id: number;
@@ -137,12 +95,6 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
     return item === null && initialPlaces !== undefined ? { ...base, places: [...initialPlaces] } : base;
   });
   const [spans, setSpans] = useState(v.end !== '' && v.end !== v.start);
-  const [mode, setMode] = useState<PlanPlaceMode>('catalog');
-  const [kind, setKind] = useState<PlaceKind>('country');
-  const [code, setCode] = useState('');
-  const [typedName, setTypedName] = useState('');
-  const [placeError, setPlaceError] = useState<string | null>(null);
-  const [what, setWhat] = useState<AddWhat>('place');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, startRefresh] = useTransition();
@@ -156,7 +108,6 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
     setV((cur) => blankStaleDates({ ...cur, ...patch }, today, endOpen));
   const bounds = placeDateBounds(v, today, showEnd);
   const dateOf = (value: string) => (value === '' ? null : value);
-  const unit = v.precision === 'year' ? 'year' : 'month';
   const noDate = offersNoDate(item);
   // "We already went": an existing item by its stored state (Q10); a new one by the period typed so far.
   const went = item !== null
@@ -167,38 +118,17 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   const endPending = v.dated && v.precision !== 'day' && spans && v.end === '';
   const ready = v.name.trim() !== '' && (!v.dated || v.start !== '') && !endPending;
 
-  function switchMode(next: PlanPlaceMode) {
-    setMode(next);
-    setCode('');
-    // A park or (PL5) a territory is never the parent of a typed place.
-    if (next === 'typed' && (kind === 'park' || kind === 'territory')) setKind('country');
-  }
-
-  function addPlace() {
-    setPlaceError(null);
-    if (code === '') return;
-    if (mode === 'typed' && typedName.replace(WHITE_SPACE, '') === '') {
-      setPlaceError('Type the place name first.');
-      return;
-    }
-    const place: TripItemPlaceKey = mode === 'typed' ? { kind, code, name: typedName.trim() } : { kind, code };
-    if (v.places.some((p) => samePlaces([p], [place]))) {
-      setPlaceError('That place is already on this item.');
-      return;
-    }
+  // The pickers (`TripPlaceAdder`) refuse a blank typed name themselves; the form refuses a place or city already on it.
+  function addPlace(place: TripItemPlaceKey): string | null {
+    if (v.places.some((p) => samePlaces([p], [place]))) return 'That place is already on this item.';
     set({ places: [...v.places, place] });
-    setCode('');
-    setTypedName('');
+    return null;
   }
 
-  function addCity(city: FormCity): boolean {
-    setPlaceError(null);
-    if (v.cities.some((c) => sameCities([c], [city]))) {
-      setPlaceError('That city is already on this item.');
-      return false;
-    }
+  function addCity(city: FormCity): string | null {
+    if (v.cities.some((c) => sameCities([c], [city]))) return 'That city is already on this item.';
     set({ cities: [...v.cities, city] });
-    return true;
+    return null;
   }
 
   function toggleMember(id: number, on: boolean) {
@@ -240,71 +170,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
           placeholder="Where to" aria-label="Name" data-item-field="name" className={FIELD} />
       </label>
 
-      {noDate ? (
-        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-0">
-          <input type="checkbox" data-item-field="no-date" checked={!v.dated} disabled={busy}
-            onChange={(e) => setPeriod({ dated: !e.target.checked })}
-            className="h-5 w-5 text-base sm:text-sm disabled:opacity-50" />
-          No date
-        </label>
-      ) : null}
-      {!v.dated ? (
-        <p data-no-date-note="" className="text-xs text-gray-500">An item with no date is listed in Past, under Date unknown, and never counts toward a year.</p>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="block min-w-0">
-              <span className={LABEL}>Dates as</span>
-              <select value={v.precision} disabled={busy} aria-label="Dates as" data-item-field="precision"
-                onChange={(e) => { setPeriod({ precision: e.target.value as TripPrecision, start: '', end: '' }, false); setSpans(false); }}
-                className={FIELD}>
-                {(Object.keys(PRECISION_LABEL) as TripPrecision[]).map((p) => <option key={p} value={p}>{PRECISION_LABEL[p]}</option>)}
-              </select>
-            </label>
-            {v.precision === 'day' && (
-              <>
-                <label className="block min-w-0">
-                  <span className={LABEL}>From</span>
-                  <input type="date" value={v.start} onChange={(e) => setPeriod({ start: e.target.value })} required disabled={busy} aria-label="From" className={FIELD} />
-                </label>
-                <label className="block min-w-0">
-                  <span className={LABEL}>To <span className="font-normal text-gray-400">(optional)</span></span>
-                  <input type="date" value={v.end} onChange={(e) => setPeriod({ end: e.target.value })} disabled={busy} aria-label="To" className={FIELD} />
-                </label>
-              </>
-            )}
-            {v.precision === 'month' && (
-              <>
-                <MonthField key="month-start" label={showEnd ? 'From' : 'Month'} value={v.start} onChange={(x) => setPeriod({ start: x })} disabled={busy} required />
-                {showEnd && <MonthField key="month-end" label="To" value={v.end} onChange={(x) => setPeriod({ end: x })} disabled={busy} />}
-              </>
-            )}
-            {v.precision === 'year' && (
-              <>
-                <label className="block min-w-0">
-                  <span className={LABEL}>{showEnd ? 'From' : 'Year'}</span>
-                  <input value={v.start} onChange={(e) => setPeriod({ start: e.target.value.replace(/[^0-9]/g, '') })} required disabled={busy}
-                    aria-label={showEnd ? 'From' : 'Year'} placeholder="YYYY" inputMode="numeric" maxLength={4} className={FIELD} />
-                </label>
-                {showEnd && (
-                  <label className="block min-w-0">
-                    <span className={LABEL}>To</span>
-                    <input value={v.end} onChange={(e) => setPeriod({ end: e.target.value.replace(/[^0-9]/g, '') })} disabled={busy}
-                      aria-label="To" placeholder="YYYY" inputMode="numeric" maxLength={4} className={FIELD} />
-                  </label>
-                )}
-              </>
-            )}
-          </div>
-          {v.precision !== 'day' && (
-            <button type="button" disabled={busy} data-toggle="span"
-              onClick={() => { if (spans) setPeriod({ end: '' }, false); setSpans(!spans); }}
-              className="min-h-11 text-xs text-gray-500 underline-offset-2 hover:text-gray-800 hover:underline disabled:opacity-50 sm:min-h-0">
-              {spans ? `Just one ${unit}` : `+ Spans several ${unit}s`}
-            </button>
-          )}
-        </>
-      )}
+      <TripPeriodFields v={v} spans={spans} busy={busy} noDate={noDate} onPeriod={setPeriod} onSpans={setSpans} />
 
       <fieldset className="min-w-0">
         <legend className={LABEL}>Places</legend>
@@ -350,32 +216,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
             ))}
           </ul>
         ) : null}
-        <div role="group" aria-label="What to add" className="mt-2 flex flex-wrap gap-2">
-          {(['place', 'city'] as const).map((w) => (
-            <button key={w} type="button" data-place-what={w} aria-pressed={what === w} disabled={busy}
-              onClick={() => { setWhat(w); setPlaceError(null); }}
-              className={`${TOGGLE} ${what === w ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-              {ADD_WHAT_LABEL[w]}
-            </button>
-          ))}
-        </div>
-        {what === 'place' ? (
-          <>
-            <div className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
-              <PlacePlanPlace mode={mode} kind={kind} code={code} name={typedName} busy={busy}
-                onMode={switchMode} onKind={setKind} onCode={setCode} onName={setTypedName} />
-            </div>
-            <button type="button" data-item-add-place="" disabled={busy || code === ''} onClick={addPlace}
-              className="mt-2 min-h-11 rounded-lg border border-gray-200 px-3 text-sm text-gray-600 hover:border-gray-300 hover:text-gray-800 disabled:opacity-50 sm:min-h-0 sm:py-1.5">
-              Add place
-            </button>
-          </>
-        ) : (
-          <div className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
-            <CityPlacePicker busy={busy} onAdd={addCity} />
-          </div>
-        )}
-        {placeError ? <p className="mt-1 text-sm text-red-500">{placeError}</p> : null}
+        <TripPlaceAdder busy={busy} onAddPlace={addPlace} onAddCity={addCity} />
       </fieldset>
 
       <fieldset className="min-w-0">

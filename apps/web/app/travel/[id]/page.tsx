@@ -5,7 +5,8 @@ export const dynamic = 'force-dynamic';
 // charged, the charges, "Suggested" and "Add charges" — read by the same store functions for the same viewer, so the page
 // and `GET /api/v1/trips/[id]`, its candidates and its suggestions agree row for row. The head adds what a travel item is
 // besides money: its places and who went, editable with the dates (including "No date"), "We already went", and the
-// "Did you go?" answers of a pending item.
+// "Did you go?" answers of a pending item. TR1w: every value is edited in place, field by field (no Edit mode); an item with
+// no budget is offered "Set budget" (`TripBudgetSet`) inside the Expenses part, outside the figures strip.
 //
 // THE ID. `TripIdSchema` refuses anything that is not a positive decimal id, and an unknown id has no detail: both are
 // `notFound()`, 404. `/travel/miles` is a static segment and wins over this dynamic one.
@@ -46,6 +47,7 @@ import TripCharges from '@/components/TripCharges';
 import TripSuggestions from '@/components/TripSuggestions';
 import TripCandidates from '@/components/TripCandidates';
 import TripExpenses from '@/components/TripExpenses';
+import { TripBudgetSet } from '@/components/TripBudgetEdit';
 
 /** The one fixed failed-load line: the error's class and Postgres code only. */
 function logFailure(message: string, err: unknown): void {
@@ -83,6 +85,7 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
       ) : null}
       <TripExpenses startOpen={showsMoney({ budget: trip.budget, lineCount: trip.lines.length, chargeCount: trip.chargeCount })}
         suggestionCount={near.value.windowFrom === null ? 0 : near.value.total}>
+        <TripBudgetSet tripId={trip.id} budget={trip.budget} />
         <TripFigures trip={trip} />
         <TripLines trip={trip} />
         <TripCharges trip={trip} />

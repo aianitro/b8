@@ -66,8 +66,14 @@ const NO_DATES: TripDetail = {
   estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
-/** SHA-256 of `NO_DATES` rendered by `TripItemHeader` at HEAD b87a73c, before any TR1u edit (T6). */
-const T6_SHA = '28a675ffc4c883840aefa43b019089ddf5714d71fee1f46f03eaca04b96e5d7f';
+/**
+ * SHA-256 of `NO_DATES` rendered by `TripItemHeader`. Measured at HEAD b87a73c before any TR1u edit (T6); re-pinned ONCE by
+ * TR1w (plan/tasks/TR1w-trip-inline-edit/SPEC.md, "Must change"), whose inline controls (the name, dates and note buttons,
+ * the member chips, the icon-only place controls, "+ Add place", the More menu) necessarily change the head's markup. The
+ * TR1U-U1 tests after this one, TR1U-U2's lines and TR1U-U3's byte-equal date span are unchanged, so the visible text and
+ * spans of an item with no dates are proven the same.
+ */
+const T6_SHA = '30737f2ba238f07ba7c8ccb4109c36c109e8207ea7a738c12d5116367e7c63a2';
 
 /** The same item with dates: a later-sorting place on an earlier day, an undated place between dated ones, ties, a city first. */
 const DATED: TripDetail = {
