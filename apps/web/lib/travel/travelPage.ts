@@ -271,7 +271,8 @@ export interface TravelListView {
 
 /**
  * The list view of a year (owner 2026-12-28). The current year and All years draw the switch: Upcoming (only when one
- * of `items` is on it, owner 2026-12-30), Ongoing (only when one of `items` is ongoing), Past and All; asked for Ongoing with nothing ongoing, the list is Upcoming. Any other
+ * of `items` is on it, owner 2026-12-30), Ongoing (only when one of `items` is ongoing), Past (only when one is on it)
+ * and All, and no switch at all when only one tab would stand beside All (owner 2026-12-31); asked for Ongoing with nothing ongoing, the list is Upcoming. Any other
  * year draws no switch and lists everything in it (`all`): a past year is all past, a future one all upcoming. `items`
  * are the year's items after the `who` focus; `today` is CURRENT_DATE, so the current year is read from it, not a clock.
  */
@@ -281,8 +282,13 @@ export function listViewFor<T extends OngoingKey>(asked: TravelTab, year: number
   // Upcoming only when something is on it (owner 2026-12-30); an ongoing item is an Upcoming one, so no Upcoming means
   // no Ongoing either, and a URL asking for either opens Past.
   const upcoming = items.some((t) => t.tab === 'upcoming');
-  const tabs: TravelTab[] = [...(upcoming ? ['upcoming' as const] : []), ...(ongoing ? ['ongoing' as const] : []), 'past', 'all'];
+  // Past likewise only when something is on it (owner 2026-12-31), and a switch left with one list tab beside All
+  // ("Past | All", "Upcoming | All") shows the same rows twice, so it is not drawn and the list is All.
+  const past = items.some((t) => t.tab === 'past');
+  const tabs: TravelTab[] = [...(upcoming ? ['upcoming' as const] : []), ...(ongoing ? ['ongoing' as const] : []), ...(past ? ['past' as const] : []), 'all'];
+  if (tabs.length <= 2) return { tab: 'all', tabs: null };
   if (!upcoming && (asked === 'upcoming' || asked === 'ongoing')) return { tab: 'past', tabs };
+  if (!past && asked === 'past') return { tab: 'upcoming', tabs };
   return { tab: asked === 'ongoing' && !ongoing ? 'upcoming' : asked, tabs };
 }
 
