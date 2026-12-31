@@ -1614,10 +1614,12 @@ describe('RT11-U2 one figure in three places', () => {
       }
     }
     expect(carrying).toBeGreaterThan(100);
-    // The track is an Area of `ssa` over the very points the tooltip reads.
-    const track = /function SsaTrack[\s\S]*?\n}\n/.exec(strip(read(CHART)))?.[0] ?? '';
-    expect(track).toMatch(/<AreaChart data=\{points\}/);
-    expect(track).toMatch(/dataKey="ssa"/);
+    // The SSA band (owner 2026-12-31, supersedes the track) is the bottom Area of the stack, plotting `ssa` of the same points.
+    const src = strip(read(CHART));
+    expect(src).toMatch(/ssaBand: p\.ssa \?\? 0/);
+    expect(src).toMatch(/dataKey="ssaBand" stackId="split"/);
+    expect(src.indexOf('dataKey="ssaBand"')).toBeLessThan(src.indexOf('dataKey="k401"'));
+    expect(src).not.toContain('function SsaTrack');
   });
   it('RT11-U2 NEGATIVE: the covered part (A2: 1,200,000) and 12 × b × f(n) (A6) are not the figure', () => {
     for (const p of VA2().points.slice(0, -1)) expect(ssaCents(p), p.label).not.toBe(1_200_000);
@@ -1771,16 +1773,14 @@ describe('RT11-U10 the window figures (RT11a: the tooltip sentence is gone)', ()
   });
 });
 
-describe('RT11-U11 the SSA track', () => {
-  it('RT11-U11 the label shows the first carrying point\'s monthly figure; no figure at E; drawn only when a point carries one', () => {
-    for (const [v, monthly] of [[VA3(300_000), 300_000], [VPARTIAL(), 300_000], [VA6(), ssaMonthlyCents(VA6().points[0])!]] as const) {
-      const first = v.points.find((p) => p.ssa !== undefined)!;
-      expect(ssaMonthlyCents(first)).toBe(monthly);
+describe('RT11-U11 the SSA band (owner 2026-12-31, supersedes the track)', () => {
+  it('RT11-U11 the legend names the yearly SSA band only when a point carries a benefit; no figure at E; no track', () => {
+    for (const v of [VA3(300_000), VPARTIAL(), VA6()]) {
       const h = chartHtml(v);
-      expect(h).toContain('data-ssa-track');
-      expect(h).toContain(`Social Security</span> · ${formatCents(monthly)}/mo`);
+      expect(h).toContain('Social Security (yearly)');
+      expect(h).not.toContain('data-ssa-track');
+      expect(h).not.toContain('/mo');
     }
-    expect(chartHtml(VPARTIAL())).not.toContain(`${formatCents(150_000)}/mo`);
     expect(VA2().points.at(-1)!.ssa).toBeUndefined();
     const notInForce = [
       view11(withClaim(ELEVEN, 62, { 62: 0 }), null, 1_000_000),
@@ -1790,18 +1790,18 @@ describe('RT11-U11 the SSA track', () => {
     ];
     for (const v of notInForce) {
       expect(v.points.every((p) => p.ssa === undefined && p.ssaMonths === undefined)).toBe(true);
-      expect(chartHtml(v)).not.toContain('data-ssa-track');
+      expect(chartHtml(v)).not.toContain('Social Security (yearly)');
     }
   });
 });
 
 describe('RT11-U12 the chart source', () => {
-  it('RT11-U12 three ReferenceLines, 260 and 32 px, no fetch, the words, no new colour, no superseded phrase in the comments', () => {
+  it('RT11-U12 three ReferenceLines, 260 px and no 32 px track, no fetch, the words, no new colour, no superseded phrase in the comments', () => {
     const raw = read(CHART);
     const src = strip(raw);
     expect(src.match(/<ReferenceLine\b/g)).toHaveLength(3);
     expect(src).toContain('<ResponsiveContainer width="100%" height={260}>');
-    expect(src).toContain('<ResponsiveContainer width="100%" height={32}>');
+    expect(src).not.toContain('<ResponsiveContainer width="100%" height={32}>');
     expect(src).not.toContain('fetch(');
     for (const w of ['Social Security', 'Uncovered', 'Other investments', '401k', 'Total']) expect(src).toContain(w);
     for (const w of ['a year (', 'over the next', 'Social Security:']) expect(src).not.toContain(w);
@@ -1840,7 +1840,7 @@ describe('RT11-U13 width discipline', () => {
 });
 
 describe('RT11-U14 a missing monthly figure is never shown as zero (REVIEW-1 N4)', () => {
-  it('RT11-U14 with no monthly figure the tooltip shows no zero and the track label drops its "/mo" part', () => {
+  it('RT11-U14 with no monthly figure the tooltip shows no zero; the chart never prints a "/mo" figure', () => {
     const base = VA2().points[0];
     // A window count below 1 has no monthly figure (`ssaMonthlyCents` is null); the sentence still states the window sum.
     const odd: RetirementChartPoint = { ...base, ssaMonths: 0 };
@@ -1849,14 +1849,12 @@ describe('RT11-U14 a missing monthly figure is never shown as zero (REVIEW-1 N4)
     expect(h).not.toContain('Social Security:');
     expect(h).not.toContain('a month');
     expect(h).not.toContain(formatCents(0));
-    // The track label of a first point with no window count names the benefit alone.
+    // The SSA band (supersedes the track) is named in the legend with or without a window count, never with a "/mo" figure.
     const v = VA2();
     const noCount = { ...v, points: v.points.map((p) => ({ ...p, ssaMonths: undefined })) };
-    const c = chartHtml(noCount);
-    expect(c).toContain('data-ssa-track');
-    expect(c).not.toContain('/mo');
-    expect(c).not.toContain(`${formatCents(0)}/mo`);
-    // With the figure present the track label is back (negative control).
-    expect(chartHtml(v)).toContain(`Social Security</span> · ${formatCents(150_000)}/mo`);
+    for (const c of [chartHtml(noCount), chartHtml(v)]) {
+      expect(c).toContain('Social Security (yearly)');
+      expect(c).not.toContain('/mo');
+    }
   });
 });

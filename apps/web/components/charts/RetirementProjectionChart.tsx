@@ -62,13 +62,17 @@
 // month window and "over the next N months" otherwise, with the window's average month beside it (`ssaMonthlyCents`).
 // RT11a (owner 2026-12-31): the tooltip no longer carries the sentence nor the Source "next N months" note; the Source
 // line and the track still show the figure.
+// SSA BAND (owner 2026-12-31, supersedes the SSA track): the yearly Social Security benefit (the point's `ssa`, never
+// cumulative) is the BOTTOM band of the same stack, in orange, with the 401k and other-investment bands stacked on top of
+// it, so the top edge is balances plus that year's benefit. A thin band is fine: it is drawn even when small. Points before
+// the claim carry no `ssa` and stack as 0. Today's dot sits on the top of the stack.
 // "Claims SSA" and "Runs out" are drawn from one small list, each with its own fixed position, row and label, so the
 // source keeps the three ReferenceLine elements RT1-U1 pins (that test, frozen since RT2, counts the elements written in
 // this file).
 
-import { Area, AreaChart, CartesianGrid, ComposedChart, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { LANDSCAPE_HEX } from '@/lib/chartColors';
-import { ssaMonthlyCents, type RetirementChartGap, type RetirementChartMarker, type RetirementChartPoint, type RetirementChartSplit } from '@/lib/retirementView';
+import { Area, CartesianGrid, ComposedChart, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { CASHFLOW_HEX, LANDSCAPE_HEX } from '@/lib/chartColors';
+import { type RetirementChartGap, type RetirementChartMarker, type RetirementChartPoint, type RetirementChartSplit } from '@/lib/retirementView';
 
 const fmt = (v: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(v);
 
@@ -78,8 +82,7 @@ const axisMoney = (v: number) => (Math.abs(v) >= 1_000_000 ? `$${(v / 1_000_000)
 const MARKER = '#94a3b8'; // slate-400
 /** RT9: how far above the bottom row the "Claims SSA" label sits, in px (negative is up), so it never shares a row. */
 const CLAIMS_ROW_DY = -20;
-const SSA = LANDSCAPE_HEX.operational; // blue-500: the Social Security track under the chart
-/** The main chart's left axis width and right margin, shared with the SSA track so their ages line up. */
+const SSA = CASHFLOW_HEX.out; // orange-500: the Social Security band at the bottom of the stack
 const Y_AXIS_W = 56;
 const RIGHT_M = 16;
 const OTHER = '#14b8a6'; // teal-500: other investments, beside the 401k's capital violet
@@ -113,13 +116,16 @@ export default function RetirementProjectionChart({
     claims && { age: claims.age, value: 'Claims SSA', position: 'insideBottomLeft' as const, dy: CLAIMS_ROW_DY },
     runsOut && { age: runsOut.age, value: 'Runs out', position: 'insideTopRight' as const, dy: 0 },
   ].filter((m) => m !== undefined);
-  const hasSsa = points.some((p) => p.ssa !== undefined);
+  const hasSsa = points.some((p) => (p.ssa ?? 0) > 0);
+  // A stack needs a number at every point: a point with no benefit stacks its SSA band as 0.
+  const data = hasSsa ? points.map((p) => ({ ...p, ssaBand: p.ssa ?? 0 })) : points;
+  const stack = hasSsa ? 'split' : undefined;
   const labelOf = (age: unknown) => points.find((p) => p.age === Number(age))?.label ?? `Age ${String(age)}`;
 
   return (
     <div>
     <ResponsiveContainer width="100%" height={260}>
-      <ComposedChart data={points} margin={{ top: 24, right: RIGHT_M, left: 0, bottom: 0 }}>
+      <ComposedChart data={data} margin={{ top: 24, right: RIGHT_M, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
         <XAxis
           dataKey="age" type="number" domain={domain} ticks={ticks} allowDecimals={false}
@@ -138,9 +144,15 @@ export default function RetirementProjectionChart({
             label={gap.label ? { value: 'Uncovered', position: 'insideTopLeft', fontSize: 12, fill: UNCOVERED_TEXT } : undefined}
           />
         )}
+        {hasSsa && (
+          <Area
+            dataKey="ssaBand" stackId="split" type="monotone" stroke={SSA} strokeWidth={1.5}
+            fill={SSA} fillOpacity={0.35} dot={false} activeDot={false} isAnimationActive={false}
+          />
+        )}
         {split === null ? (
           <Area
-            dataKey="value" type="monotone" stroke={LANDSCAPE_HEX.capital} strokeWidth={2.5}
+            dataKey="value" stackId={stack} type="monotone" stroke={LANDSCAPE_HEX.capital} strokeWidth={2.5}
             fill={LANDSCAPE_HEX.capital} fillOpacity={0.1} dot={points.length === 1 ? { r: 4 } : false} isAnimationActive={false}
           />
         ) : (
@@ -164,14 +176,18 @@ export default function RetirementProjectionChart({
         {insideMarkers.map((m) => (
           <ReferenceLine key={m.value} x={m.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: m.value, position: m.position, dy: m.dy, fontSize: 12, fill: '#64748b' }} />
         ))}
-        {today && <ReferenceDot x={today.age} y={today.value} r={5} fill={split === null ? LANDSCAPE_HEX.capital : OTHER} stroke="#fff" strokeWidth={2} />}
+        {today && <ReferenceDot x={today.age} y={today.value + (hasSsa ? today.ssa ?? 0 : 0)} r={5} fill={split === null ? LANDSCAPE_HEX.capital : OTHER} stroke="#fff" strokeWidth={2} />}
       </ComposedChart>
     </ResponsiveContainer>
-    {hasSsa ? <SsaTrack points={points} domain={domain} /> : null}
-    {split !== null ? (
+    {split !== null || hasSsa ? (
       <div data-split-legend className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-slate-500">
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: LANDSCAPE_HEX.capital }} />401k</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: OTHER }} />Other investments</span>
+        {split !== null ? (
+          <>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: LANDSCAPE_HEX.capital }} />401k</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: OTHER }} />Other investments</span>
+          </>
+        ) : null}
+        {hasSsa ? <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: SSA }} />Social Security (yearly)</span> : null}
       </div>
     ) : null}
     </div>
@@ -214,46 +230,6 @@ export function RetirementTipBody({ point, heading }: { point: RetirementChartPo
           ))}
         </>
       )}
-    </div>
-  );
-}
-
-/**
- * The Social Security track: a 32 px strip under the chart, on the same age axis, whose soft area plots each point's `ssa`
- * (RT11: the window's full benefit, so a partial first or last window is lower). One label on its own row above names it
- * and the first carrying point's monthly figure; it starts at that point, or ends there when it falls in the right half of
- * the axis, so it never runs off the edge.
- */
-function SsaTrack({ points, domain }: { points: RetirementChartPoint[]; domain: [number, number] }) {
-  const first = points.find((p) => p.ssa !== undefined);
-  if (!first || first.ssa === undefined || !(first.ssa > 0)) return null;
-  const monthly = ssaMonthlyCents(first);
-  const span = domain[1] - domain[0];
-  const frac = span > 0 ? Math.min(1, Math.max(0, (first.age - domain[0]) / span)) : 0;
-  const plot = `(100% - ${Y_AXIS_W + RIGHT_M}px)`;
-  const at = frac <= 0.5
-    ? { left: `calc(${Y_AXIS_W}px + ${plot} * ${frac})` }
-    : { right: `calc(${RIGHT_M}px + ${plot} * ${1 - frac})` };
-  const top = Math.max(0, ...points.map((p) => p.ssa ?? 0));
-  return (
-    <div data-ssa-track className="relative mt-1">
-      <p className="relative h-4 whitespace-nowrap text-xs leading-4 text-slate-500">
-        <span className="absolute" style={at}>
-          <span className="font-medium" style={{ color: SSA }}>Social Security</span>
-          {monthly === null ? null : <> · {fmt(monthly / 100)}/mo</>}
-        </span>
-      </p>
-      <ResponsiveContainer width="100%" height={32}>
-        <AreaChart data={points} margin={{ top: 4, right: RIGHT_M, left: 0, bottom: 0 }}>
-          <XAxis dataKey="age" type="number" domain={domain} hide />
-          <YAxis domain={[0, top]} width={Y_AXIS_W} tick={false} axisLine={false} tickLine={false} />
-          <Area
-            dataKey="ssa" type="monotone" stroke={SSA} strokeWidth={1.5} fill={SSA} fillOpacity={0.12}
-            connectNulls={false} dot={false} activeDot={false} isAnimationActive={false}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-      <div className="pointer-events-none absolute bottom-0 h-px bg-slate-200" style={{ left: Y_AXIS_W, right: RIGHT_M }} />
     </div>
   );
 }
