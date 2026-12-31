@@ -143,7 +143,7 @@ describe('PL6-U7: an item page lists Antarctica among the territories', () => {
     const order = ['Chile', 'Yosemite', 'Antarctica', 'Falkland'].map((n) => text.indexOf(n));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(html).toContain(`${AQ_FLAG}</span>Antarctica`);
+    expect(html).toContain(`${AQ_FLAG}</span><span class="min-w-0 break-words">Antarctica</span>`);
   });
 });
 

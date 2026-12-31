@@ -25,6 +25,9 @@ export function wedge(i: number, k: number, cx: number, cy: number, r: number): 
   return `M${cx} ${cy}L${at(i)}A${r} ${r} 0 ${k < 2 ? 1 : 0} 1 ${at(i + 1)}Z`;
 }
 
+/** The park fir tree in a 24x33 viewBox, shared by the map pins and the trip page's places list. */
+export const PIN_TREE_PATH = 'M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z';
+
 // The tree's crown in its 24x33 viewBox: tip at y 1, widest at y 25, trunk below to 31 (PIN_TREE_PATH).
 const CROWN_TOP = 1;
 const CROWN_BASE = 25;

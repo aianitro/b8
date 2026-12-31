@@ -113,7 +113,7 @@ import type { TravelMapFact } from '@b8/contracts/travel';
 import { pinnedVisits, travelHollowPins, travelPinTips } from '@/lib/travel/travelMap';
 import type { TravelMapCityFact } from '@b8/contracts/travel';
 import { cityPinTips, layoutCityPins } from '@/lib/places/cityPins';
-import { glyphSlices, type GlyphPart } from '@/lib/places/pinGlyph';
+import { glyphSlices, PIN_TREE_PATH, type GlyphPart } from '@/lib/places/pinGlyph';
 import { outlineTips } from '@/lib/places/outlineTips';
 
 // ONE GLYPH PER PLACE (owner 2026-12-29: the map was crowded with a teardrop per member per place). A place's row
@@ -126,7 +126,6 @@ const DOT_PX = 12;
 const TREE_H = 17;
 const DOT_PATH = 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z';
 const DOT_PLAN_PATH = 'M12 4.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z';
-const PIN_TREE_PATH = 'M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z';
 /** One row is one glyph wide, whatever the number of members, for the edge clamp. */
 const ONE_GLYPH = [0] as const;
 

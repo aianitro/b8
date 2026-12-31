@@ -16,7 +16,9 @@ import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
-import { CITY_UNRESOLVED_TEXT, cityText } from '@/lib/travel/travelPage';
+import { CITY_UNRESOLVED_TEXT, cityFlag } from '@/lib/travel/travelPage';
+import { cityLabel } from '@b8/contracts/travelCities';
+import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import type { TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
 import { NO_MEMBER_NOTE } from '@/lib/travel/travelPage';
@@ -89,13 +91,22 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
             <div className="min-w-0">
               <h2 className="text-xs font-medium text-gray-400">Places</h2>
               {trip.places.length === 0 && trip.cities.length === 0 ? <p className="mt-1 text-sm text-gray-400">No places yet.</p> : (
-                <ul data-item-places="" className="mt-1 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-sm text-gray-700">
-                  {trip.places.map((p) => <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="min-w-0 break-words">{placeFlag(p) !== null ? <span aria-hidden="true" className="mr-1">{placeFlag(p)}</span> : null}{travelPlaceLabel(p) ?? p.code}</li>)}
+                <ul data-item-places="" className="mt-1 min-w-0 space-y-1 text-sm text-gray-700">
+                  {/* One place per line: a fixed icon column (flag, or a fir tree for a national park), then the label. */}
+                  {trip.places.map((p) => (
+                    <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} data-item-place={p.kind} className="flex min-w-0 items-start gap-2">
+                      <PlaceIcon flag={placeFlag(p)} park={p.kind === 'park'} />
+                      <span className="min-w-0 break-words">{travelPlaceLabel(p) ?? p.code}</span>
+                    </li>
+                  ))}
                   {/* PL4: the cities after the places, flag and label; an unresolved one says it has no pin of its own. */}
                   {trip.cities.map((c) => (
-                    <li key={`city-${c.parentKind}-${c.code}-${c.name}`} data-item-city={c.source} className="min-w-0 break-words">
-                      {cityText(c)}
-                      {c.source === 'unresolved' ? <span data-city-unresolved="" className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
+                    <li key={`city-${c.parentKind}-${c.code}-${c.name}`} data-item-city={c.source} className="flex min-w-0 items-start gap-2">
+                      <PlaceIcon flag={cityFlag(c)} park={false} />
+                      <span className="min-w-0 break-words">
+                        {cityLabel(c) ?? c.name}
+                        {c.source === 'unresolved' ? <span data-city-unresolved="" className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -121,5 +132,16 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
       )}
       {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
     </div>
+  );
+}
+
+/** The icon column of a places line: the flag, a green fir tree for a national park, or an empty slot so labels align. */
+function PlaceIcon({ flag, park }: { flag: string | null; park: boolean }) {
+  return (
+    <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
+      {park
+        ? <svg data-park-tree="" width={11} height={15} viewBox="0 0 24 33" className="text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>
+        : flag}
+    </span>
   );
 }

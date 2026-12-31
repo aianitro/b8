@@ -232,7 +232,7 @@ describe('PL5-U11: the item page lists territories after parks', () => {
     const order = ['France', 'Mississippi', 'Yosemite', 'Montserrat', 'French Polynesia'].map((n) => text.indexOf(n));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(html).toContain(`${flagOf('PF')}</span>French Polynesia`);
+    expect(html).toContain(`${flagOf('PF')}</span><span class="min-w-0 break-words">French Polynesia</span>`);
   });
 });
 
