@@ -20,13 +20,18 @@
 // The page only draws this list when the list LOADED; a failed load is its own red sentence, never "nothing in 2031".
 //
 // The money block is hidden until the page's budgets icon is on (owner 2026-12-31, `TravelMoneyScope`).
+//
+// DATE ORDER (owner 2026-12-31). The dated rows are served in the tab's order; each also carries its place in the
+// flipped order (`flippedRanks`) as a CSS `order`, applied only while the page's date-order icon is on. The list is a
+// flex column with `gap` (not `space-y`, whose margins follow source order). The "Date unknown" group has no date and
+// never moves.
 
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
 import type { TripSummary } from '@b8/contracts/trips';
-import { cityText, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
+import { cityText, comparePastItems, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
 import type { TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
@@ -53,10 +58,30 @@ export function placesLine(t: Pick<TripSummary, 'places'> & { cities?: readonly 
   return out.join(', ');
 }
 
-function Row({ t, members }: { t: TripSummary; members: ReadonlyMap<number, ListMember> }) {
+/**
+ * Whether a tab's dated rows count as served newest first: Past does, and so does All (its Upcoming rows lead, then Past
+ * newest first), so its icon offers "oldest first". Upcoming and Ongoing open with the soonest.
+ */
+export function servedNewestFirst(tab: TravelTab): boolean {
+  return tab === 'past' || tab === 'all';
+}
+
+/**
+ * Each dated row's position in the flipped order, by id: oldest first (by start, end, id) for Past and All, newest first
+ * for Upcoming and Ongoing. All's flipped order is one chronology across its Upcoming and Past rows.
+ */
+export function flippedRanks(tab: TravelTab, dated: readonly TripSummary[]): Map<number, number> {
+  const sorted = [...dated].sort(comparePastItems);
+  if (servedNewestFirst(tab)) sorted.reverse();
+  return new Map(sorted.map((t, i) => [t.id, i]));
+}
+
+function Row({ t, members, flipRank }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number }) {
   const places = placesLine(t);
   return (
-    <li data-trip-id={t.id} data-pending={t.needsConfirm ? 'true' : undefined} className="min-w-0 rounded-xl border border-gray-200 p-4 hover:bg-gray-50">
+    <li data-trip-id={t.id} data-pending={t.needsConfirm ? 'true' : undefined}
+      style={flipRank === undefined ? undefined : ({ '--flip': flipRank } as React.CSSProperties)}
+      className={`min-w-0 rounded-xl border border-gray-200 p-4 hover:bg-gray-50${flipRank === undefined ? '' : ' group-data-[sort=flipped]/sort:[order:var(--flip)]'}`}>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <Link href={`/travel/${t.id}`} data-item-link={t.id} className="min-w-0 break-words font-medium text-gray-900 hover:text-blue-600">{t.name}</Link>
         <span className="min-w-0 break-words text-sm text-gray-500">
@@ -94,6 +119,7 @@ export default function TripItemsList({ groups, tab, members, year = null }: {
   year?: number | null;
 }) {
   const byId = new Map(members.map((m) => [m.id, m]));
+  const flips = flippedRanks(tab, groups.dated);
   if (groups.dated.length === 0 && groups.undated.length === 0) {
     if (year !== null) return <p className="text-sm text-gray-400">{yearEmptySentence(tab, year)}</p>;
     return <p className="text-sm text-gray-400">{tab === 'upcoming' ? 'Nothing upcoming. Add a trip to start planning.' : tab === 'past' ? 'Nothing in the past yet.' : 'Nothing yet. Add a trip to start planning.'}</p>;
@@ -101,8 +127,8 @@ export default function TripItemsList({ groups, tab, members, year = null }: {
   return (
     <div data-items={tab}>
       {groups.dated.length > 0 ? (
-        <ul className="space-y-3">
-          {groups.dated.map((t) => <Row key={t.id} t={t} members={byId} />)}
+        <ul className="flex flex-col gap-3">
+          {groups.dated.map((t) => <Row key={t.id} t={t} members={byId} flipRank={flips.get(t.id)} />)}
         </ul>
       ) : null}
       {groups.undated.length > 0 ? (

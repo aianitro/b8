@@ -61,7 +61,7 @@ import { cookies } from 'next/headers';
 import { MAP_PREF_COOKIE, mapPref } from '@/lib/places/mapPref';
 import TripsTabs from '@/components/TripsTabs';
 import TripRollup from '@/components/TripRollup';
-import TripItemsList from '@/components/TripItemsList';
+import TripItemsList, { servedNewestFirst } from '@/components/TripItemsList';
 import TripItemAddControl from '@/components/TripItemAddControl';
 import { TravelMoneyScope } from '@/components/TravelMoneyToggle';
 import FareHomeAirports, { FareWatchButton } from '@/components/FareHomeAirports';
@@ -107,6 +107,7 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   // The switch per year (owner 2026-12-28): drawn for the current year and All years, with Ongoing only when something
   // is under way; any other year has no switch and lists all of it. `view.tab` stays in every link so the tab comes back.
   const listView = listViewFor(view.tab, view.year, forYear ?? [], today);
+  const listGroups = forYear === null ? null : groupForTab(listView.tab, itemsForTab(listView.tab, forYear, today));
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
       {/* The header, laid out as /transactions' (owner 2026-12-27): the title on the left, and on its line, in the
@@ -135,14 +136,15 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
         </>
       )}
       <TravelMoneyScope>
-      <TripItemAddControl members={listMembers} today={today} moneyToggle={forYear !== null && forYear.some(showsMoney)}>
+      <TripItemAddControl members={listMembers} today={today} moneyToggle={forYear !== null && forYear.some(showsMoney)}
+        sortToggle={listGroups !== null && listGroups.dated.length >= 2 ? { newestFirst: servedNewestFirst(listView.tab) } : null}>
         <TripsTabs tab={listView.tabs === null ? view.tab : listView.tab} tabs={listView.tabs} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />
       </TripItemAddControl>
       {roll !== null ? <TripRollup r={roll} tab={view.tab} map={view.map} who={who} /> : null}
       {forYear === null ? (
         <p data-list-error="" className="mb-4 text-red-500 text-sm">The list could not be loaded. Reload the page to try again.</p>
       ) : (
-        <TripItemsList groups={groupForTab(listView.tab, itemsForTab(listView.tab, forYear, today))} tab={listView.tab} members={listMembers} year={view.year} />
+        <TripItemsList groups={listGroups ?? groupForTab(listView.tab, [])} tab={listView.tab} members={listMembers} year={view.year} />
       )}
       </TravelMoneyScope>
     </div>
