@@ -21,14 +21,46 @@
 // the default, never kept.
 //
 // Every field is `text-base sm:text-sm`: 16 px on a phone so iOS does not zoom into the field on focus.
+//
+// RT9: TWO TABS BELOW THE SPEND (plan/tasks/RT9-retirement-ssa-benefits). "Accounts" holds the linked-account list exactly
+// as before; "SSA benefits" holds a "Claim at" age and nine monthly amounts, one per claim age 62 to 70, typed by hand in
+// today's dollars. Both panels stay MOUNTED (the inactive one is only `hidden`), so a value typed on one tab survives a
+// switch to the other, and the one Save sends both. The tabs follow the WAI-ARIA tabs pattern: one tab stop (roving
+// tabIndex), ArrowLeft and ArrowRight wrap, Home and End jump, and moving also selects, because the panels are cheap and
+// already rendered. The error line sits OUTSIDE both panels so a refusal is visible on either tab; a refused amount
+// switches to the SSA tab so the field it names is on screen. A blank amount is sent as `null` and never as 0, and the
+// parse (`parseSsaForm` in lib/retirementView.ts) holds each amount to the MONTHLY bound on its own, because the shared
+// dollars parser's ceiling is the yearly spend's. A chosen claim age whose amount is blank is allowed (the household may
+// pick the age first); a hint says no benefit is used until that amount is typed.
 
-import { useId, useState, useTransition } from 'react';
+import { useId, useRef, useState, useTransition, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { dollarsToCents, percentToBasisPoints, type RetirementAccountChoice, type RetirementSettings } from '@b8/contracts/retirement';
-import { RETIREMENT_MONTH_NAMES, retirementDrawdownFormValues, retirementFormValues } from '@/lib/retirementView';
+import {
+  RETIREMENT_SSA_AGES,
+  dollarsToCents,
+  percentToBasisPoints,
+  type RetirementAccountChoice,
+  type RetirementSettings,
+} from '@b8/contracts/retirement';
+import {
+  RETIREMENT_MONTH_NAMES,
+  parseSsaForm,
+  retirementDrawdownFormValues,
+  retirementFormValues,
+  retirementSsaFormValues,
+  ssaBlankHint,
+  type SsaBenefitKey,
+} from '@/lib/retirementView';
 
 const FIELD = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-200 px-3 text-slate-900 text-base sm:text-sm sm:min-h-0 sm:py-1.5';
 const LABEL = 'grid min-w-0 gap-1 text-xs text-slate-500';
+
+/** RT9: the two tabs, in their on-screen order. */
+const TABS = [
+  { id: 'accounts', label: 'Accounts' },
+  { id: 'ssa', label: 'SSA benefits' },
+] as const;
+type TabId = (typeof TABS)[number]['id'];
 
 /** A whole number typed into a field, or NaN (the server's schema refuses NaN as not an integer). */
 const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN);
@@ -46,12 +78,41 @@ export default function RetirementSettingsForm({
   const initial = { ...retirementFormValues(settings), ...retirementDrawdownFormValues(settings) };
   const [values, setValues] = useState(initial);
   const spendHint = useId();
+  const ids = useId();
+  const [ssa, setSsa] = useState(() => retirementSsaFormValues(settings));
+  const [tab, setTab] = useState<TabId>('accounts');
+  const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({ accounts: null, ssa: null });
+  const tabId = (t: TabId) => `${ids}-tab-${t}`;
+  const panelId = (t: TabId) => `${ids}-panel-${t}`;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, startRefresh] = useTransition();
   const busy = saving || refreshing;
   const offered = new Set(accounts.map((a) => a.id));
   const set = (key: keyof typeof values) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
+
+  function setBenefit(key: SsaBenefitKey, text: string) {
+    setSsa((v) => ({ ...v, ssaBenefits: { ...v.ssaBenefits, [key]: text } }));
+  }
+
+  /** Selects a tab and moves focus to it (the roving tab stop follows the selection). */
+  function selectTab(t: TabId) {
+    setTab(t);
+    tabRefs.current[t]?.focus();
+  }
+
+  function onTabKey(e: KeyboardEvent<HTMLDivElement>) {
+    const i = TABS.findIndex((t) => t.id === tab);
+    const next =
+      e.key === 'ArrowRight' ? (i + 1) % TABS.length
+        : e.key === 'ArrowLeft' ? (i - 1 + TABS.length) % TABS.length
+          : e.key === 'Home' ? 0
+            : e.key === 'End' ? TABS.length - 1
+              : null;
+    if (next === null) return;
+    e.preventDefault();
+    selectTab(TABS[next].id);
+  }
 
   function toggle(id: string, on: boolean) {
     setValues((v) => ({ ...v, accountIds: on ? [...v.accountIds, id] : v.accountIds.filter((x) => x !== id) }));
@@ -82,6 +143,12 @@ export default function RetirementSettingsForm({
       setError('Type the yearly spend in dollars as digits with at most two decimals and no dollar sign or commas, or leave it blank.');
       return;
     }
+    const ssaParsed = parseSsaForm(ssa);
+    if (!ssaParsed.ok) {
+      setTab('ssa');
+      setError(ssaParsed.message);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -96,6 +163,8 @@ export default function RetirementSettingsForm({
           growthBp: rate.bp,
           annualSpendCents: spend,
           inflationBp: inflation.bp,
+          ssaClaimAge: ssaParsed.ssaClaimAge,
+          ssaBenefits: ssaParsed.ssaBenefits,
           accountIds: values.accountIds.filter((id) => offered.has(id)),
         }),
       });
@@ -148,21 +217,64 @@ export default function RetirementSettingsForm({
         </label>
       </div>
 
-      <fieldset className="grid gap-2">
-        <legend className="mb-1 text-xs text-slate-500">Investment accounts to project</legend>
-        {accounts.length === 0 ? (
-          <p className="text-sm text-slate-500">No investment account is on the Accounts page yet.</p>
-        ) : (
-          accounts.map((a) => (
-            <label key={a.id} className="flex min-h-11 items-center gap-2 text-sm text-slate-700 sm:min-h-0">
-              <input type="checkbox" checked={values.accountIds.includes(a.id)} onChange={(e) => toggle(a.id, e.target.checked)}
-                className="size-4 text-base sm:text-sm" />
-              <span className="min-w-0 break-words">{a.name}</span>
-              {a.subtype ? <span className="text-xs text-slate-400">{a.subtype}</span> : null}
-            </label>
-          ))
-        )}
-      </fieldset>
+      <div className="grid gap-3">
+        <div role="tablist" aria-label="Retirement settings sections" onKeyDown={onTabKey} className="flex gap-1 border-b border-slate-200">
+          {TABS.map((t) => (
+            <button key={t.id} ref={(el) => { tabRefs.current[t.id] = el; }} type="button" role="tab" id={tabId(t.id)}
+              aria-selected={tab === t.id} aria-controls={panelId(t.id)} tabIndex={tab === t.id ? 0 : -1}
+              onClick={() => selectTab(t.id)}
+              className={`-mb-px min-h-11 border-b-2 px-3 text-sm sm:min-h-0 sm:py-1.5 ${
+                tab === t.id ? 'border-slate-900 font-medium text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div role="tabpanel" id={panelId('accounts')} aria-labelledby={tabId('accounts')} hidden={tab !== 'accounts'}>
+          <fieldset className="grid gap-2">
+            <legend className="mb-1 text-xs text-slate-500">Investment accounts to project</legend>
+            {accounts.length === 0 ? (
+              <p className="text-sm text-slate-500">No investment account is on the Accounts page yet.</p>
+            ) : (
+              accounts.map((a) => (
+                <label key={a.id} className="flex min-h-11 items-center gap-2 text-sm text-slate-700 sm:min-h-0">
+                  <input type="checkbox" checked={values.accountIds.includes(a.id)} onChange={(e) => toggle(a.id, e.target.checked)}
+                    className="size-4 text-base sm:text-sm" />
+                  <span className="min-w-0 break-words">{a.name}</span>
+                  {a.subtype ? <span className="text-xs text-slate-400">{a.subtype}</span> : null}
+                </label>
+              ))
+            )}
+          </fieldset>
+        </div>
+
+        <div role="tabpanel" id={panelId('ssa')} aria-labelledby={tabId('ssa')} hidden={tab !== 'ssa'} className="grid gap-3">
+          <label className={LABEL}>
+            Claim at
+            <select value={ssa.ssaClaimAge} onChange={(e) => setSsa((v) => ({ ...v, ssaClaimAge: e.target.value }))} className={FIELD}>
+              <option value="">Not claiming</option>
+              {RETIREMENT_SSA_AGES.map((age) => <option key={age} value={String(age)}>{age}</option>)}
+            </select>
+          </label>
+          {ssa.ssaClaimAge !== '' && ssa.ssaBenefits[`age${ssa.ssaClaimAge}` as SsaBenefitKey]?.trim() === '' ? (
+            <p role="status" className="text-xs text-slate-500">{ssaBlankHint(Number(ssa.ssaClaimAge))}</p>
+          ) : null}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {RETIREMENT_SSA_AGES.map((age) => {
+              const key = `age${age}` as SsaBenefitKey;
+              return (
+                <label key={age} className={LABEL}>
+                  Age {age}
+                  <input inputMode="decimal" autoComplete="off" placeholder="Blank" value={ssa.ssaBenefits[key]}
+                    onChange={(e) => setBenefit(key, e.target.value)} className={FIELD} />
+                  <span className="text-xs text-slate-400">a month, in today&apos;s dollars</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      </div>
 
       {error ? <p className="text-red-500 text-sm">{error}</p> : null}
       <div>

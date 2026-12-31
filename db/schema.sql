@@ -3143,6 +3143,40 @@ CREATE TABLE retirement_settings (
                        CHECK (annual_spend_cents IS NULL OR annual_spend_cents BETWEEN 0 AND 1000000000),
   inflation_bp     INTEGER NOT NULL DEFAULT 300
                      CONSTRAINT retirement_settings_inflation_bp_range CHECK (inflation_bp BETWEEN 0 AND 2500),
+  -- RT9 (migration 1795300000000), typed INPUTS, never derived values. ssa_claim_age is the whole-year age the household
+  -- claims Social Security (62 to 70); NULL = not claiming. ssa_benefit_NN_cents is the typed MONTHLY benefit for claim age
+  -- NN, integer cents in today's dollars; NULL = nothing typed for that age (never a fallback to another age, never 0), and a
+  -- stored 0 is a real typed zero. A claim age whose amount is NULL is allowed. No net withdrawal or start date is stored.
+  ssa_claim_age    INTEGER
+                     CONSTRAINT retirement_settings_ssa_claim_age_range
+                       CHECK (ssa_claim_age IS NULL OR ssa_claim_age BETWEEN 62 AND 70),
+  ssa_benefit_62_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_62_range
+                       CHECK (ssa_benefit_62_cents IS NULL OR ssa_benefit_62_cents BETWEEN 0 AND 1000000),
+  ssa_benefit_63_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_63_range
+                       CHECK (ssa_benefit_63_cents IS NULL OR ssa_benefit_63_cents BETWEEN 0 AND 1000000),
+  ssa_benefit_64_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_64_range
+                       CHECK (ssa_benefit_64_cents IS NULL OR ssa_benefit_64_cents BETWEEN 0 AND 1000000),
+  ssa_benefit_65_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_65_range
+                       CHECK (ssa_benefit_65_cents IS NULL OR ssa_benefit_65_cents BETWEEN 0 AND 1000000),
+  ssa_benefit_66_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_66_range
+                       CHECK (ssa_benefit_66_cents IS NULL OR ssa_benefit_66_cents BETWEEN 0 AND 1000000),
+  ssa_benefit_67_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_67_range
+                       CHECK (ssa_benefit_67_cents IS NULL OR ssa_benefit_67_cents BETWEEN 0 AND 1000000),
+  ssa_benefit_68_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_68_range
+                       CHECK (ssa_benefit_68_cents IS NULL OR ssa_benefit_68_cents BETWEEN 0 AND 1000000),
+  ssa_benefit_69_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_69_range
+                       CHECK (ssa_benefit_69_cents IS NULL OR ssa_benefit_69_cents BETWEEN 0 AND 1000000),
+  ssa_benefit_70_cents INTEGER
+                     CONSTRAINT retirement_settings_ssa_benefit_70_range
+                       CHECK (ssa_benefit_70_cents IS NULL OR ssa_benefit_70_cents BETWEEN 0 AND 1000000),
   -- Equal ages are allowed; retiring after the first withdrawal is not.
   CONSTRAINT retirement_settings_age_order CHECK (retirement_age <= withdrawal_age)
 );

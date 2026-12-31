@@ -19,6 +19,11 @@
 // investment account that is not a liability is offered and accepted whatever its subtype (brokerage, stock plan, NULL,
 // empty), it sums exactly like a 401k, a depository or a liability of any subtype is still neither offered nor accepted,
 // and eligibility is still judged at write time only. Fabricated `zqrt3_` accounts.
+//
+// RT9 (RT9-I1 to RT9-I8, plan/tasks/RT9-retirement-ssa-benefits/SPEC.md, GATES.md A0-1): the claim age and the nine monthly
+// benefits round-trip, a PUT that omits them stores null for all ten, a 0 is stored as 0, a claim age with a null amount
+// is accepted, refusals echo nothing and write nothing, and auth and scope still hold. RT1-I2's two answer-shape equality
+// lines gain the two new answer fields as nulls (the only RT-earlier expectations edited). Fabricated `zqrt9_` accounts.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -61,6 +66,11 @@ const stored = async () => ({
 });
 
 const SETTINGS = { birthYear: 1980, birthMonth: 6, retirementAge: 60, withdrawalAge: 65, growthBp: 700 };
+/** RT9: what the answer carries for a row with no claim age and nothing typed. */
+const NO_SSA = {
+  ssaClaimAge: null,
+  ssaBenefits: { age62: null, age63: null, age64: null, age65: null, age66: null, age67: null, age68: null, age69: null, age70: null },
+};
 
 async function account(id: string, over: { type?: string; subtype?: string | null; liability?: boolean; mode?: string } = {}) {
   await q(
@@ -86,6 +96,8 @@ const clear = async () => {
   await q(`DELETE FROM accounts WHERE id LIKE 'zqrt2\\_%'`);
   await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt3\\_%'`);
   await q(`DELETE FROM accounts WHERE id LIKE 'zqrt3\\_%'`);
+  await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt9\\_%'`);
+  await q(`DELETE FROM accounts WHERE id LIKE 'zqrt9\\_%'`);
 };
 
 beforeAll(async () => {
@@ -117,12 +129,12 @@ describe('retirement route (RT1-I)', () => {
     await account('zqrt1_c', { subtype: 'roth' });
     const first = await put({ ...SETTINGS, accountIds: ['zqrt1_b', 'zqrt1_a'] });
     expect(first.status).toBe(200);
-    expect(data(first).settings).toEqual({ ...SETTINGS, annualSpendCents: null, inflationBp: 300, accountIds: ['zqrt1_a', 'zqrt1_b'] });
+    expect(data(first).settings).toEqual({ ...SETTINGS, annualSpendCents: null, inflationBp: 300, ...NO_SSA, accountIds: ['zqrt1_a', 'zqrt1_b'] });
     expect(data(await get()).settings).toEqual(data(first).settings);
     const next = { birthYear: 1975, birthMonth: 2, retirementAge: 62, withdrawalAge: 67, growthBp: 735 };
     const second = await put({ ...next, accountIds: ['zqrt1_c'] });
     expect(second.status).toBe(200);
-    expect(data(await get()).settings).toEqual({ ...next, annualSpendCents: null, inflationBp: 300, accountIds: ['zqrt1_c'] });
+    expect(data(await get()).settings).toEqual({ ...next, annualSpendCents: null, inflationBp: 300, ...NO_SSA, accountIds: ['zqrt1_c'] });
     expect((await q('SELECT count(*)::int AS n FROM retirement_settings')).rows[0].n).toBe(1);
     expect((await stored()).links).toEqual(['zqrt1_c']);
   });
@@ -520,5 +532,112 @@ describe('retirement route, any investment account (RT3-I)', () => {
     const dropped = await put({ ...SETTINGS, accountIds: ['zqrt3_k'] });
     expect(dropped.status).toBe(200);
     expect((await stored()).links).toEqual(['zqrt3_k']);
+  });
+});
+
+describe('retirement route, Social Security benefits (RT9-I)', () => {
+  const SSA_COLS =
+    'ssa_claim_age, ssa_benefit_62_cents, ssa_benefit_63_cents, ssa_benefit_64_cents, ssa_benefit_65_cents, ssa_benefit_66_cents, ssa_benefit_67_cents, ssa_benefit_68_cents, ssa_benefit_69_cents, ssa_benefit_70_cents';
+  const ssaRow = async () => (await q(`SELECT ${SSA_COLS}, count(*) OVER ()::int AS n FROM retirement_settings`)).rows;
+  const ALL_NULL = {
+    ssa_claim_age: null, ssa_benefit_62_cents: null, ssa_benefit_63_cents: null, ssa_benefit_64_cents: null, ssa_benefit_65_cents: null,
+    ssa_benefit_66_cents: null, ssa_benefit_67_cents: null, ssa_benefit_68_cents: null, ssa_benefit_69_cents: null, ssa_benefit_70_cents: null,
+  };
+
+  it('RT9-I1 a row inserted with only the RT1 and RT2 columns reads back with no claim age and nine null amounts, and parses', async () => {
+    await q(
+      `INSERT INTO retirement_settings (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp)
+       VALUES (TRUE, 1980, 6, 60, 65, 700, 2400000, 250)`
+    );
+    const r = await get();
+    expect(r.status).toBe(200);
+    expect(RetirementSettingsResponseSchema.safeParse(r.body.data).success).toBe(true);
+    expect(data(r).settings).toMatchObject({ ...NO_SSA, annualSpendCents: 2_400_000, inflationBp: 250 });
+  });
+
+  it('RT9-I2 claim 65 with amounts for 62, 65 and 70 round-trips exactly; the six omitted ages are null; one row', async () => {
+    const body = { ...SETTINGS, annualSpendCents: 2_400_000, ssaClaimAge: 65, ssaBenefits: { age62: 120_000, age65: 160_000, age70: 210_000 }, accountIds: [] };
+    const first = await put(body);
+    expect(first.status).toBe(200);
+    const expected = { ...NO_SSA.ssaBenefits, age62: 120_000, age65: 160_000, age70: 210_000 };
+    expect(data(first).settings).toMatchObject({ ssaClaimAge: 65, ssaBenefits: expected });
+    expect(data(await get()).settings).toEqual(data(first).settings);
+    expect(await ssaRow()).toEqual([{ ...ALL_NULL, ssa_claim_age: 65, ssa_benefit_62_cents: 120_000, ssa_benefit_65_cents: 160_000, ssa_benefit_70_cents: 210_000, n: 1 }]);
+  });
+
+  it('RT9-I3 a second PUT omitting both fields stores null for all ten; the earlier values are not kept (negative control)', async () => {
+    await put({ ...SETTINGS, ssaClaimAge: 67, ssaBenefits: { age62: 100_000, age67: 150_000 }, accountIds: [] });
+    const r = await put({ ...SETTINGS, accountIds: [] });
+    expect(r.status).toBe(200);
+    expect(data(r).settings).toMatchObject(NO_SSA);
+    expect(await ssaRow()).toEqual([{ ...ALL_NULL, n: 1 }]);
+    // An object with some keys omitted writes those keys null too, never the stored value.
+    await put({ ...SETTINGS, ssaClaimAge: 67, ssaBenefits: { age62: 100_000, age67: 150_000 }, accountIds: [] });
+    await put({ ...SETTINGS, ssaClaimAge: 67, ssaBenefits: { age67: 150_000 }, accountIds: [] });
+    expect(await ssaRow()).toEqual([{ ...ALL_NULL, ssa_claim_age: 67, ssa_benefit_67_cents: 150_000, n: 1 }]);
+  });
+
+  it('RT9-I4 amounts of 0 and 1,000,000 are accepted and stored; 0 reads back as 0, never null', async () => {
+    const r = await put({ ...SETTINGS, ssaClaimAge: 62, ssaBenefits: { age62: 0, age70: 1_000_000 }, accountIds: [] });
+    expect(r.status).toBe(200);
+    const s = data(await get()).settings!;
+    expect(s.ssaBenefits.age62).toBe(0);
+    expect(s.ssaBenefits.age62).not.toBeNull();
+    expect(s.ssaBenefits.age70).toBe(1_000_000);
+    expect(await ssaRow()).toEqual([{ ...ALL_NULL, ssa_claim_age: 62, ssa_benefit_62_cents: 0, ssa_benefit_70_cents: 1_000_000, n: 1 }]);
+  });
+
+  it('RT9-I5 a claim age of 61, amounts of -1, 1,000,001, a fraction, a string and an age71 key are each 400, change nothing, echo nothing', async () => {
+    await put({ ...SETTINGS, ssaClaimAge: 66, ssaBenefits: { age66: 140_000 }, accountIds: [] });
+    const before = await stored();
+    const bodies: Array<{ extra: Record<string, unknown>; canary: string }> = [
+      { extra: { ssaClaimAge: 61 }, canary: '61' },
+      { extra: { ssaBenefits: { age62: -1 } }, canary: '-1' },
+      { extra: { ssaBenefits: { age63: 1_000_777 } }, canary: '1000777' },
+      { extra: { ssaBenefits: { age64: 777.5 } }, canary: '777.5' },
+      { extra: { ssaBenefits: { age65: '7770' } }, canary: '7770' },
+      { extra: { ssaBenefits: { age71: 777_001 } }, canary: 'age71' },
+    ];
+    for (const { extra, canary } of bodies) {
+      const r = await put({ ...SETTINGS, accountIds: [], ...extra });
+      expect(r.status, JSON.stringify(extra)).toBe(400);
+      expect(r.body.error?.code).toBe('INVALID_INPUT');
+      expect(r.text, JSON.stringify(extra)).not.toContain(canary);
+    }
+    expect(await stored()).toEqual(before);
+    expect(await ssaRow()).toEqual([{ ...ALL_NULL, ssa_claim_age: 66, ssa_benefit_66_cents: 140_000, n: 1 }]);
+  });
+
+  it('RT9-I6 a claim age of 65 whose amount is null is accepted and stored as such', async () => {
+    const r = await put({ ...SETTINGS, ssaClaimAge: 65, ssaBenefits: { age62: 100_000, age65: null }, accountIds: [] });
+    expect(r.status).toBe(200);
+    expect(data(r).settings).toMatchObject({ ssaClaimAge: 65, ssaBenefits: { ...NO_SSA.ssaBenefits, age62: 100_000 } });
+    expect(await ssaRow()).toEqual([{ ...ALL_NULL, ssa_claim_age: 65, ssa_benefit_62_cents: 100_000, n: 1 }]);
+  });
+
+  it('RT9-I7 a PUT with refused SSA input leaves the links and the other settings unchanged (atomic)', async () => {
+    await account('zqrt9_a');
+    await account('zqrt9_b', { subtype: 'brokerage' });
+    await put({ ...SETTINGS, annualSpendCents: 1_200_000, ssaClaimAge: 62, ssaBenefits: { age62: 90_000 }, accountIds: ['zqrt9_a'] });
+    const before = await stored();
+    const r = await put({
+      ...SETTINGS, birthYear: 1970, growthBp: 500, annualSpendCents: 4_800_000, ssaClaimAge: 63, ssaBenefits: { age63: 1_000_001 },
+      accountIds: ['zqrt9_a', 'zqrt9_b'],
+    });
+    expect(r.status).toBe(400);
+    expect(await stored()).toEqual(before);
+    expect(before.links).toEqual(['zqrt9_a']);
+  });
+
+  it('RT9-I8 401 with no credential, 403 for a read-scope PUT, 200 for a read-scope GET carrying the new fields', async () => {
+    await put({ ...SETTINGS, ssaClaimAge: 68, ssaBenefits: { age68: 170_000 }, accountIds: [] });
+    expect((await get(null)).status).toBe(401);
+    expect((await put({ ...SETTINGS, ssaClaimAge: 62, accountIds: [] }, null)).status).toBe(401);
+    const refused = await put({ ...SETTINGS, ssaClaimAge: 62, accountIds: [] }, readTok);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.code).toBe('INSUFFICIENT_SCOPE');
+    const r = await get(readTok);
+    expect(r.status).toBe(200);
+    expect(data(r).settings).toMatchObject({ ssaClaimAge: 68, ssaBenefits: { ...NO_SSA.ssaBenefits, age68: 170_000 } });
   });
 });

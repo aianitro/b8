@@ -1,5 +1,11 @@
 // RT1 contract tests, cases RT1-C1 to RT1-C9 (plan/tasks/RT1-retirement-projection/SPEC.md; RT1-C10, the subtype list,
 // went with RT3 D1). Pure: no database, no network, no clock. Every value below is fabricated.
+//
+// RT9 (RT9-C1 to RT9-C8, plan/tasks/RT9-retirement-ssa-benefits/SPEC.md; the spec names C1-C5 and its acceptance #3 asks
+// for eight, so C6-C8 add the whole-body refusal, the nine-key answer and the monthly bound): the claim age and the nine
+// monthly benefits are optional in the request (omitted is stored null), required in the answer, bounded, strict, and a
+// claim age whose amount is null is allowed. The RT2 answer fixture below gains the two answer fields as nulls, so its RT2 expectations still
+// test only the RT2 fields.
 
 import { describe, expect, it } from 'vitest';
 import * as contract from './retirement';
@@ -9,10 +15,15 @@ import {
   RETIREMENT_MAX_ANNUAL_SPEND_CENTS,
   RETIREMENT_MAX_GROWTH_BP,
   RETIREMENT_MAX_INFLATION_BP,
+  RETIREMENT_MAX_SSA_MONTHLY_CENTS,
+  RETIREMENT_SSA_AGES,
+  RETIREMENT_SSA_MAX_AGE,
+  RETIREMENT_SSA_MIN_AGE,
   RetirementAccountChoiceSchema,
   RetirementReadingSchema,
   RetirementSettingsRequestSchema,
   RetirementSettingsResponseSchema,
+  RetirementSettingsSchema,
   centsToDollarsText,
   dollarsToCents,
   percentToBasisPoints,
@@ -180,12 +191,17 @@ describe('RT3-C1 no subtype rule in the contract (RT3 D1, supersedes RT1 A0-1)',
 
 // ─── RT2 (drawdown), cases RT2-C1 to RT2-C8 as amended by GATES.md A0-1: a spend of 0 is valid ───
 
+const NO_SSA = {
+  ssaClaimAge: null,
+  ssaBenefits: { age62: null, age63: null, age64: null, age65: null, age66: null, age67: null, age68: null, age69: null, age70: null },
+};
 const SETTINGS = {
   birthYear: 1980,
   birthMonth: 6,
   retirementAge: 60,
   withdrawalAge: 65,
   growthBp: 700,
+  ...NO_SSA,
   accountIds: ['acct-a'],
 };
 
@@ -306,5 +322,124 @@ describe('RT2-C8 cents to dollars text', () => {
     for (const v of values) {
       expect(dollarsToCents(centsToDollarsText(v))).toEqual({ ok: true, cents: v });
     }
+  });
+});
+
+// ─── RT9 (Social Security benefits), cases RT9-C1 to RT9-C5 ─────────────────────────────────────
+
+/** A full answer settings object: RT1 and RT2 fields plus the two RT9 fields. */
+const ANSWER = { ...VALID, annualSpendCents: null, inflationBp: 300, ...NO_SSA };
+const answerSettings = (over: Record<string, unknown>) => RetirementSettingsSchema.safeParse({ ...ANSWER, ...over });
+
+describe('RT9-C1 the request may omit both fields; the answer requires them', () => {
+  it('RT9-C1 a request without ssaClaimAge and ssaBenefits parses, and neither field appears in the parsed body', () => {
+    const r = RetirementSettingsRequestSchema.safeParse(VALID);
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.ssaClaimAge).toBeUndefined();
+      expect(r.data.ssaBenefits).toBeUndefined();
+    }
+    // An object with only some keys parses too; the omitted keys are absent (the store writes them null).
+    const some = parse({ ssaClaimAge: 65, ssaBenefits: { age62: 100_000 } });
+    expect(some.success).toBe(true);
+    if (some.success) expect(some.data.ssaBenefits).toEqual({ age62: 100_000 });
+  });
+  it('RT9-C1 the answer refuses a settings object missing the claim age, the benefits, or any one of the nine keys', () => {
+    expect(answerSettings({}).success).toBe(true);
+    const { ssaClaimAge: _c, ...noClaim } = ANSWER;
+    const { ssaBenefits: _b, ...noBenefits } = ANSWER;
+    expect(RetirementSettingsSchema.safeParse(noClaim).success).toBe(false);
+    expect(RetirementSettingsSchema.safeParse(noBenefits).success).toBe(false);
+    for (const age of RETIREMENT_SSA_AGES) {
+      const benefits: Record<string, null> = { ...NO_SSA.ssaBenefits };
+      delete benefits[`age${age}`];
+      expect(answerSettings({ ssaBenefits: benefits }).success, `age${age}`).toBe(false);
+    }
+  });
+});
+
+describe('RT9-C2 bounds (negative control)', () => {
+  it.each([61, 71, 62.5, '65', 0, Number.NaN])('RT9-C2 refuses claim age %j in the request and the answer', (v) => {
+    expect(parse({ ssaClaimAge: v }).success).toBe(false);
+    expect(answerSettings({ ssaClaimAge: v }).success).toBe(false);
+  });
+  it.each([-1, 1_000_001, 12.5, '100'])('RT9-C2 refuses amount %j for every age', (v) => {
+    for (const age of RETIREMENT_SSA_AGES) {
+      expect(parse({ ssaBenefits: { [`age${age}`]: v } }).success, `age${age}`).toBe(false);
+      expect(answerSettings({ ssaBenefits: { ...NO_SSA.ssaBenefits, [`age${age}`]: v } }).success, `age${age}`).toBe(false);
+    }
+  });
+  it('RT9-C2 accepts claim ages 62 and 70 and amounts 0, 1,000,000 and null; a 0 stays 0, never null', () => {
+    for (const v of [62, 70, null]) expect(parse({ ssaClaimAge: v }).success).toBe(true);
+    for (const v of [0, 1_000_000, null]) {
+      const r = parse({ ssaBenefits: { age62: v, age70: v } });
+      expect(r.success).toBe(true);
+      if (r.success) expect(r.data.ssaBenefits?.age62).toBe(v);
+      expect(answerSettings({ ssaBenefits: { ...NO_SSA.ssaBenefits, age62: v, age70: v } }).success).toBe(true);
+    }
+  });
+});
+
+describe('RT9-C3 strict benefits object', () => {
+  it.each(['age61', 'age71', 'extra', '62'])('RT9-C3 refuses the key %j in the request and the answer', (key) => {
+    expect(parse({ ssaBenefits: { age62: 100, [key]: 100 } }).success).toBe(false);
+    expect(answerSettings({ ssaBenefits: { ...NO_SSA.ssaBenefits, [key]: 100 } }).success).toBe(false);
+  });
+  it('RT9-C3 a claim age whose amount is null parses in the request and the answer (no benefit, not an error)', () => {
+    expect(parse({ ssaClaimAge: 65, ssaBenefits: { age62: 100_000, age65: null } }).success).toBe(true);
+    expect(answerSettings({ ssaClaimAge: 65 }).success).toBe(true);
+  });
+});
+
+describe('RT9-C4 constants', () => {
+  it('RT9-C4 the claim-age bounds, the age list and the monthly bound hold their values', () => {
+    expect(RETIREMENT_SSA_MIN_AGE).toBe(62);
+    expect(RETIREMENT_SSA_MAX_AGE).toBe(70);
+    expect([...RETIREMENT_SSA_AGES]).toEqual([62, 63, 64, 65, 66, 67, 68, 69, 70]);
+    expect(RETIREMENT_MAX_SSA_MONTHLY_CENTS).toBe(1_000_000);
+    expect(RETIREMENT_MAX_SSA_MONTHLY_CENTS).not.toBe(RETIREMENT_MAX_ANNUAL_SPEND_CENTS);
+  });
+});
+
+describe('RT9-C5 RT1 and RT2 inputs still parse unchanged', () => {
+  it('RT9-C5 the RT1 body and an RT2 body with a spend and inflation parse to exactly what was sent', () => {
+    const rt1 = RetirementSettingsRequestSchema.safeParse(VALID);
+    expect(rt1.success && rt1.data).toEqual(VALID);
+    const rt2Body = { ...VALID, annualSpendCents: 2_400_000, inflationBp: 250 };
+    const rt2 = RetirementSettingsRequestSchema.safeParse(rt2Body);
+    expect(rt2.success && rt2.data).toEqual(rt2Body);
+  });
+});
+
+describe('RT9-C6 a refused SSA field refuses the whole body', () => {
+  it('RT9-C6 an otherwise valid body with one bad amount or claim age does not parse; the full GET answer with the fields does', () => {
+    expect(parse({ annualSpendCents: 2_400_000, ssaClaimAge: 62, ssaBenefits: { age62: 100_000, age63: -1 } }).success).toBe(false);
+    expect(parse({ annualSpendCents: 2_400_000, ssaClaimAge: 72, ssaBenefits: { age62: 100_000 } }).success).toBe(false);
+    const full = {
+      settings: { ...ANSWER, ssaClaimAge: 67, ssaBenefits: { ...NO_SSA.ssaBenefits, age67: 150_000 } },
+      accounts: [],
+      readings: [],
+    };
+    expect(RetirementSettingsResponseSchema.safeParse(full).success).toBe(true);
+  });
+});
+
+describe('RT9-C7 the answer carries exactly nine benefit keys', () => {
+  it('RT9-C7 a parsed answer has the nine keys 62..70 in order, nulls kept as null', () => {
+    const r = answerSettings({ ssaBenefits: { ...NO_SSA.ssaBenefits, age64: 0 } });
+    expect(r.success).toBe(true);
+    if (!r.success) return;
+    expect(Object.keys(r.data.ssaBenefits)).toEqual(RETIREMENT_SSA_AGES.map((a) => `age${a}`));
+    expect(r.data.ssaBenefits.age64).toBe(0);
+    expect(r.data.ssaBenefits.age65).toBeNull();
+    expect(r.data.ssaClaimAge).toBeNull();
+  });
+});
+
+describe('RT9-C8 the monthly bound is not the dollars parser\'s bound', () => {
+  it('RT9-C8 dollarsToCents accepts 10000.01 (its ceiling is the yearly spend\'s), so the schema alone refuses 1,000,001', () => {
+    expect(dollarsToCents('10000.01')).toEqual({ ok: true, cents: RETIREMENT_MAX_SSA_MONTHLY_CENTS + 1 });
+    expect(parse({ ssaBenefits: { age62: RETIREMENT_MAX_SSA_MONTHLY_CENTS + 1 } }).success).toBe(false);
+    expect(parse({ ssaBenefits: { age62: RETIREMENT_MAX_SSA_MONTHLY_CENTS } }).success).toBe(true);
   });
 });

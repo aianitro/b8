@@ -60,12 +60,23 @@
 // every time, because a PUT replaces the whole form: an omitted spend is written NULL and an omitted inflation is written
 // as `RETIREMENT_INFLATION_DEFAULT_BP`, so a stale form that does not know the fields cannot silently keep an old spend.
 // The column default is never relied on for a write.
+//
+// ─── RT9: THE CLAIM AGE AND THE NINE MONTHLY BENEFITS ─────────────────────────────────────────
+//
+// Ten more typed inputs on the same row (migrations/1795300000000_retirement_ssa_benefits.sql): `ssa_claim_age` and
+// `ssa_benefit_62_cents` to `ssa_benefit_70_cents`, all INTEGER, so the driver returns numbers. NULL reads back as `null`
+// and is never replaced by 0 or by another age's amount; a stored 0 reads back as 0. Every save writes ALL TEN, nulls
+// included, for the RT2 reason: a PUT replaces the whole form, so an omitted claim age, an omitted `ssaBenefits` object
+// or an omitted key inside it is written NULL and an earlier value cannot survive a form that did not send it. The column
+// list is spelled out once (`SSA_COLUMNS`) and read in the same order the contract lists the ages, so the SELECT, the
+// INSERT and the UPDATE cannot name different columns.
 
 import db from './db';
 import { latestValuationByAccount } from './domain/valuation';
-import { numericToCents } from './domain/retirementProjection';
+import { numericToCents, ssaKey } from './domain/retirementProjection';
 import {
   RETIREMENT_INFLATION_DEFAULT_BP,
+  RETIREMENT_SSA_AGES,
   type RetirementAccountChoice,
   type RetirementReading,
   type RetirementSettings,
@@ -74,6 +85,16 @@ import {
 } from '@b8/contracts/retirement';
 
 type Queryable = { query: typeof db.query };
+
+/**
+ * RT9: the nine benefit columns in claim-age order, each paired with its contract key. Spelled out rather than built from
+ * the age, so a search for a column name finds every statement that reads or writes it.
+ */
+const SSA_COLUMN_NAMES = [
+  'ssa_benefit_62_cents', 'ssa_benefit_63_cents', 'ssa_benefit_64_cents', 'ssa_benefit_65_cents', 'ssa_benefit_66_cents',
+  'ssa_benefit_67_cents', 'ssa_benefit_68_cents', 'ssa_benefit_69_cents', 'ssa_benefit_70_cents',
+] as const;
+const SSA_COLUMNS = RETIREMENT_SSA_AGES.map((age, i) => ({ age, key: ssaKey(age), column: SSA_COLUMN_NAMES[i] }));
 
 /** Why a save was refused. The route turns each into a fixed sentence that echoes nothing of the input. */
 export type RetirementSaveRefusal = 'BIRTH_AFTER_TODAY' | 'ACCOUNT_NOT_ELIGIBLE';
@@ -156,8 +177,10 @@ async function readAll(q: Queryable): Promise<RetirementSettingsResponse> {
       growth_bp: number;
       annual_spend_cents: number | null;
       inflation_bp: number;
-    }>(
-      `SELECT birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp
+      ssa_claim_age: number | null;
+    } & Record<string, number | null>>(
+      `SELECT birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp,
+              ssa_claim_age, ${SSA_COLUMNS.map((c) => c.column).join(', ')}
          FROM retirement_settings`
     )
   ).rows[0];
@@ -174,6 +197,10 @@ async function readAll(q: Queryable): Promise<RetirementSettingsResponse> {
     growthBp: Number(settingsRow.growth_bp),
     annualSpendCents: settingsRow.annual_spend_cents === null ? null : Number(settingsRow.annual_spend_cents),
     inflationBp: Number(settingsRow.inflation_bp),
+    ssaClaimAge: settingsRow.ssa_claim_age === null ? null : Number(settingsRow.ssa_claim_age),
+    ssaBenefits: Object.fromEntries(
+      SSA_COLUMNS.map((c) => [c.key, settingsRow[c.column] === null ? null : Number(settingsRow[c.column])])
+    ) as RetirementSettings['ssaBenefits'],
     accountIds,
   };
   return { settings, accounts, readings: await linkedReadings(q, accountIds) };
@@ -212,15 +239,20 @@ export async function saveRetirement(body: RetirementSettingsRequest): Promise<R
         if (found.length !== body.accountIds.length) throw new Refusal('ACCOUNT_NOT_ELIGIBLE');
       }
 
+      // RT9: the claim age is the eighth parameter and the nine amounts follow it, in SSA_COLUMNS order. `?? null` turns an omitted field into
+      // NULL (PUT replaces the whole form); it never turns a null into a number.
       await q.query(
         `INSERT INTO retirement_settings
-           (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp)
-         VALUES (TRUE, $1, $2, $3, $4, $5, $6, $7)
+           (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp,
+            ssa_claim_age, ${SSA_COLUMNS.map((c) => c.column).join(', ')})
+         VALUES (TRUE, $1, $2, $3, $4, $5, $6, $7, $8, ${SSA_COLUMNS.map((_c, i) => `$${i + 9}`).join(', ')})
          ON CONFLICT (singleton) DO UPDATE SET
            birth_year = EXCLUDED.birth_year, birth_month = EXCLUDED.birth_month,
            retirement_age = EXCLUDED.retirement_age, withdrawal_age = EXCLUDED.withdrawal_age,
            growth_bp = EXCLUDED.growth_bp,
-           annual_spend_cents = EXCLUDED.annual_spend_cents, inflation_bp = EXCLUDED.inflation_bp`,
+           annual_spend_cents = EXCLUDED.annual_spend_cents, inflation_bp = EXCLUDED.inflation_bp,
+           ssa_claim_age = EXCLUDED.ssa_claim_age,
+           ${SSA_COLUMNS.map((c) => `${c.column} = EXCLUDED.${c.column}`).join(', ')}`,
         [
           body.birthYear,
           body.birthMonth,
@@ -229,6 +261,8 @@ export async function saveRetirement(body: RetirementSettingsRequest): Promise<R
           body.growthBp,
           body.annualSpendCents ?? null,
           body.inflationBp ?? RETIREMENT_INFLATION_DEFAULT_BP,
+          body.ssaClaimAge ?? null,
+          ...SSA_COLUMNS.map((c) => body.ssaBenefits?.[c.key] ?? null),
         ]
       );
       await q.query(`DELETE FROM retirement_accounts`);

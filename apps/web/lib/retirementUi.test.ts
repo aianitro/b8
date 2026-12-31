@@ -16,6 +16,14 @@
 // bands are the real per-pool balances, the "Lasts" card carries an "Uncovered from age …" line and the chart an amber
 // "Uncovered" band when the other investments run out before the withdrawal age. RT8 supersedes RT5 proportional bands,
 // so the RT-split assertions on the old share now expect the two pool sums. Fabricated `zqrt8_` ids.
+//
+// RT9 — Social Security benefits on the page and in the form (RT9-U1 to RT9-U12,
+// plan/tasks/RT9-retirement-ssa-benefits/SPEC.md, GATES.md A0-1): the "Claims SSA" marker and the gap the benefit closes,
+// in the view; the Accounts / SSA benefits tabs in the form; the form values and parse are `retirementSsaFormValues` and
+// `parseSsaForm` in lib/retirementView.ts (named by the spec's U6 as "the implementer's equivalent"). Every RT1-RT8
+// settings fixture gains `NO_SSA` (no claim, nothing typed), which is what an existing row reads back as. Some examples
+// claim at 61, outside the contract's range, exactly as the spec's worked examples do; `withClaim` types that through a
+// cast for that reason only. Fabricated `zqrt8_` ids and round cents.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,8 +44,14 @@ import {
   uncoveredLabelFits,
   UNCOVERED_LABEL_MIN_SHARE,
   retirementFormValues,
+  parseSsaForm,
+  retirementSsaFormValues,
+  ssaAmountRefusal,
+  ssaBlankHint,
+  type RetirementSsaFormValues,
   type RetirementView,
 } from './retirementView';
+import { RETIREMENT_SSA_AGES, dollarsToCents } from '@b8/contracts/retirement';
 import RetirementSettingsForm from '@/components/RetirementSettingsForm';
 import RetirementEditButton from '@/components/RetirementEditButton';
 
@@ -52,8 +66,13 @@ const PAGE = 'app/retirement/page.tsx';
 const STORE = 'lib/retirementStore.ts';
 
 const TODAY = '2026-12-30';
+/** RT9: no claim age and no typed amount, the state every RT1-RT8 fixture stands for. */
+const NO_SSA = {
+  ssaClaimAge: null,
+  ssaBenefits: { age62: null, age63: null, age64: null, age65: null, age66: null, age67: null, age68: null, age69: null, age70: null },
+} satisfies Pick<RetirementSettings, 'ssaClaimAge' | 'ssaBenefits'>;
 const SETTINGS: RetirementSettings = {
-  birthYear: 1980, birthMonth: 6, retirementAge: 60, withdrawalAge: 65, growthBp: 700, annualSpendCents: null, inflationBp: 300,
+  birthYear: 1980, birthMonth: 6, retirementAge: 60, withdrawalAge: 65, growthBp: 700, annualSpendCents: null, inflationBp: 300, ...NO_SSA,
   accountIds: ['zqrt1_a', 'zqrt1_b', 'zqrt1_c'],
 };
 const reading = (accountId: string, valueCents: number | null): RetirementReading =>
@@ -272,7 +291,7 @@ describe('RT1-U13 the sidebar', () => {
 const FORM = 'components/RetirementSettingsForm.tsx';
 /** The RT2 worked examples' settings: birth 1966-12 (age 60 on 2026-12-30), ages 60/65, no growth or inflation. */
 const DD: RetirementSettings = {
-  birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 65, growthBp: 0, annualSpendCents: 2_400_000, inflationBp: 0,
+  birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 65, growthBp: 0, annualSpendCents: 2_400_000, inflationBp: 0, ...NO_SSA,
   accountIds: ['zqrt1_a'],
 };
 const E1 = () => projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', 6_000_000)], today: TODAY }));
@@ -581,7 +600,7 @@ const RT8_ACCOUNTS = [
 ];
 /** The RT8 worked examples' settings: birth 1966-12 (age 60), ages 60/62, no growth or inflation, spend 2,400,000. */
 const TWO: RetirementSettings = {
-  birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 62, growthBp: 0, annualSpendCents: 2_400_000, inflationBp: 0,
+  birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 62, growthBp: 0, annualSpendCents: 2_400_000, inflationBp: 0, ...NO_SSA,
   accountIds: ['zqrt8_k', 'zqrt8_b'],
 };
 const view8 = (k: number | null, o: number | null, over: Partial<RetirementSettings> = {}) =>
@@ -774,5 +793,298 @@ describe('RT8-U9 the 401k test is RT5\'s', () => {
   it('RT8-U9 401k, 401K, 401(k) and " 401 k " are a 401k; null, brokerage, ira, 403b and stock plan are not', () => {
     for (const s of ['401k', '401K', '401(k)', ' 401 k ']) expect(isFourOhOneK(s), s).toBe(true);
     for (const s of [null, 'brokerage', 'ira', '403b', 'stock plan']) expect(isFourOhOneK(s), String(s)).toBe(false);
+  });
+});
+
+// ─── RT9: Social Security benefits ───────────────────────────────────────────────────────────
+
+/** Settings with a claim age and its one typed amount (see the header on age 61). */
+const withClaim = (settings: RetirementSettings, age: number | null, amounts: Record<number, number | null>): RetirementSettings => {
+  const benefits: Record<string, number | null> = { ...NO_SSA.ssaBenefits };
+  for (const [a, c] of Object.entries(amounts)) benefits[`age${a}`] = c;
+  return { ...settings, ssaClaimAge: age, ssaBenefits: benefits as unknown as RetirementSettings['ssaBenefits'] };
+};
+const view9 = (settings: RetirementSettings, readings: RetirementReading[]) =>
+  projection(buildRetirementView({ settings, readings, today: TODAY, accounts: RT8_ACCOUNTS }));
+const VS1 = () => view9(withClaim({ ...TWO, withdrawalAge: 60 }, 62, { 62: 80_000 }), [reading('zqrt8_b', 6_000_000)]);
+const VS2 = () => view9(withClaim(TWO, 61, { 61: 200_000 }), [reading('zqrt8_k', 10_000_000), reading('zqrt8_b', 1_000_000)]);
+const VS3 = () => view9(withClaim(TWO, 62, { 62: 100_000 }), [reading('zqrt8_k', 3_000_000), reading('zqrt8_b', 5_000_000)]);
+const VS4 = () => view9(
+  withClaim({ ...TWO, birthYear: 1960, birthMonth: 1, withdrawalAge: 65, annualSpendCents: 1_200_000 }, 62, { 62: 40_000 }),
+  [reading('zqrt8_k', 1_000_000), reading('zqrt8_b', 2_000_000)],
+);
+const VS7 = () => view9(withClaim(TWO, 61, { 61: 100_000 }), [reading('zqrt8_k', 4_800_000)]);
+const VS8E = () => view9(withClaim({ ...TWO, withdrawalAge: 60 }, 62, { 62: 80_000 }), [reading('zqrt8_b', 600_000)]);
+const VS9 = () => view9(withClaim({ ...TWO, retirementAge: 65, withdrawalAge: 65 }, 62, { 62: 80_000 }), [reading('zqrt8_b', 6_000_000)]);
+const labels = (v: RetirementView & { kind: 'projection' }) => v.markers.map((m) => m.label);
+
+describe('RT9-U1 the view of S2', () => {
+  it('RT9-U1 "Lasts past 100", the line "Uncovered from age 60 to 61", markers Retire 60, Withdrawals 62, Claims SSA 61, band 725/12 to 61', () => {
+    const v = VS2();
+    expect(joined(v)).toBe('Lasts past 100');
+    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 61');
+    expect(v.markers).toEqual([{ age: 60, label: 'Retire' }, { age: 62, label: 'Withdrawals' }, { age: 61, label: 'Claims SSA' }]);
+    expect(v.gap).toMatchObject({ from: 725 / 12, to: 61 });
+    expect(v.domain).toEqual([60, 100]);
+    // Negative control: the line does not end at the withdrawal age once the benefit closed the gap.
+    expect(v.headlines[3].note).not.toBe('Uncovered from age 60 to 62');
+  });
+});
+
+describe('RT9-U2 the views of S1 and S3', () => {
+  it('RT9-U2 a Claims SSA marker at 62, in the order Retire, Withdrawals, Claims SSA, Runs out; no card line', () => {
+    const s1 = VS1();
+    expect(s1.markers).toEqual([
+      { age: 60, label: 'Retire' }, { age: 60, label: 'Withdrawals' }, { age: 62, label: 'Claims SSA' }, { age: 754 / 12, label: 'Runs out' },
+    ]);
+    expect(s1.headlines[3].note).toBeUndefined();
+    const s3 = VS3();
+    expect(s3.markers).toEqual([
+      { age: 60, label: 'Retire' }, { age: 62, label: 'Withdrawals' }, { age: 62, label: 'Claims SSA' }, { age: 776 / 12, label: 'Runs out' },
+    ]);
+    expect(s3.headlines[3].note).toBeUndefined();
+    expect(joined(s3)).toBe('Lasts until age 64');
+    // The Annual spending card keeps the typed spend, not the net.
+    expect(s3.headlines[2]).toEqual({ title: 'Annual spending', value: formatCents(2_400_000), sub: "From age 60, in today's dollars" });
+  });
+});
+
+describe('RT9-U3 when there is no Claims SSA marker', () => {
+  it('RT9-U3 S4 (claim behind today), S8(e) (outside the domain), spend null, a stored 0, and an unknown drawdown draw none', () => {
+    const s4 = VS4();
+    expect(s4.markers).toEqual([{ age: 853 / 12, label: 'Runs out' }]);
+    const s8e = VS8E();
+    expect(labels(s8e)).not.toContain('Claims SSA');
+    expect(s8e.domain[1]).toBe(723 / 12);
+    const noSpend = view9(withClaim({ ...TWO, annualSpendCents: null }, 62, { 62: 100_000 }), [reading('zqrt8_b', 5_000_000)]);
+    expect(labels(noSpend)).not.toContain('Claims SSA');
+    expect(noSpend.drawdown).toBeNull();
+    const zero = view9(withClaim(TWO, 62, { 62: 0 }), [reading('zqrt8_k', 3_000_000), reading('zqrt8_b', 5_000_000)]);
+    expect(labels(zero)).not.toContain('Claims SSA');
+    const huge = projection(buildRetirementView({
+      settings: withClaim({ ...TWO, birthYear: 2000, birthMonth: 1, growthBp: 2500, annualSpendCents: 1_200_000 }, 62, { 62: 1_000_000 }),
+      readings: [reading('zqrt8_b', 9_000_000_000_000_000)], today: TODAY, accounts: RT8_ACCOUNTS,
+    }));
+    expect(huge.headlines[3].value).toBe('—');
+    expect(labels(huge)).not.toContain('Claims SSA');
+  });
+
+  it('RT9-U3 a claim age reached this month sits on today\'s x', () => {
+    const v = view9(withClaim({ ...TWO, birthYear: 1964, birthMonth: 12, withdrawalAge: 62 }, 62, { 62: 50_000 }), [reading('zqrt8_b', 5_000_000)]);
+    expect(v.markers).toContainEqual({ age: 62, label: 'Claims SSA' });
+    expect(v.domain[0]).toBe(62);
+  });
+});
+
+describe('RT9-U4 the view of S7', () => {
+  it('RT9-U4 a benefit below the spend leaves the line "Uncovered from age 60 to 62" and the band 60 to 62', () => {
+    const v = VS7();
+    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 62');
+    expect(v.gap).toMatchObject({ from: 60, to: 62 });
+    expect(joined(v)).toBe('Lasts until age 66');
+  });
+});
+
+describe('RT9-U5 per-point bands', () => {
+  it('RT9-U5 every point of S3 and S9: the 401k and other bands add to the total in whole cents', () => {
+    for (const v of [VS3(), VS9()]) {
+      expect(v.points.length).toBeGreaterThan(0);
+      for (const p of v.points) {
+        const k = p.k401 ?? 0;
+        const o = p.other ?? p.value;
+        expect(Math.round(k * 100) + Math.round(o * 100), String(p.age)).toBe(Math.round(p.value * 100));
+      }
+    }
+    expect(VS3().points.map((p) => [p.age, p.k401, p.other])).toEqual([
+      [60, 30_000, 50_000], [61, 30_000, 26_000], [62, 30_000, 2_000], [63, 18_000, 2_000], [64, 6_000, 2_000], [776 / 12, 0, 0],
+    ]);
+    expect(VS9().markers.map((m) => m.label)).toEqual(['Retire', 'Withdrawals', 'Claims SSA', 'Runs out']);
+    expect(VS9().markers.find((m) => m.label === 'Claims SSA')!.age).toBe(62);
+  });
+});
+
+describe('RT9-U6 the SSA form values', () => {
+  it('RT9-U6 null prefills blank, a stored amount its canonical dollars text, the empty state all blank; claim age blank for null', () => {
+    const blank = Object.fromEntries(RETIREMENT_SSA_AGES.map((a) => [`age${a}`, '']));
+    expect(retirementSsaFormValues(null)).toEqual({ ssaClaimAge: '', ssaBenefits: blank });
+    expect(retirementSsaFormValues(SETTINGS)).toEqual({ ssaClaimAge: '', ssaBenefits: blank });
+    const v = retirementSsaFormValues(withClaim(SETTINGS, 67, { 62: 123_450, 67: 0, 70: 1_000_000 }));
+    expect(v.ssaClaimAge).toBe('67');
+    expect(v.ssaBenefits).toEqual({ ...blank, age62: '1234.50', age67: '0', age70: '10000' });
+  });
+  it('RT9-U6 dollarsToCents reads back every stored cent value from 0 to 1,000,000', () => {
+    let bad = 0;
+    for (let c = 0; c <= 1_000_000; c++) {
+      const text = retirementSsaFormValues(withClaim(SETTINGS, null, { 62: c })).ssaBenefits.age62;
+      const back = dollarsToCents(text);
+      if (!back.ok || back.cents !== c) bad++;
+      if (c > 2000) c += 997; // a dense start, then a stride, so the loop stays fast and still covers the top
+    }
+    expect(bad).toBe(0);
+    for (const c of [999_999, 1_000_000, 1, 99, 100, 101]) {
+      expect(dollarsToCents(retirementSsaFormValues(withClaim(SETTINGS, null, { 62: c })).ssaBenefits.age62)).toEqual({ ok: true, cents: c });
+    }
+  });
+});
+
+describe('RT9-U7 the form', () => {
+  const src = read(FORM);
+  const html = renderToStaticMarkup(createElement(RetirementEditButton, { settings: withClaim(DD, 62, { 62: 100_000 }), accounts: ACCOUNTS }));
+  it('RT9-U7 one tablist, two tabs, two panels, the ARIA attributes, the keys, the labels, nine amount fields and the select', () => {
+    expect(src.match(/role="tablist"/g)).toHaveLength(1);
+    expect(src.match(/role="tabpanel"/g)).toHaveLength(2);
+    expect(html.match(/role="tab"/g)).toHaveLength(2);
+    expect(html.match(/role="tabpanel"/g)).toHaveLength(2);
+    expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*tabindex="0"[^>]*>Accounts</);
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*tabindex="-1"[^>]*>SSA benefits</);
+    expect(html).toContain('aria-controls=');
+    expect(html).toContain('aria-labelledby=');
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) expect(src).toContain(`'${key}'`);
+    for (const age of RETIREMENT_SSA_AGES) expect(inputNamed(html, new RegExp(`Age ${age}`))).toMatch(/class="[^"]*\btext-base sm:text-sm\b/);
+    expect(html).toContain('<option value="">Not claiming</option>');
+    expect(html.match(/a month, in today&#x27;s dollars/g)).toHaveLength(9);
+    // The SSA panel is hidden on open (Accounts is the default tab) but mounted.
+    expect(html).toMatch(/role="tabpanel"[^>]*hidden=""[^>]*>[\s\S]*Claim at/);
+    expect(src).toContain('ssaClaimAge: ssaParsed.ssaClaimAge');
+    expect(src).toContain('ssaBenefits: ssaParsed.ssaBenefits');
+    expect(src).toContain('ssaBlankHint');
+    expect(ssaBlankHint(65)).toBe('No amount is typed for age 65, so no benefit is used.');
+    expect(ssaBlankHint(65)).toContain('is typed for age');
+  });
+  it('RT9-U7 the blank-amount hint appears only for a chosen age whose amount is blank', () => {
+    const blankChosen = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: withClaim(DD, 65, { 62: 100_000 }), accounts: [] }));
+    expect(blankChosen).toContain('<p role="status" class="text-xs text-slate-500">No amount is typed for age 65, so no benefit is used.</p>');
+    const filled = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: withClaim(DD, 62, { 62: 100_000 }), accounts: [] }));
+    expect(filled).not.toContain('is typed for age');
+    const none = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: DD, accounts: [] }));
+    expect(none).not.toContain('is typed for age');
+  });
+  it('RT9-U7 the accounts legend is only inside the Accounts panel and the error line is outside both panels (negative control)', () => {
+    const accountsStart = src.indexOf(`role="tabpanel" id={panelId('accounts')}`);
+    const ssaStart = src.indexOf(`role="tabpanel" id={panelId('ssa')}`);
+    const errorAt = src.indexOf('{error ?');
+    expect(accountsStart).toBeGreaterThan(0);
+    expect(ssaStart).toBeGreaterThan(accountsStart);
+    expect(src.match(/Investment accounts to project/g)).toHaveLength(1);
+    const legendAt = src.indexOf('Investment accounts to project');
+    expect(legendAt).toBeGreaterThan(accountsStart);
+    expect(legendAt).toBeLessThan(ssaStart);
+    // Between the SSA panel's opening tag and the error line every <div is closed, so the error is outside the panels.
+    const between = src.slice(src.lastIndexOf('<div', ssaStart), errorAt);
+    expect(errorAt).toBeGreaterThan(ssaStart);
+    expect((between.match(/<div\b/g) ?? []).length).toBeLessThan((between.match(/<\/div>/g) ?? []).length);
+    expect(src).toMatch(/\{error \? <p className="text-red-500 text-sm">/);
+    // The rendered legend sits after the Accounts tab panel opens and before the SSA panel does.
+    const h = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts: ACCOUNTS }));
+    const panels = [...h.matchAll(/role="tabpanel"/g)].map((m) => m.index!);
+    expect(h.indexOf('Investment accounts to project')).toBeGreaterThan(panels[0]);
+    expect(h.indexOf('Investment accounts to project')).toBeLessThan(panels[1]);
+  });
+});
+
+describe('RT9-U8 the form parse', () => {
+  const values = (claimAge: string, amounts: Partial<Record<number, string>>): RetirementSsaFormValues => ({
+    ssaClaimAge: claimAge,
+    ssaBenefits: Object.fromEntries(RETIREMENT_SSA_AGES.map((a) => [`age${a}`, amounts[a] ?? ''])) as RetirementSsaFormValues['ssaBenefits'],
+  });
+  it('RT9-U8 a bad amount is refused with the fixed sentence naming its age; 10000.01 is refused, 10000 is accepted', () => {
+    expect(ssaAmountRefusal(64)).toBe(
+      'Type the age 64 monthly benefit in dollars as digits with at most two decimals and no dollar sign or commas, up to 10000, or leave it blank.',
+    );
+    for (const bad of ['10000.01', '-5', '1,200', '12.345', 'abc', '1e3']) {
+      expect(parseSsaForm(values('', { 64: bad })), bad).toEqual({ ok: false, age: 64, message: ssaAmountRefusal(64) });
+    }
+    const top = parseSsaForm(values('70', { 70: '10000' }));
+    expect(top).toMatchObject({ ok: true, ssaClaimAge: 70 });
+    if (top.ok) expect(top.ssaBenefits.age70).toBe(1_000_000);
+  });
+  it('RT9-U8 a blank amount maps to null, never 0; a typed 0 stays 0; a blank select is null; every key is sent', () => {
+    const r = parseSsaForm(values('', { 62: '1500', 63: '0', 64: '  ' }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.ssaClaimAge).toBeNull();
+    expect(r.ssaBenefits.age62).toBe(150_000);
+    expect(r.ssaBenefits.age63).toBe(0);
+    expect(r.ssaBenefits.age64).toBeNull();
+    expect(r.ssaBenefits.age64).not.toBe(0);
+    expect(Object.keys(r.ssaBenefits)).toHaveLength(9);
+    // A cleared select never sends 0 or NaN.
+    const cleared = parseSsaForm(values('', {}));
+    expect(cleared.ok && cleared.ssaClaimAge).toBeNull();
+  });
+});
+
+describe('RT9-U9 the chart source', () => {
+  it('RT9-U9 a "Claims SSA" label at insideBottomLeft, 12 px, distinct from the other three positions; 260 px; no fetch', () => {
+    const src = strip(read(CHART));
+    expect(src).toContain("value: 'Claims SSA'");
+    expect(src).toMatch(/value: 'Claims SSA', position: 'insideBottomLeft'/);
+    expect(src).toMatch(/label=\{\{ value: m\.value, position: m\.position, dy: m\.dy, fontSize: 12, fill: '#64748b' \}\}/);
+    expect(src).toMatch(/strokeDasharray="4 3" label=\{\{ value: m\.value/);
+    for (const other of ["value: 'Retire', position: 'top'", "value: 'Withdrawals', position: 'insideBottomRight'", "value: 'Runs out', position: 'insideTopRight'"]) {
+      expect(src).toContain(other);
+    }
+    expect(src).not.toMatch(/value: 'Claims SSA', position: '(top|insideBottomRight|insideTopRight)'/);
+    expect(src).toMatch(/<ResponsiveContainer width="100%" height=\{260\}/);
+    expect(src).not.toContain('fetch(');
+  });
+});
+
+describe('RT9-U9 the Claims SSA label has a row of its own (G3 B1)', () => {
+  it('RT9-U9 the mapped list holds both Claims SSA and Runs out; Claims SSA is lifted off the bottom row, the others are not', () => {
+    const src = strip(read(CHART));
+    const list = /const insideMarkers = \[([\s\S]*?)\]\.filter/.exec(src)?.[1] ?? '';
+    expect(list).toContain("value: 'Claims SSA'");
+    expect(list).toContain("value: 'Runs out'");
+    expect(list).toMatch(/value: 'Claims SSA', position: 'insideBottomLeft' as const, dy: CLAIMS_ROW_DY \}/);
+    expect(list).toMatch(/value: 'Runs out', position: 'insideTopRight' as const, dy: 0 \}/);
+    // At least one 12 px line plus a gap above the bottom row, so it cannot overlap "Withdrawals" (insideBottomRight,
+    // which reads leftwards from its line) whatever the two ages are.
+    const dy = Number(/const CLAIMS_ROW_DY = (-?\d+);/.exec(src)?.[1]);
+    expect(dy).toBeLessThanOrEqual(-16);
+    expect(dy).toBeGreaterThan(-40);
+    // "Withdrawals" and "Retire" keep their own positions and carry no row shift.
+    expect(src).toMatch(/value: 'Withdrawals', position: 'insideBottomRight', fontSize: 12/);
+    expect(src).toMatch(/value: 'Retire', position: 'top', fontSize: 12/);
+    expect(src.match(/<ReferenceLine\b/g)).toHaveLength(3);
+  });
+});
+
+describe('RT9-U10 the page source', () => {
+  it('RT9-U10 the drawdown footnote keeps its words and names Social Security; the no-spend footnote keeps "no withdrawals"', () => {
+    const page = read(PAGE).replace(/\s+/g, ' ');
+    const note = /<p data-note="drawdown"[^>]*>([^<]*)<\/p>/.exec(page)?.[1] ?? '';
+    for (const w of ['future dollars', 'today&apos;s dollars', 'no contributions', 'Social Security', 'claim age']) expect(note).toContain(w);
+    expect(page).toContain('Growth only: no contributions and no withdrawals are included');
+  });
+});
+
+describe('RT9-U11 the store source', () => {
+  it('RT9-U11 the SELECT, the INSERT and the UPDATE name the claim age and all nine benefit columns; no default for a null', () => {
+    const src = strip(read(STORE));
+    for (const age of RETIREMENT_SSA_AGES) expect(src).toContain(`'ssa_benefit_${age}_cents'`);
+    const select = /SELECT birth_year[\s\S]*?FROM retirement_settings/.exec(src)?.[0] ?? '';
+    expect(select).toContain('ssa_claim_age');
+    expect(select).toContain("SSA_COLUMNS.map((c) => c.column).join(', ')");
+    const insert = /INSERT INTO retirement_settings[\s\S]*?ON CONFLICT[\s\S]*?`,/.exec(src)?.[0] ?? '';
+    expect(insert.match(/ssa_claim_age/g)?.length).toBeGreaterThanOrEqual(3); // the column list and both sides of the UPDATE
+    expect(insert).toContain("SSA_COLUMNS.map((c) => c.column).join(', ')");
+    expect(insert).toContain('= EXCLUDED.${c.column}');
+    expect(src).toContain('body.ssaClaimAge ?? null');
+    expect(src).toContain('body.ssaBenefits?.[c.key] ?? null');
+    expect(src).not.toMatch(/ssa[\s\S]{0,40}\?\? 0\b/);
+    expect(src).not.toMatch(/ssa\w*\s*\|\|\s*0/);
+  });
+});
+
+describe('RT9-U12 RT8 and RT5 behaviour is untouched', () => {
+  it('RT9-U12 X1 with amounts typed but no claim age is the RT8 view; the 401k test and the "Uncovered" wording hold', () => {
+    expect(view8(10_000_000, 1_000_000, withClaim(TWO, null, { 62: 100_000, 70: 200_000 }))).toEqual(VX1());
+    expect(VX1().headlines[3].note).toBe('Uncovered from age 60 to 62');
+    expect(isFourOhOneK('401(k)')).toBe(true);
+    expect(isFourOhOneK('brokerage')).toBe(false);
+    const x3 = VX3().points.map((p) => [p.age, p.k401, p.other]);
+    expect(x3.slice(0, 4)).toEqual([[60, 30_000, 50_000], [61, 30_000, 26_000], [62, 30_000, 2_000], [63, 6_000, 2_000]]);
   });
 });

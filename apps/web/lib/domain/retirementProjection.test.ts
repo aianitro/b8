@@ -24,6 +24,22 @@
 //   - the points                                        → `points` (totals only; the bands of a point are the two
 //                                                        monthly arrays at its `monthsAhead`)
 // The hand-checked literals of the worked examples X1-X10 are written out below, never computed from the implementation.
+//
+// RT9 — a Social Security benefit reduces the withdrawal, cases RT9-P1 to RT9-P15
+// (plan/tasks/RT9-retirement-ssa-benefits/SPEC.md, GATES.md A0-1). The input gains `ssaClaimAge` and `ssaBenefits` (the
+// settings' own fields). Where each fact the spec names lives:
+//   - the reported total, K band and O band at month t → `drawdown.monthlyCents[t]`, `drawdown.monthlyK401Cents[t]` and
+//                                                        their difference, as RT8
+//   - gap start s and gap end e                         → `drawdown.gap.startMonths`, `drawdown.gap.endMonths` (e is now
+//                                                        the month after the last gap month: V, or the claim month)
+//   - "lasts"                                           → `drawdown.lasts`, as RT2
+//   - the points                                        → `points`, as RT8
+//   - whether the benefit is in force, the claim month → `drawdown.ssa` present (absent when not in force, so a result
+//                                                        with no benefit deep-equals RT8's), `drawdown.ssa.claimMonths` = S
+// The hand-checked literals of S1-S9 are written out below, never computed from the implementation. Several examples
+// claim at 61 so that S = 12 for a sixty-year-old; 61 is outside the contract's 62-70 range (the schema and the CHECK
+// refuse it), but the pure function does not range-check an age it is handed, so the examples run as the spec states them.
+// Their benefit objects are built by `ssaAt`, which types the off-range key through a cast for that reason only.
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -1037,5 +1053,391 @@ describe('RT8-P15 overflow, refusals and the cap', () => {
     expect(r.drawdown.gap).toEqual({ startMonths: 0, endMonths: 480 });
     expect(r.drawdown.lasts).toEqual({ kind: 'past', age: 100 });
     expect(r.drawdown.gap!.endMonths).toBeLessThanOrEqual(r.drawdown.capMonths);
+  });
+});
+
+// ─── RT9: a Social Security benefit reduces the withdrawal ─────────────────────────────────────
+
+/** A benefits object with every key null except the given ages' monthly cents (see the header on age 61). */
+const ssaAt = (amounts: Record<number, number | null>): NonNullable<RetirementProjectionInput['ssaBenefits']> => {
+  const out: Record<string, number | null> = { age62: null, age63: null, age64: null, age65: null, age66: null, age67: null, age68: null, age69: null, age70: null };
+  for (const [age, cents] of Object.entries(amounts)) out[`age${age}`] = cents;
+  return out as unknown as NonNullable<RetirementProjectionInput['ssaBenefits']>;
+};
+/** The same input with a claim age and its one typed amount. */
+const claim = (input: RetirementProjectionInput, age: number, cents: number | null): RetirementProjectionInput =>
+  ({ ...input, ssaClaimAge: age, ssaBenefits: ssaAt({ [age]: cents }) });
+/** Every point as [age, total]. */
+const pairs = (r: ReturnType<typeof drawn>) => r.points.map((p) => [p.age, p.valueCents]);
+
+const S1_BASE = dd({ withdrawalAge: 60, startCents: 6_000_000, annualSpendCents: 2_400_000 });
+const S1 = claim(S1_BASE, 62, 80_000);
+const S2 = claim(X1, 61, 200_000);
+const S3 = claim(X3, 62, 100_000);
+const S4 = claim(X8, 62, 40_000);
+const S5 = claim(dd({ withdrawalAge: 60, startCents: 2_000_000, inflationBp: 1200, annualSpendCents: 1_200_000 }), 61, 40_000);
+const S6_BASE = dd({ withdrawalAge: 60, startCents: 2_400_000, annualSpendCents: 1_200_000 });
+const S6_EQUAL = claim(S6_BASE, 61, 100_000);
+const S6_SHORT = claim(S6_BASE, 61, 99_999);
+const S7 = claim(X4, 61, 100_000);
+const S8E_BASE = dd({ withdrawalAge: 60, startCents: 600_000, annualSpendCents: 2_400_000 });
+const S8E = claim(S8E_BASE, 62, 80_000);
+const S9_BASE = dd({ retirementAge: 65, withdrawalAge: 65, startCents: 6_000_000, annualSpendCents: 2_400_000 });
+const S9 = claim(S9_BASE, 62, 80_000);
+// RT9-P11: a claim before V with a partial phase-3 month. K0 450,000, O0 3,650,000, ages 60/62, claim 61 at 100,000.
+const P11 = claim(two(450_000, 3_650_000), 61, 100_000);
+const S_LONG = claim(X_LONG, 67, 150_000);
+const RT9_SETS = [
+  ['S1', S1], ['S2', S2], ['S3', S3], ['S4', S4], ['S5', S5], ['S6 equal', S6_EQUAL], ['S6 short', S6_SHORT], ['S7', S7],
+  ['S8e', S8E], ['S9', S9], ['P11', P11], ['the long horizon', S_LONG],
+  ['claim at the retirement age, growth and inflation', claim(two(2_000_000, 3_000_000, { growthBp: 500, inflationBp: 250 }), 62, 120_000)],
+  ['S = 0, already 62', claim(dd({ birthYear: 1964, withdrawalAge: 62, startCents: 3_000_000, k401StartCents: 1_000_000, annualSpendCents: 2_400_000 }), 62, 50_000)],
+] as const;
+
+/** The result with the RT9 `ssa` fact removed, for "every other fact equals the baseline" comparisons. */
+const withoutSsa = (r: ReturnType<typeof drawn>) => {
+  const { ssa: _ssa, ...rest } = r.drawdown;
+  return { ...r, drawdown: rest };
+};
+
+describe('RT9-P1 S1: claim after retirement, single pool', () => {
+  it('RT9-P1 T = 34 ("October 2029"), four points, O(24) = 1,200,000, no gap, the benefit in force from month 24', () => {
+    const r = drawn(S1);
+    expect(r.drawdown.ssa).toEqual({ claimAge: 62, monthlyCents: 80_000, claimMonths: 24 });
+    expect(r.drawdown.lasts).toEqual({ kind: 'until', monthsAhead: 34, ageMonths: 754, year: 2029, month: 10 });
+    expect(pairs(r)).toEqual([[60, 6_000_000], [61, 3_600_000], [62, 1_200_000], [754 / 12, 0]]);
+    expect(r.drawdown.monthlyCents[24]).toBe(1_200_000);
+    expect(r.drawdown.monthlyCents[25]).toBe(1_080_000); // net 120,000 from the claim month
+    expect(r.drawdown.gap).toBeNull();
+    // Negative controls: the benefit ignored gives T = 30 ("June 2029"); applied from t = 0 gives T = 50 and O(24) 3,600,000.
+    expect(drawn(S1_BASE).drawdown.lasts).toMatchObject({ monthsAhead: 30, year: 2029, month: 6 });
+    expect(r.drawdown.lasts).not.toMatchObject({ monthsAhead: 30 });
+    expect(r.drawdown.lasts).not.toMatchObject({ monthsAhead: 50 });
+    expect(r.drawdown.monthlyCents[24]).not.toBe(3_600_000);
+  });
+});
+
+describe('RT9-P2 S2: the benefit closes an RT8 gap and the money lasts past 100', () => {
+  it('RT9-P2 gap [5, 12), "past 100", 41 points, total 10,000,000 from age 61 on, K never drawn', () => {
+    const r = drawn(S2);
+    expect(r.drawdown.ssa).toEqual({ claimAge: 61, monthlyCents: 200_000, claimMonths: 12 });
+    expect(r.drawdown.gap).toEqual({ startMonths: 5, endMonths: 12 });
+    expect(r.drawdown.lasts).toEqual({ kind: 'past', age: 100 });
+    expect(r.points).toHaveLength(41);
+    expect(triples(r)[0]).toEqual([60, 11_000_000, 10_000_000, 1_000_000]);
+    for (const row of triples(r).slice(1)) expect(row.slice(1)).toEqual([10_000_000, 10_000_000, 0]);
+    expect(r.points[40].age).toBe(100);
+    for (let t = 5; t < r.drawdown.monthlyCents.length; t++) expect(at(r, t), `t=${t}`).toEqual({ total: 10_000_000, k: 10_000_000, o: 0 });
+    // Negative controls: the gap does not run to V = 24; "lasts" is not "until"; the benefit ignored is RT8 X1 (T = 74).
+    expect(r.drawdown.gap!.endMonths).not.toBe(24);
+    expect(r.drawdown.lasts!.kind).not.toBe('until');
+    expect(drawn(X1).drawdown.lasts).toMatchObject({ monthsAhead: 74 });
+  });
+});
+
+describe('RT9-P3 S3: claim exactly at the withdrawal age, partial benefit, two pools', () => {
+  it('RT9-P3 net from t = 24, T = 56 ("August 2031"), six points with per-pool values, no gap', () => {
+    const r = drawn(S3);
+    expect(r.drawdown.lasts).toEqual({ kind: 'until', monthsAhead: 56, ageMonths: 776, year: 2031, month: 8 });
+    expect(triples(r)).toEqual([
+      [60, 8_000_000, 3_000_000, 5_000_000],
+      [61, 5_600_000, 3_000_000, 2_600_000],
+      [62, 3_200_000, 3_000_000, 200_000],
+      [63, 2_000_000, 1_800_000, 200_000],
+      [64, 800_000, 600_000, 200_000],
+      [776 / 12, 0, 0, 0],
+    ]);
+    expect(r.drawdown.gap).toBeNull();
+    // The claim month is exactly 24: K(24) untouched, K(25) one net payment lower (not the full spend, not early).
+    expect(at(r, 24)).toEqual({ total: 3_200_000, k: 3_000_000, o: 200_000 });
+    expect(at(r, 25).k).toBe(2_900_000);
+    expect(at(r, 23).o).toBe(400_000);
+    // Negative control: the benefit ignored is RT8 X3, T = 40.
+    expect(r.drawdown.lasts).not.toMatchObject({ monthsAhead: 40 });
+    expect(drawn(X3).drawdown.lasts).toMatchObject({ monthsAhead: 40 });
+  });
+});
+
+describe('RT9-P4 S4: already claiming', () => {
+  it('RT9-P4 a claim age behind today applies from t = 0; the partial month at t = 16; T = 50 ("February 2031"); seven points', () => {
+    const r = drawn(S4);
+    expect(r.drawdown.ssa).toEqual({ claimAge: 62, monthlyCents: 40_000, claimMonths: -59 });
+    expect(r.drawdown.lasts).toEqual({ kind: 'until', monthsAhead: 50, ageMonths: 853, year: 2031, month: 2 });
+    expect(at(r, 16)).toEqual({ total: 2_040_000, k: 40_000, o: 2_000_000 });
+    expect(at(r, 17)).toEqual({ total: 1_980_000, k: 0, o: 1_980_000 });
+    expect(triples(r)).toEqual([
+      [803 / 12, 3_000_000, 1_000_000, 2_000_000],
+      [67, 2_940_000, 940_000, 2_000_000],
+      [68, 2_220_000, 220_000, 2_000_000],
+      [69, 1_500_000, 0, 1_500_000],
+      [70, 780_000, 0, 780_000],
+      [71, 60_000, 0, 60_000],
+      [853 / 12, 0, 0, 0],
+    ]);
+    expect(r.drawdown.gap).toBeNull();
+    // Negative control: the claim ignored because S < 0 would be RT8 X8, T = 30.
+    expect(r.drawdown.lasts).not.toMatchObject({ monthsAhead: 30 });
+    expect(drawn(X8).drawdown.lasts).toMatchObject({ monthsAhead: 30 });
+  });
+});
+
+describe('RT9-P5 S5: the benefit inflates from today with the spend', () => {
+  it('RT9-P5 O(12) ≈ 735,350, the net at t = 12 is 67,200, O(13) ≈ 668,150; the reference agrees', () => {
+    const r = drawn(S5);
+    const ref = rt9Reference(S5);
+    expect(Math.abs(r.drawdown.monthlyCents[12] - 735_350)).toBeLessThanOrEqual(30);
+    expect(Math.abs(r.drawdown.monthlyCents[13] - 668_150)).toBeLessThanOrEqual(30);
+    expect(Math.abs(r.drawdown.monthlyCents[12] - r.drawdown.monthlyCents[13] - 67_200)).toBeLessThanOrEqual(1);
+    expect(Math.abs(r.drawdown.monthlyCents[12] - Math.round(ref.O[12]))).toBeLessThanOrEqual(1);
+    expect(Math.abs(r.drawdown.monthlyCents[13] - Math.round(ref.O[13]))).toBeLessThanOrEqual(1);
+    // Negative controls: uninflated (net 72,000 → about 663,350), inflated from the claim month (net 60,000 → about
+    // 675,350), ignored (about 623,350).
+    for (const wrong of [663_350, 675_350, 623_350]) expect(Math.abs(r.drawdown.monthlyCents[13] - wrong)).toBeGreaterThan(1000);
+  });
+});
+
+describe('RT9-P6 S6: a benefit equal to the spend, and one cent short', () => {
+  it('RT9-P6 equal: exactly 1,200,000 at every age from 61 to 100, "past 100", 41 points (no float dust)', () => {
+    const r = drawn(S6_EQUAL);
+    expect(r.drawdown.lasts).toEqual({ kind: 'past', age: 100 });
+    expect(pairs(r)[0]).toEqual([60, 2_400_000]);
+    expect(r.points).toHaveLength(41);
+    for (const [, v] of pairs(r).slice(1)) expect(v).toBe(1_200_000);
+    for (let t = 12; t < r.drawdown.monthlyCents.length; t++) expect(r.drawdown.monthlyCents[t]).toBe(1_200_000);
+  });
+
+  it('RT9-P6 one cent short: 468 one-cent payments leave 1,199,532 at age 100, still "past 100" (negative control)', () => {
+    const r = drawn(S6_SHORT);
+    expect(r.drawdown.lasts).toEqual({ kind: 'past', age: 100 });
+    expect(r.points[40]).toMatchObject({ age: 100, valueCents: 1_199_532 });
+    expect(r.points[40].valueCents).not.toBe(1_200_000);
+  });
+});
+
+describe('RT9-P7 S7: a partial benefit does not close the gap', () => {
+  it('RT9-P7 gap [0, 24) unchanged, T = 72 ("December 2032"), seven points', () => {
+    const r = drawn(S7);
+    expect(r.drawdown.gap).toEqual({ startMonths: 0, endMonths: 24 });
+    expect(r.drawdown.lasts).toEqual({ kind: 'until', monthsAhead: 72, ageMonths: 792, year: 2032, month: 12 });
+    expect(pairs(r)).toEqual([
+      [60, 4_800_000], [61, 4_800_000], [62, 4_800_000], [63, 3_600_000], [64, 2_400_000], [65, 1_200_000], [66, 0],
+    ]);
+    // Negative control: the gap is not shortened to the claim month.
+    expect(r.drawdown.gap!.endMonths).not.toBe(12);
+  });
+});
+
+describe('RT9-P8 S8: no benefit in force, nothing moves', () => {
+  const baseline = ok(X3);
+  it('RT9-P8 (a) claim 65 with its amount blank and 62 / 70 filled deep-equals RT8 X3 (no fallback to a neighbour)', () => {
+    const r = ok({ ...X3, ssaClaimAge: 65, ssaBenefits: ssaAt({ 62: 100_000, 70: 150_000 }) });
+    expect(r).toEqual(baseline);
+    expect(r.drawdown?.ssa).toBeUndefined();
+  });
+  it('RT9-P8 (b) amounts filled, claim age null, deep-equals RT8 X3', () => {
+    expect(ok({ ...X3, ssaClaimAge: null, ssaBenefits: ssaAt({ 62: 100_000, 65: 120_000, 70: 150_000 }) })).toEqual(baseline);
+  });
+  it('RT9-P8 (c) claim 62 with a stored 0 deep-equals RT8 X3 and is not in force', () => {
+    const r = ok(claim(X3, 62, 0));
+    expect(r).toEqual(baseline);
+    expect(r.drawdown?.ssa).toBeUndefined();
+  });
+  it('RT9-P8 (d) spend null with claim 62 and 100,000 deep-equals RT1: no drawdown key at all', () => {
+    const rt1 = ok({ ...X3, annualSpendCents: null });
+    const r = ok(claim({ ...X3, annualSpendCents: null }, 62, 100_000));
+    expect(r).toEqual(rt1);
+    expect('drawdown' in r).toBe(false);
+  });
+  it('RT9-P8 (e) money runs out before the claim month: every fact is RT8 X5\'s, T = 3, the claim beyond the end', () => {
+    const r = drawn(S8E);
+    expect(withoutSsa(r)).toEqual(drawn(S8E_BASE));
+    expect(r.drawdown.lasts).toEqual({ kind: 'until', monthsAhead: 3, ageMonths: 723, year: 2027, month: 3 });
+    expect(r.drawdown.ssa!.claimMonths).toBeGreaterThan(r.drawdown.endMonths!);
+  });
+});
+
+describe('RT9-P9 S9: claim before the retirement age; the benefit is not banked', () => {
+  it('RT9-P9 nothing withdrawn before F = 60, O(60) exactly 6,000,000, T = 110 ("February 2036"), eleven points', () => {
+    const r = drawn(S9);
+    for (let t = 0; t <= 60; t++) expect(r.drawdown.monthlyCents[t], `t=${t}`).toBe(6_000_000);
+    expect(r.drawdown.lasts).toEqual({ kind: 'until', monthsAhead: 110, ageMonths: 830, year: 2036, month: 2 });
+    expect(pairs(r)).toEqual([
+      [60, 6_000_000], [61, 6_000_000], [62, 6_000_000], [63, 6_000_000], [64, 6_000_000], [65, 6_000_000],
+      [66, 4_560_000], [67, 3_120_000], [68, 1_680_000], [69, 240_000], [830 / 12, 0],
+    ]);
+    // Negative controls: the benefit ignored gives T = 90; banked benefit months would push T past 110.
+    expect(drawn(S9_BASE).drawdown.lasts).toMatchObject({ monthsAhead: 90 });
+    expect(r.drawdown.lasts).not.toMatchObject({ monthsAhead: 90 });
+  });
+});
+
+describe('RT9-P10 the gap end rule', () => {
+  // K present, O absent, ages 60 / 62 (V = 24), claim 61 (S = 12), no growth or inflation.
+  const kOnly = (spend: number, benefit: number, over: Partial<RetirementProjectionInput> = {}) =>
+    drawn(claim(two(4_800_000, null, { annualSpendCents: spend, ...over }), 61, benefit));
+  it('RT9-P10 the end is V when the net stays positive to V, and the claim month when the benefit takes it to 0 first', () => {
+    expect(drawn(S7).drawdown.gap).toEqual({ startMonths: 0, endMonths: 24 });
+    expect(drawn(S2).drawdown.gap).toEqual({ startMonths: 5, endMonths: 12 });
+    expect(kOnly(1_200_000, 100_000).drawdown.gap).toEqual({ startMonths: 0, endMonths: 12 });
+  });
+  it('RT9-P10 a net below half a cent is not a gap month; a net of one cent is', () => {
+    // Yearly spend 1,200,004: the monthly spend is 100,000.33, so a 100,000 benefit leaves 0.33 of a cent.
+    expect(kOnly(1_200_004, 100_000).drawdown.gap).toEqual({ startMonths: 0, endMonths: 12 });
+    // A 99,999 benefit on a 100,000 monthly spend leaves exactly one cent: every month to V is a gap month.
+    expect(kOnly(1_200_000, 99_999).drawdown.gap).toEqual({ startMonths: 0, endMonths: 24 });
+  });
+  it('RT9-P10 the gap is one run: a sub-half-cent net that inflates back above half a cent before V starts no second run', () => {
+    // At 2500 bp the 0.33-cent net passes half a cent near t = 22, still before V = 24; the reported gap stays [0, 12).
+    const r = kOnly(1_200_004, 100_000, { inflationBp: 2500 });
+    expect(r.drawdown.gap).toEqual({ startMonths: 0, endMonths: 12 });
+    expect(rt9Reference(claim(two(4_800_000, null, { annualSpendCents: 1_200_004, inflationBp: 2500 }), 61, 100_000)).gap).toEqual({ s: 0, e: 12 });
+  });
+});
+
+describe('RT9-P11 two-pool order with a benefit', () => {
+  it('RT9-P11 K untouched before V, K first from V, the partial month at t = 28 completed from O, T = 29, no gap', () => {
+    const r = drawn(P11);
+    for (let t = 0; t <= 24; t++) expect(at(r, t).k, `t=${t}`).toBe(450_000);
+    expect(at(r, 12)).toEqual({ total: 1_700_000, k: 450_000, o: 1_250_000 });
+    expect(at(r, 24)).toEqual({ total: 500_000, k: 450_000, o: 50_000 });
+    expect(at(r, 25)).toEqual({ total: 400_000, k: 350_000, o: 50_000 });
+    expect(at(r, 28)).toEqual({ total: 100_000, k: 50_000, o: 50_000 });
+    expect(at(r, 29)).toEqual({ total: 0, k: 0, o: 0 });
+    expect(r.drawdown.lasts).toMatchObject({ kind: 'until', monthsAhead: 29 });
+    expect(r.drawdown.gap).toBeNull();
+    // Negative control: paying K and O in step from V would leave O(25) below 50,000.
+    expect(at(r, 25).o).not.toBeLessThan(50_000);
+  });
+});
+
+/** The same input with no benefit, for "the benefit never lowers a total". */
+const noBenefit = (input: RetirementProjectionInput): RetirementProjectionInput => ({ ...input, ssaClaimAge: null });
+
+describe('RT9-P12 invariants', () => {
+  it.each(RT9_SETS)('RT9-P12 set %s: integer non-negative bands, bands add to the total, never below the no-benefit total, never above growth-only, K untouched before V', (_n, input) => {
+    const r = drawn(input);
+    const without = drawn(noBenefit(input));
+    const V = Math.max(0, 12 * input.withdrawalAge - r.ageMonths);
+    const growth = (10000 + input.growthBp) / 10000;
+    const k0 = input.k401StartCents ?? 0;
+    r.drawdown.monthlyCents.forEach((_v, t) => {
+      const { total, k, o } = at(r, t);
+      for (const x of [total, k, o]) {
+        expect(Number.isSafeInteger(x), `t=${t}`).toBe(true);
+        expect(x, `t=${t}`).toBeGreaterThanOrEqual(0);
+      }
+      expect(k + o).toBe(total);
+      const before = t < without.drawdown.monthlyCents.length ? without.drawdown.monthlyCents[t] : 0;
+      expect(total, `t=${t}`).toBeGreaterThanOrEqual(before - 1);
+      expect(total, `t=${t}`).toBeLessThanOrEqual(Math.round(input.startCents! * Math.pow(growth, t / 12)) + 1);
+      if (t <= V) expect(Math.abs(k - Math.round(k0 * Math.pow(growth, t / 12))), `t=${t}`).toBeLessThanOrEqual(1);
+    });
+  });
+});
+
+/**
+ * The reference for RT9-P13: a plain month-by-month loop over doubles, written apart from the implementation. It keeps two
+ * pools and, from F on, withdraws the month's net: before the claim month the spend translated from today by the monthly
+ * inflation factor; from the claim month on, the spend minus the benefit (both monthly, today's dollars), floored at zero,
+ * translated the same way. Before V only O pays; from V, K first, then O. The gap is the run of phase-2 months whose
+ * shortfall is at least half a cent while K still rounds to a cent, ending at its first month that is not one (or at V).
+ */
+function rt9Reference(input: RetirementProjectionInput) {
+  const [y, m] = input.today.split('-').map(Number);
+  const age = y * 12 + m - (input.birthYear * 12 + input.birthMonth);
+  const F = Math.max(0, 12 * input.retirementAge - age);
+  const V = Math.max(0, 12 * input.withdrawalAge - age);
+  const C = Math.max(0, 12 * 100 - age);
+  const claimAge = input.ssaClaimAge ?? null;
+  const b = claimAge === null ? null : ((input.ssaBenefits as Record<string, number | null> | null | undefined)?.[`age${claimAge}`] ?? null);
+  const S = claimAge === null ? Infinity : 12 * claimAge - age;
+  const g = Math.pow(1 + input.growthBp / 10000, 1 / 12);
+  const q = Math.pow(1 + (input.inflationBp ?? 0) / 10000, 1 / 12);
+  let k = input.k401StartCents ?? 0;
+  let o = (input.startCents ?? 0) - k;
+  const K: number[] = [];
+  const O: number[] = [];
+  const totals: number[] = [];
+  let s: number | null = null;
+  let e: number | null = null;
+  for (let t = 0; t <= C; t++) {
+    K.push(k);
+    O.push(o);
+    const shown = Math.max(0, Math.round(k + o));
+    totals.push(shown);
+    if (t >= F && shown <= 0) return { K, O, totals, T: t as number | null, gap: s === null ? null : { s, e: e ?? V } };
+    if (t === C) break;
+    if (t >= F) {
+      let perMonth = input.annualSpendCents! / 12;
+      if (b !== null && b > 0 && t >= S) perMonth = perMonth > b ? perMonth - b : 0;
+      let want = perMonth * Math.pow(q, t);
+      if (t >= V) {
+        const fromK = k < want ? k : want;
+        k -= fromK;
+        want -= fromK;
+      }
+      const fromO = o < want ? o : want;
+      o -= fromO;
+      if (t < V) {
+        const short = want - fromO >= 0.5 && Math.round(K[t]) >= 1;
+        if (s === null && short) s = t;
+        else if (s !== null && e === null && !short) e = t;
+      }
+    }
+    k *= g;
+    o *= g;
+  }
+  return { K, O, totals, T: null as number | null, gap: s === null ? null : { s, e: e ?? Math.min(V, C) } };
+}
+
+describe('RT9-P13 an independent reference iteration', () => {
+  it.each(RT9_SETS)('RT9-P13 set %s: total, K and O within 1 cent at every month, the same T, gap start and gap end', (_n, input) => {
+    const r = drawn(input);
+    const ref = rt9Reference(input);
+    expect(r.drawdown.monthlyCents).toHaveLength(ref.totals.length);
+    r.drawdown.monthlyCents.forEach((_v, t) => {
+      const { total, k, o } = at(r, t);
+      expect(Math.abs(total - ref.totals[t]), `total t=${t}`).toBeLessThanOrEqual(1);
+      expect(Math.abs(k - Math.max(0, Math.round(ref.K[t]))), `K t=${t}`).toBeLessThanOrEqual(1);
+      expect(Math.abs(o - Math.max(0, Math.round(ref.O[t]))), `O t=${t}`).toBeLessThanOrEqual(1);
+    });
+    const l = r.drawdown.lasts!;
+    expect(l.kind === 'until' ? l.monthsAhead : null).toBe(ref.T);
+    const gap = r.drawdown.gap;
+    expect(gap === null ? null : { s: gap.startMonths, e: gap.endMonths }).toEqual(ref.gap);
+  });
+});
+
+describe('RT9-P14 no spend and spend 0', () => {
+  it('RT9-P14 spend null with a claim and an amount deep-equals RT1, so the benefit is not in force', () => {
+    const rt1 = ok(dd({ startCents: 3_000_000 }));
+    const r = ok(claim(dd({ startCents: 3_000_000 }), 62, 100_000));
+    expect(r).toEqual(rt1);
+    expect(r.drawdown).toBeUndefined();
+  });
+  it('RT9-P14 spend 0 with a benefit lasts past 100 for a positive start, with no gap, and withdraws nothing', () => {
+    const r = drawn(claim(two(1_000_000, 500_000, { annualSpendCents: 0 }), 62, 100_000));
+    expect(r.drawdown.lasts).toEqual({ kind: 'past', age: 100 });
+    expect(r.drawdown.gap).toBeNull();
+    for (const v of r.drawdown.monthlyCents) expect(v).toBe(1_500_000);
+  });
+});
+
+describe('RT9-P15 failures and overflow', () => {
+  it('RT9-P15 age order, an invalid birth and an invalid today are refused as before with a benefit', () => {
+    expect(projectRetirement(claim(two(1_000_000, 1_000_000, { retirementAge: 63 }), 62, 100_000))).toEqual({ ok: false, reason: 'age-order' });
+    expect(projectRetirement(claim(two(1_000_000, 1_000_000, { birthYear: 2027, birthMonth: 1 }), 62, 100_000))).toEqual({ ok: false, reason: 'invalid-birth' });
+    expect(projectRetirement(claim(two(1_000_000, 1_000_000, { today: '2026-13-01' }), 62, 100_000))).toEqual({ ok: false, reason: 'invalid-today' });
+  });
+  it('RT9-P15 a start near 9,000,000,000,000,000 at 2500 bp is the unknown result with no gap and no throw', () => {
+    const input = claim(base({
+      birthYear: 2000, birthMonth: 1, startCents: 9_000_000_000_000_000, k401StartCents: 4_000_000_000_000_000, growthBp: 2500,
+      annualSpendCents: 1_200_000,
+    }), 62, 1_000_000);
+    const r = drawn(input);
+    expect(r.drawdown.lasts).toBeNull();
+    expect(r.drawdown.gap).toBeNull();
+    expect(r.drawdown.monthlyCents).toEqual([]);
+    expect(r.points.slice(1).every((p) => p.valueCents === null)).toBe(true);
   });
 });

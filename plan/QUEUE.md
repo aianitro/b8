@@ -149,6 +149,7 @@ the item that justified it.
 | TR1r-trip-expenses-optional | outside §5 (owner 2026-12-30, tweak lane) | **MERGED** 2026-12-30 — /travel/[id] item with no budget, planned line or charge shows one Track expenses row instead of the money sections | none | UI only |
 | PL1v-focus-keeps-pins | outside §5 (owner 2026-12-30, tweak lane; supersedes PL1j) | **MERGED** 2026-12-30 — /travel map with a person filter keeps that member's country/state/territory pins, so small places (Maldives, French Polynesia) stay visible | none | UI only |
 | RT8-retirement-withdrawal-order | outside §5 ([ITEM.md](tasks/RT8-retirement-withdrawal-order/ITEM.md)) | **G4** 2026-12-30 (G0 ✅ A0 G1 n/a G2 ✅ G3 BLOCK → A2 → ACCEPT_WITH_NITS G4 ✅; N2, V1 open) — Full tier; drawdown from other investments from the retirement age, 401k from the withdrawal age then other; shortfall flagged when other runs out before it (D1–D4) | RT1–RT7 (merged) | domain math, no contract expected |
+| RT9-retirement-ssa-benefits | outside §5 ([ITEM.md](tasks/RT9-retirement-ssa-benefits/ITEM.md)) | **G4** 2026-12-30 (G0 ✅ A0 G1 ✅ G2 ✅ A1–A5 G3 BLOCK → cycle 2 → ACCEPT_WITH_NITS G4 ✅; N2, N4–N6 open) — Full tier; settings dialog tabs Accounts / SSA benefits (claim age + monthly amounts 62–70); benefit at the claim age reduces withdrawals; Claims SSA marker | RT1–RT8 (merged) | contract additive, migration 1795300000000 |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

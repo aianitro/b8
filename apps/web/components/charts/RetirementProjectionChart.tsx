@@ -32,6 +32,20 @@
 // (above the plot), "Withdrawals" (bottom edge of its line, the band's right end) and "Runs out" (top right of the plot).
 // It is drawn at low opacity before the series, so the bands stay readable through it. The label is left off a band narrower
 // than 8% of the axis (`gap.label`, decided in the view, GATES A2-2): there it would spill out of the band onto "Runs out".
+//
+// RT9 "Claims SSA": a fourth marker at the Social Security claim age, drawn exactly like the others (dashed slate, 12 px
+// label) and only when the view put it in the list. On a vertical ReferenceLine Recharts anchors an `insideBottomRight`
+// label at its END, so "Withdrawals" reads to the LEFT of its line on the bottom row, and an `insideBottomLeft` label at
+// its START, so it reads to the RIGHT of its own line. "Runs out" (`insideTopRight`) reads to the left of its line on the
+// top row, and "Retire" sits above the plot. A "Claims SSA" label at the bottom-left alone would therefore run rightwards
+// into "Withdrawals" whenever the claim age is a few years before the withdrawal age (G3 B1: claim 62 against withdrawal
+// 63 or 65 overlapped at 390 px). So it is lifted onto a row of its own, `CLAIMS_ROW_DY` above the bottom row: a 12 px
+// label's box is 16 px tall in the browser, so 20 px clears "Withdrawals" with a gap, and the plot is far taller than two
+// rows, so it never reaches "Runs out" or the gap band's "Uncovered" on the top row. No other label moves, and which
+// markers render, and in what order, is the view's and unchanged.
+// "Claims SSA" and "Runs out" are drawn from one small list, each with its own fixed position, row and label, so the
+// source keeps the three ReferenceLine elements RT1-U1 pins (that test, frozen since RT2, counts the elements written in
+// this file).
 
 import { Area, CartesianGrid, ComposedChart, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { LANDSCAPE_HEX } from '@/lib/chartColors';
@@ -43,6 +57,8 @@ const fmt = (v: number) => new Intl.NumberFormat('en-US', { style: 'currency', c
 const axisMoney = (v: number) => (Math.abs(v) >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)}M` : `$${(v / 1000).toFixed(0)}k`);
 
 const MARKER = '#94a3b8'; // slate-400
+/** RT9: how far above the bottom row the "Claims SSA" label sits, in px (negative is up), so it never shares a row. */
+const CLAIMS_ROW_DY = -20;
 const OTHER = '#14b8a6'; // teal-500: other investments, beside the 401k's capital violet
 const UNCOVERED = '#d97706'; // amber-600: the uiux-promax warning token
 const UNCOVERED_TEXT = '#b45309'; // amber-700, for the label's contrast on white
@@ -69,6 +85,11 @@ export default function RetirementProjectionChart({
   const retire = markers.find((m) => m.label === 'Retire');
   const withdraw = markers.find((m) => m.label === 'Withdrawals');
   const runsOut = markers.find((m) => m.label === 'Runs out');
+  const claims = markers.find((m) => m.label === 'Claims SSA');
+  const insideMarkers = [
+    claims && { age: claims.age, value: 'Claims SSA', position: 'insideBottomLeft' as const, dy: CLAIMS_ROW_DY },
+    runsOut && { age: runsOut.age, value: 'Runs out', position: 'insideTopRight' as const, dy: 0 },
+  ].filter((m) => m !== undefined);
   const labelOf = (age: unknown) => points.find((p) => p.age === Number(age))?.label ?? `Age ${String(age)}`;
 
   return (
@@ -132,9 +153,9 @@ export default function RetirementProjectionChart({
         {withdraw && (
           <ReferenceLine x={withdraw.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: 'Withdrawals', position: 'insideBottomRight', fontSize: 12, fill: '#64748b' }} />
         )}
-        {runsOut && (
-          <ReferenceLine x={runsOut.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: 'Runs out', position: 'insideTopRight', fontSize: 12, fill: '#64748b' }} />
-        )}
+        {insideMarkers.map((m) => (
+          <ReferenceLine key={m.value} x={m.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: m.value, position: m.position, dy: m.dy, fontSize: 12, fill: '#64748b' }} />
+        ))}
         {today && <ReferenceDot x={today.age} y={today.value} r={5} fill={split === null ? LANDSCAPE_HEX.capital : OTHER} stroke="#fff" strokeWidth={2} />}
       </ComposedChart>
     </ResponsiveContainer>

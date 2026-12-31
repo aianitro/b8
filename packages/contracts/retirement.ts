@@ -23,6 +23,17 @@
 // always carries both. No depletion age, "lasts until" or per-point balance is stored or carried here: they are derived
 // on read from these inputs, the readings and the database's date.
 //
+// RT9 SOCIAL SECURITY BENEFITS: the settings gain ten typed INPUTS. `ssaClaimAge` is the whole-year age (62 to 70) at which
+// the household claims; `null` means "not claiming". `ssaBenefits` holds one MONTHLY benefit per possible claim age
+// (`age62` ... `age70`), each in INTEGER CENTS and in today's dollars (the page raises it with the stored inflation rate, as
+// it does the spend). `null` for an amount means "nothing typed for that age", NEVER 0 and never a copy of a neighbouring
+// age; a stored 0 is a real typed value, distinct from `null`, with no effect on the projection. A claim age whose own
+// amount is `null` is allowed (no benefit results; it is not a schema error). The request fields are OPTIONAL and PUT
+// replaces the whole form: an omitted claim age, an omitted `ssaBenefits` object and an omitted key inside it are each
+// stored `null`; an omitted field never keeps the previously stored value. The answer's `settings` always carries the
+// claim age and all nine keys. `ssaBenefits` is strict, so `age61`, `age71` or any other key is refused. No net withdrawal,
+// start date or benefit-adjusted figure is stored or carried here: they are derived on read.
+//
 // NOTHING HERE READS A CLOCK. "Birth is not after today" needs the database's date, so it is the route's and the pure
 // projection function's rule (which take `today` as an argument), not a schema refinement.
 //
@@ -56,6 +67,13 @@ export const RETIREMENT_MAX_ANNUAL_SPEND_CENTS = 1_000_000_000;
 export const RETIREMENT_MAX_INFLATION_BP = 2500;
 /** What an omitted `inflationBp` is stored as, and what the form prefills (3 percent). Equals the column default. */
 export const RETIREMENT_INFLATION_DEFAULT_BP = 300;
+/** The earliest and latest age a benefit may be claimed, whole years. Equal the database CHECK on `ssa_claim_age`. */
+export const RETIREMENT_SSA_MIN_AGE = 62;
+export const RETIREMENT_SSA_MAX_AGE = 70;
+/** Every claim age that has a typed amount, in order. */
+export const RETIREMENT_SSA_AGES = [62, 63, 64, 65, 66, 67, 68, 69, 70] as const;
+/** The largest MONTHLY benefit, in integer cents (a sanity bound). Equals the database CHECKs; kept apart from the yearly spend bound. */
+export const RETIREMENT_MAX_SSA_MONTHLY_CENTS = 1_000_000;
 /** The most accounts one save may link. */
 export const RETIREMENT_MAX_ACCOUNTS = 20;
 
@@ -72,6 +90,36 @@ const InflationBpSchema = z.number().int().min(0).max(RETIREMENT_MAX_INFLATION_B
 /** Integer cents from 0 to the maximum. 0 is a real zero-spend drawdown (owner decision A0-1), not "no drawdown". */
 const AnnualSpendCentsSchema = z.number().int().min(0).max(RETIREMENT_MAX_ANNUAL_SPEND_CENTS);
 const AccountIdSchema = z.string().min(1);
+/** The claim age: whole years 62 to 70. */
+const SsaClaimAgeSchema = z.number().int().min(RETIREMENT_SSA_MIN_AGE).max(RETIREMENT_SSA_MAX_AGE);
+/** One MONTHLY benefit, integer cents from 0 to the bound. 0 is a real typed zero, not "nothing typed". */
+const SsaMonthlyCentsSchema = z.number().int().min(0).max(RETIREMENT_MAX_SSA_MONTHLY_CENTS);
+
+/** Request: every key optional (an omitted key is stored null); the object is strict so `age61` and `age71` are refused. */
+const SsaBenefitsRequestSchema = z.strictObject({
+  age62: SsaMonthlyCentsSchema.nullable().optional(),
+  age63: SsaMonthlyCentsSchema.nullable().optional(),
+  age64: SsaMonthlyCentsSchema.nullable().optional(),
+  age65: SsaMonthlyCentsSchema.nullable().optional(),
+  age66: SsaMonthlyCentsSchema.nullable().optional(),
+  age67: SsaMonthlyCentsSchema.nullable().optional(),
+  age68: SsaMonthlyCentsSchema.nullable().optional(),
+  age69: SsaMonthlyCentsSchema.nullable().optional(),
+  age70: SsaMonthlyCentsSchema.nullable().optional(),
+});
+
+/** Answer: all nine keys required, each nullable ("nothing typed"), never 0 as a stand-in. */
+const SsaBenefitsSchema = z.strictObject({
+  age62: SsaMonthlyCentsSchema.nullable(),
+  age63: SsaMonthlyCentsSchema.nullable(),
+  age64: SsaMonthlyCentsSchema.nullable(),
+  age65: SsaMonthlyCentsSchema.nullable(),
+  age66: SsaMonthlyCentsSchema.nullable(),
+  age67: SsaMonthlyCentsSchema.nullable(),
+  age68: SsaMonthlyCentsSchema.nullable(),
+  age69: SsaMonthlyCentsSchema.nullable(),
+  age70: SsaMonthlyCentsSchema.nullable(),
+});
 
 /** The stored settings fields, without the account list. */
 const SettingsFields = {
@@ -106,6 +154,9 @@ export const RetirementSettingsRequestSchema = z
     // Optional: omitted spend is stored null, omitted inflation is stored as the default (PUT replaces the whole form).
     annualSpendCents: AnnualSpendCentsSchema.nullable().optional(),
     inflationBp: InflationBpSchema.optional(),
+    // Optional (RT9): omitted claim age and omitted amounts are stored null; PUT replaces the whole form.
+    ssaClaimAge: SsaClaimAgeSchema.nullable().optional(),
+    ssaBenefits: SsaBenefitsRequestSchema.optional(),
     accountIds: z
       .array(AccountIdSchema)
       .max(RETIREMENT_MAX_ACCOUNTS)
@@ -125,6 +176,9 @@ export const RetirementSettingsSchema = z
     // Required in the answer: `null` spend means no drawdown, never 0.
     annualSpendCents: AnnualSpendCentsSchema.nullable(),
     inflationBp: InflationBpSchema,
+    // Required in the answer (RT9): `null` claim age means not claiming; a `null` amount means nothing typed, never 0.
+    ssaClaimAge: SsaClaimAgeSchema.nullable(),
+    ssaBenefits: SsaBenefitsSchema,
     accountIds: z.array(AccountIdSchema).max(RETIREMENT_MAX_ACCOUNTS),
   })
   .superRefine(refuseAgeOrder);

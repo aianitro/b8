@@ -24,10 +24,27 @@
 // carries the two real per-pool balances it returned. When the money outside the 401k runs out before the withdrawal age,
 // the stretch until that age is "uncovered": the fourth card gains one line ("Uncovered from age 60 to 62") and the chart
 // gets a shaded band over the same ages. A gap is not depletion, so the "Lasts until" figure is unchanged by it.
+//
+// RT9 SOCIAL SECURITY (plan/tasks/RT9-retirement-ssa-benefits). The settings carry a claim age and nine typed monthly
+// amounts; the projection subtracts the chosen age's amount from each withdrawal from the claim month. Here that adds one
+// chart marker, "Claims SSA", at the claim age, drawn only beside a benefit in force (an amount above 0 typed for exactly
+// that age, and a spend), a known "lasts", a claim age not behind today and inside the axis: a marker at an age already
+// passed, or after the money ran out, would mark something the chart does not show. The card line's end age is now the
+// gap's own end, floored like its start, because a benefit can close the gap before the withdrawal age; when the gap
+// runs to that age the floor is the stored age exactly, as before. No headline changes: "Annual spending" keeps the typed
+// spend, not the net. The SSA tab's text values and their parse live here too (`retirementSsaFormValues`,
+// `parseSsaForm`), so the form's blank-is-null rule and its refusal sentence are unit-tested without rendering.
 
 import type { RetirementAccountChoice, RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
-import { RETIREMENT_DEFAULTS, RETIREMENT_INFLATION_DEFAULT_BP, centsToDollarsText } from '@b8/contracts/retirement';
-import { projectRetirement, startingValue, valueAfterMonths, type RetirementLasts, type RetirementMilestone } from './domain/retirementProjection';
+import {
+  RETIREMENT_DEFAULTS,
+  RETIREMENT_INFLATION_DEFAULT_BP,
+  RETIREMENT_MAX_SSA_MONTHLY_CENTS,
+  RETIREMENT_SSA_AGES,
+  centsToDollarsText,
+  dollarsToCents,
+} from '@b8/contracts/retirement';
+import { projectRetirement, ssaKey, startingValue, valueAfterMonths, type RetirementLasts, type RetirementMilestone } from './domain/retirementProjection';
 
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 
@@ -79,7 +96,7 @@ export interface RetirementChartPoint {
 
 export interface RetirementChartMarker {
   age: number;
-  label: 'Retire' | 'Withdrawals' | 'Runs out';
+  label: 'Retire' | 'Withdrawals' | 'Claims SSA' | 'Runs out';
 }
 
 export interface RetirementHeadline {
@@ -88,11 +105,14 @@ export interface RetirementHeadline {
   value: string;
   /** "June 2027", or the reason a slot has no figure. */
   sub: string;
-  /** RT8: one extra small line on the "Lasts" card, "Uncovered from age 60 to 62", present only when there is a gap. */
+  /**
+   * RT8: one extra small line on the "Lasts" card, "Uncovered from age 60 to 62", present only when there is a gap. RT9: the
+   * end age is the gap's end floored, which is the withdrawal age unless a benefit closed the gap first.
+   */
   note?: string;
 }
 
-/** RT8: the uncovered stretch on the chart's age axis, from the first gap month's age to the withdrawal age. */
+/** RT8: the uncovered stretch on the chart's age axis, from the first gap month's age to its end (the withdrawal age, or RT9's claim age). */
 export interface RetirementChartGap {
   from: number;
   to: number;
@@ -242,13 +262,15 @@ export function buildRetirementView(input: {
       : { title: 'Annual spending', value: formatCents(spend), sub: `From age ${retirement.age}, in today's dollars` },
   ];
   // RT8: the uncovered stretch, only beside a known "lasts" (an unknown drawdown claims no gap). Its start age is whole
-  // years, floored, as the "Lasts until" age is (spec Q2); its end is the stored withdrawal age.
+  // years, floored, as the "Lasts until" age is (spec Q2). RT9: its end is floored the same way; a gap that runs to V ends
+  // at exactly the stored withdrawal age (V > 0 whenever there is a gap), so RT8's line is unchanged, and a gap the benefit
+  // closes ends at the claim age (or the retirement age, if the claim came first).
   const gapMonths = lasts === null ? null : (drawdown?.gap ?? null);
   const gapSpan =
     gapMonths === null ? null : { from: (projection.ageMonths + gapMonths.startMonths) / 12, to: (projection.ageMonths + gapMonths.endMonths) / 12 };
   if (drawdown !== undefined) {
     const card = lastsHeadline(lasts, start.startCents === null);
-    headlines.push(gapSpan === null ? card : { ...card, note: `Uncovered from age ${Math.floor(gapSpan.from)} to ${withdrawal.age}` });
+    headlines.push(gapSpan === null ? card : { ...card, note: `Uncovered from age ${Math.floor(gapSpan.from)} to ${Math.floor(gapSpan.to)}` });
   }
 
   // RT8: the 401k band of month n. With a spend it is the drawdown's own per-pool figure; with none (or for today's
@@ -294,6 +316,10 @@ export function buildRetirementView(input: {
   if (points.length > 0) {
     if (retirement.status !== 'passed' && inside(retirement.age)) markers.push({ age: retirement.age, label: 'Retire' });
     if (withdrawal.status !== 'passed' && inside(withdrawal.age)) markers.push({ age: withdrawal.age, label: 'Withdrawals' });
+    // RT9: `drawdown.ssa` exists only for a benefit in force. A claim age reached this month (claimMonths 0) sits on today's
+    // x; one behind today, or past the end of a drawdown that ran out first, is left off.
+    const ssa = drawdown?.ssa;
+    if (ssa !== undefined && lasts !== null && ssa.claimMonths >= 0 && inside(ssa.claimAge)) markers.push({ age: ssa.claimAge, label: 'Claims SSA' });
     if (lasts?.kind === 'until') markers.push({ age: (projection.ageMonths + lasts.monthsAhead) / 12, label: 'Runs out' });
   }
 
@@ -391,6 +417,63 @@ export function retirementDrawdownFormValues(settings: RetirementSettings | null
     spend: settings.annualSpendCents === null ? '' : centsToDollarsText(settings.annualSpendCents),
     inflation: basisPointsToPercentText(settings.inflationBp),
   };
+}
+
+/**
+ * RT9: the SSA tab's starting text, kept apart from the RT1 and RT2 prefills so theirs are unchanged. A null claim age is
+ * the blank "Not claiming" option; a null amount is a blank field (never "0"); a stored amount is its canonical dollars
+ * text, which `dollarsToCents` reads back to the same cents. The empty state is all blank.
+ */
+export type SsaBenefitKey = keyof RetirementSettings['ssaBenefits'];
+export interface RetirementSsaFormValues {
+  ssaClaimAge: string;
+  ssaBenefits: Record<SsaBenefitKey, string>;
+}
+
+export function retirementSsaFormValues(settings: RetirementSettings | null): RetirementSsaFormValues {
+  const benefits = {} as Record<SsaBenefitKey, string>;
+  for (const age of RETIREMENT_SSA_AGES) {
+    const cents = settings === null ? null : settings.ssaBenefits[ssaKey(age)];
+    benefits[ssaKey(age)] = cents === null ? '' : centsToDollarsText(cents);
+  }
+  return { ssaClaimAge: settings?.ssaClaimAge == null ? '' : String(settings.ssaClaimAge), ssaBenefits: benefits };
+}
+
+/** RT9: the fixed refusal sentence for a monthly benefit that does not parse or exceeds the bound. */
+export function ssaAmountRefusal(age: number): string {
+  return `Type the age ${age} monthly benefit in dollars as digits with at most two decimals and no dollar sign or commas, up to 10000, or leave it blank.`;
+}
+
+/** RT9: the hint shown when a claim age is chosen and its amount is blank. */
+export function ssaBlankHint(age: number): string {
+  return `No amount is typed for age ${age}, so no benefit is used.`;
+}
+
+/**
+ * RT9: the SSA tab's text as the PUT body's two fields, or the first refused age. A blank field is `null`, never 0; a typed
+ * amount is parsed by the contract's exact `dollarsToCents` and then held to the MONTHLY bound, because that parser's own
+ * ceiling is the yearly spend's (far higher). A blank select is `null`; any other select value is one of the offered ages.
+ * Every key is sent, so a PUT always carries all nine (an omitted key would be stored null anyway).
+ */
+export type ParsedSsaForm =
+  | { ok: true; ssaClaimAge: number | null; ssaBenefits: Record<SsaBenefitKey, number | null> }
+  | { ok: false; age: number; message: string };
+
+export function parseSsaForm(values: RetirementSsaFormValues): ParsedSsaForm {
+  const ssaBenefits = {} as Record<SsaBenefitKey, number | null>;
+  for (const age of RETIREMENT_SSA_AGES) {
+    const text = values.ssaBenefits[ssaKey(age)].trim();
+    if (text === '') {
+      ssaBenefits[ssaKey(age)] = null;
+      continue;
+    }
+    const parsed = dollarsToCents(text);
+    if (!parsed.ok || parsed.cents > RETIREMENT_MAX_SSA_MONTHLY_CENTS) return { ok: false, age, message: ssaAmountRefusal(age) };
+    ssaBenefits[ssaKey(age)] = parsed.cents;
+  }
+  const claim = values.ssaClaimAge.trim();
+  const offered = (RETIREMENT_SSA_AGES as readonly number[]).find((a) => String(a) === claim);
+  return { ok: true, ssaClaimAge: offered ?? null, ssaBenefits };
 }
 
 export { MONTHS as RETIREMENT_MONTH_NAMES };

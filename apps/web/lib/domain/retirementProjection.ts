@@ -82,8 +82,33 @@
 // SINGLE POOL IS RT2 EXACTLY. With no 401k (K0 null or 0) K stays 0, `0 + O` is O, payK is 0 and min(O, W) withdraws the
 // same double RT2's `balance − W` did until the month O runs short, where RT2 went below zero and this stops at zero:
 // both report 0 at the next instant. So every RT2 value, point, milestone and depletion age is unchanged byte for byte.
+//
+// ─── RT9: A SOCIAL SECURITY BENEFIT REDUCES THE WITHDRAWAL (plan/tasks/RT9-retirement-ssa-benefits, SPEC "The model") ──
+//
+// The household types one MONTHLY benefit per possible claim age (62 to 70, integer cents, today's dollars) and picks the
+// age it claims at. The amount used is the one typed for EXACTLY that age: a blank amount for the chosen age is "no
+// benefit", never a neighbour's amount, because the nine figures are the owner's own reading of his statement and an
+// interpolated one would be a number nobody stated. With S = 12 × claimAge − ageMonths (negative when already claiming):
+//   N(t) = max(0, spend/12 − b) × inflation^(t/12)   for t ≥ S       (else W(t), RT2's spend of the month)
+// The subtraction is made in TODAY's dollars and only then inflated, for two reasons. A benefit equal to the monthly spend
+// then gives exactly 0, not 1e-11 of float dust that would read as a positive withdrawal or a gap month. And the benefit
+// rises with the spend from today, as SSA's own cost-of-living rise is meant to track prices; inflating it from the claim
+// month instead would make a later claim worth less in real terms, which is not what the owner typed. The floor at 0 is
+// the "no deposit" rule: a benefit larger than the spend is not saved into either pool. Nothing is withdrawn before F, so
+// a claim before the retirement age changes nothing until F, and those earlier benefit months are not banked either.
+//
+// The benefit is IN FORCE only with a claim age, a non-null amount for it above 0, and a spend. A typed 0 is stored and
+// shown as 0 but is numerically no benefit, and it is reported as not in force so no "Claims SSA" marker is drawn for it.
+// When the benefit is not in force the loop below runs the RT8 expression itself, so every RT8 figure is unchanged.
+//
+// THE GAP CAN NOW END BEFORE V. A gap month is still RT8's (F ≤ t < V, uncovered ≥ half a cent, the 401k reports a cent),
+// but a benefit can take the net below half a cent in the middle of the stretch, and from then on nothing is uncovered.
+// The gap is still ONE run (an empty O stays empty and the net only falls in today's dollars), and it ends at the first
+// month after its start that is not a gap month, or at V when every month to V is one. That first non-gap month is the
+// claim month (or F, if the claim came before the run began), so a gap closed by the benefit ends at the claim age on the
+// card and on the chart, not at the withdrawal age.
 
-import { RETIREMENT_INFLATION_DEFAULT_BP, RETIREMENT_MAX_AGE } from '@b8/contracts/retirement';
+import { RETIREMENT_INFLATION_DEFAULT_BP, RETIREMENT_MAX_AGE, type RetirementSettings } from '@b8/contracts/retirement';
 import { cents } from './giftMatch';
 
 /** A milestone that is behind today has no value and no marker; one exactly at today sits on today's point. */
@@ -145,6 +170,16 @@ export interface RetirementProjectionInput {
   annualSpendCents?: number | null;
   /** RT2: yearly inflation of the spend in whole basis points. Read only when a spend is set. */
   inflationBp?: number;
+  /**
+   * RT9: the whole-year age the household claims Social Security at (62 to 70). `null` or absent is "not claiming": no
+   * benefit, the RT8 result.
+   */
+  ssaClaimAge?: number | null;
+  /**
+   * RT9: the typed MONTHLY benefit for each claim age, integer cents in today's dollars, as the settings carry it. Only
+   * the key of `ssaClaimAge` is read; a `null` there is "no benefit", never a neighbouring age's amount.
+   */
+  ssaBenefits?: RetirementSettings['ssaBenefits'] | null;
 }
 
 /**
@@ -180,10 +215,19 @@ export interface RetirementDrawdown {
   monthlyK401Cents: number[];
   /**
    * RT8 (D4): the uncovered stretch, in months from today. `startMonths` is the first gap month s, `endMonths` the month
-   * the 401k starts paying (V, capped at C). The months s..endMonths−1 withdrew less than the spend and that shortfall is
-   * not carried forward. Null when there is no gap month or `lasts` is null.
+   * after its last gap month: the month the 401k starts paying (V, capped at C), or (RT9) the month a Social Security
+   * benefit takes the net withdrawal below half a cent, when that comes first. The months s..endMonths−1 withdrew less than
+   * the spend and that shortfall is not carried forward. Null when there is no gap month or `lasts` is null.
    */
   gap: { startMonths: number; endMonths: number } | null;
+  /**
+   * RT9: the Social Security benefit, present ONLY when it is in force (a claim age, a typed amount above 0 for exactly that
+   * age, and a spend). Absent, not null, otherwise, so a result with no benefit deep-equals RT8's. `claimMonths` is S, the
+   * month from today the benefit starts reducing the withdrawal (negative when the claim age is behind today: then it is
+   * in force from today's month, and before F nothing is withdrawn anyway). `monthlyCents` is the typed amount, today's
+   * dollars.
+   */
+  ssa?: { claimAge: number; monthlyCents: number; claimMonths: number };
 }
 
 export type RetirementProjection =
@@ -205,6 +249,11 @@ export type RetirementProjection =
     }
   /** `invalid-birth`: the birth year-month is after today's. `age-order`: retirement age is after the withdrawal age. */
   | { ok: false; reason: 'invalid-birth' | 'age-order' | 'invalid-today' };
+
+/** RT9: the `ssaBenefits` key of a claim age (62 is `age62`). */
+export function ssaKey(age: number): keyof RetirementSettings['ssaBenefits'] {
+  return `age${age}` as keyof RetirementSettings['ssaBenefits'];
+}
 
 /** Half away from zero, which is Math.round for the normal non-negative case. */
 function roundHalfAwayFromZero(x: number): number {
@@ -318,6 +367,12 @@ function projectDrawdown(
     monthlyK401Cents: [],
     gap: null,
   };
+  // RT9: the benefit, only when in force (see the header). `benefit` is 0 otherwise, and then the loop is RT8's.
+  const claimAge = input.ssaClaimAge ?? null;
+  const typed = claimAge === null ? null : (input.ssaBenefits?.[ssaKey(claimAge)] ?? null);
+  const S = claimAge === null ? 0 : 12 * claimAge - ageMonths;
+  const inForce = claimAge !== null && typed !== null && typed > 0;
+  if (inForce) drawdown.ssa = { claimAge, monthlyCents: typed, claimMonths: S };
   const calendar = (n: number) => {
     const total = now.year * 12 + (now.month - 1) + n;
     return { year: Math.floor(total / 12), month: (total % 12) + 1 };
@@ -335,11 +390,15 @@ function projectDrawdown(
   const g = Math.pow(growth, 1 / 12);
   const inflation = (10000 + inflationBp) / 10000;
   const monthly = spend / 12; // a fraction of a cent on purpose: never rounded per month
+  // RT9: the net of a claimed month in today's dollars, floored at 0 BEFORE inflating, so a benefit equal to the monthly
+  // spend is exactly 0 (no float dust) and a surplus is never deposited. Not rounded to a cent either.
+  const claimedMonthly = inForce ? Math.max(0, monthly - typed) : monthly;
   const values: number[] = []; // the reported total of every instant 0..E
   const k401Values: number[] = []; // the reported 401k band of every instant 0..E
   let k = 0;
   let o = 0;
   let gapStart: number | null = null;
+  let gapEnd: number | null = null;
   let overflow = false;
   let lasts: RetirementLasts | null = null;
   for (let t = 0; ; t++) {
@@ -368,13 +427,19 @@ function projectDrawdown(
       break;
     }
     if (t >= F) {
-      const due = monthly * Math.pow(inflation, t / 12);
+      const due = (inForce && t >= S ? claimedMonthly : monthly) * Math.pow(inflation, t / 12);
       // Phase 2 (before the withdrawal age) never touches the 401k; phase 3 takes it first and O completes the month.
       const payK = t >= V ? Math.min(k, due) : 0;
       const payO = Math.min(o, due - payK);
       // The uncovered part of a phase-2 month is dropped. It is a gap month only when it would show as a cent and the
       // 401k, which the rule keeps closed, still holds a reported cent; otherwise an empty O with no 401k is depletion.
-      if (t < V && gapStart === null && due - payO >= 0.5 && shownK >= 1) gapStart = t;
+      if (t < V) {
+        const gapMonth = due - payO >= 0.5 && shownK >= 1;
+        if (gapStart === null && gapMonth) gapStart = t;
+        // RT9: the run ends at its first covered month (the benefit took the net below half a cent); one run only, so a
+        // later month is never a second start.
+        else if (gapStart !== null && gapEnd === null && !gapMonth) gapEnd = t;
+      }
       k = (k - payK) * g;
       o = (o - payO) * g;
     }
@@ -400,7 +465,7 @@ function projectDrawdown(
   drawdown.monthlyCents = values;
   drawdown.monthlyK401Cents = k401Values;
   // V ≤ C because the withdrawal age is at most RETIREMENT_MAX_AGE; the min only keeps a band off the far side of the axis.
-  drawdown.gap = gapStart === null ? null : { startMonths: gapStart, endMonths: Math.min(V, C) };
+  drawdown.gap = gapStart === null ? null : { startMonths: gapStart, endMonths: gapEnd ?? Math.min(V, C) };
 
   // Today's point, every whole age strictly after today up to E, then E itself when it is not already one of them.
   const points: RetirementPoint[] = [{ kind: 'today', age: ageMonths / 12, monthsAhead: 0, year: now.year, month: now.month, valueCents: values[0] }];

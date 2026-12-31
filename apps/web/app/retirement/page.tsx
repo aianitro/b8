@@ -25,6 +25,9 @@ export const dynamic = 'force-dynamic';
 // RT8 TWO POOLS (plan/tasks/RT8-retirement-withdrawal-order): the spend comes from the other investments until the
 // first-withdrawal age and from the 401k first after it. When the other investments run out before that age, the "Lasts"
 // card carries one small amber line naming the uncovered ages and the chart shades them; the footnote says the order.
+//
+// RT9 SOCIAL SECURITY (plan/tasks/RT9-retirement-ssa-benefits): a chosen benefit reduces each withdrawal from the claim age.
+// The page itself only gains one clause in the drawdown footnote; the marker and the shorter gap arrive in the view.
 
 import { loadRetirement, databaseToday } from '@/lib/retirementStore';
 import { buildRetirementView } from '@/lib/retirementView';
@@ -90,8 +93,8 @@ export default async function RetirementPage() {
             <p data-note="drawdown" className="text-xs text-slate-400">
               Projected value in future dollars. The yearly spend, in today&apos;s dollars and rising with inflation, is withdrawn
               monthly from the retirement age: from other investments until the first-withdrawal age, then from the 401k first
-              and from other investments once the 401k is empty; no contributions are included, and the rate is a steady
-              average, not a forecast.
+              and from other investments once the 401k is empty. A Social Security benefit, when one is chosen, reduces the
+              withdrawal from the claim age; no contributions are included, and the rate is a steady average, not a forecast.
             </p>
           )}
         </>
