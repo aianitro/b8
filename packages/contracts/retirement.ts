@@ -34,6 +34,14 @@
 // claim age and all nine keys. `ssaBenefits` is strict, so `age61`, `age71` or any other key is refused. No net withdrawal,
 // start date or benefit-adjusted figure is stored or carried here: they are derived on read.
 //
+// RT12 BALANCE AGE: the settings gain one typed INPUT. `balanceAge` is the whole-year age (18 to 100, the same bounds as the
+// other ages) at which the page shows the card "Balance at N"; it is nominal (future dollars), as the chart is. It is never
+// null. The request field is OPTIONAL and PUT replaces the whole form: an omitted `balanceAge` is stored as
+// `RETIREMENT_BALANCE_AGE_DEFAULT` (88); an omitted field never keeps the previously stored value. The answer's `settings`
+// always carries it. A balance age before the retirement age is refused (equal is allowed), judged on the EFFECTIVE value,
+// so an omitted field with a retirement age above 88 is refused; the withdrawal age does not bound it. The balance at that
+// age is never stored: it is derived on read.
+//
 // NOTHING HERE READS A CLOCK. "Birth is not after today" needs the database's date, so it is the route's and the pure
 // projection function's rule (which take `today` as an argument), not a schema refinement.
 //
@@ -74,6 +82,8 @@ export const RETIREMENT_SSA_MAX_AGE = 70;
 export const RETIREMENT_SSA_AGES = [62, 63, 64, 65, 66, 67, 68, 69, 70] as const;
 /** The largest MONTHLY benefit, in integer cents (a sanity bound). Equals the database CHECKs; kept apart from the yearly spend bound. */
 export const RETIREMENT_MAX_SSA_MONTHLY_CENTS = 1_000_000;
+/** What an omitted `balanceAge` is stored as, and what the form prefills (whole years). Equals the column default. */
+export const RETIREMENT_BALANCE_AGE_DEFAULT = 88;
 /** The most accounts one save may link. */
 export const RETIREMENT_MAX_ACCOUNTS = 20;
 
@@ -141,6 +151,24 @@ function refuseAgeOrder(v: { retirementAge: number; withdrawalAge: number }, ctx
   }
 }
 
+/**
+ * A balance age before the retirement age is refused (equal is allowed); the issue sits on `balanceAge`. An omitted value
+ * (request only) is judged as the default it will be stored as, never as the previously stored value.
+ */
+function refuseBalanceAgeBeforeRetirement(
+  v: { retirementAge: number; balanceAge?: number },
+  ctx: z.RefinementCtx,
+): void {
+  const effective = v.balanceAge ?? RETIREMENT_BALANCE_AGE_DEFAULT;
+  if (effective < v.retirementAge) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['balanceAge'],
+      message: 'balance age must not be before the retirement age',
+    });
+  }
+}
+
 // ─── Requests and answers ────────────────────────────────────────────────────────────────────
 
 /**
@@ -157,6 +185,8 @@ export const RetirementSettingsRequestSchema = z
     // Optional (RT9): omitted claim age and omitted amounts are stored null; PUT replaces the whole form.
     ssaClaimAge: SsaClaimAgeSchema.nullable().optional(),
     ssaBenefits: SsaBenefitsRequestSchema.optional(),
+    // Optional (RT12): omitted balance age is stored as the default (PUT replaces the whole form); never null.
+    balanceAge: AgeSchema.optional(),
     accountIds: z
       .array(AccountIdSchema)
       .max(RETIREMENT_MAX_ACCOUNTS)
@@ -166,7 +196,8 @@ export const RetirementSettingsRequestSchema = z
         }
       }),
   })
-  .superRefine(refuseAgeOrder);
+  .superRefine(refuseAgeOrder)
+  .superRefine(refuseBalanceAgeBeforeRetirement);
 export type RetirementSettingsRequest = z.infer<typeof RetirementSettingsRequestSchema>;
 
 /** The stored settings as the answer shows them. */
@@ -179,9 +210,12 @@ export const RetirementSettingsSchema = z
     // Required in the answer (RT9): `null` claim age means not claiming; a `null` amount means nothing typed, never 0.
     ssaClaimAge: SsaClaimAgeSchema.nullable(),
     ssaBenefits: SsaBenefitsSchema,
+    // Required in the answer (RT12): whole years, never null.
+    balanceAge: AgeSchema,
     accountIds: z.array(AccountIdSchema).max(RETIREMENT_MAX_ACCOUNTS),
   })
-  .superRefine(refuseAgeOrder);
+  .superRefine(refuseAgeOrder)
+  .superRefine(refuseBalanceAgeBeforeRetirement);
 export type RetirementSettings = z.infer<typeof RetirementSettingsSchema>;
 
 /**

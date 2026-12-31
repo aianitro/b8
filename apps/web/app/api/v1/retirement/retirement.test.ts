@@ -24,6 +24,12 @@
 // benefits round-trip, a PUT that omits them stores null for all ten, a 0 is stored as 0, a claim age with a null amount
 // is accepted, refusals echo nothing and write nothing, and auth and scope still hold. RT1-I2's two answer-shape equality
 // lines gain the two new answer fields as nulls (the only RT-earlier expectations edited). Fabricated `zqrt9_` accounts.
+//
+// RT12 (RT12-I1 to RT12-I8, plan/tasks/RT12-retirement-balance-at-age/SPEC.md, GATES.md A0): the balance age round-trips, a
+// PUT that omits it stores 88 (never the earlier value), a row written without it reads back 88, 18 and 100 are accepted,
+// a balance age before the retirement age is refused on the EFFECTIVE value (88 when omitted), refusals echo nothing and
+// write nothing, and auth and scope still hold. RT1-I2's two answer-shape equality lines gain `balanceAge: 88`, the only
+// earlier expectations edited. Fabricated `zqrt12_` accounts.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -98,6 +104,8 @@ const clear = async () => {
   await q(`DELETE FROM accounts WHERE id LIKE 'zqrt3\\_%'`);
   await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt9\\_%'`);
   await q(`DELETE FROM accounts WHERE id LIKE 'zqrt9\\_%'`);
+  await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt12\\_%'`);
+  await q(`DELETE FROM accounts WHERE id LIKE 'zqrt12\\_%'`);
 };
 
 beforeAll(async () => {
@@ -129,12 +137,12 @@ describe('retirement route (RT1-I)', () => {
     await account('zqrt1_c', { subtype: 'roth' });
     const first = await put({ ...SETTINGS, accountIds: ['zqrt1_b', 'zqrt1_a'] });
     expect(first.status).toBe(200);
-    expect(data(first).settings).toEqual({ ...SETTINGS, annualSpendCents: null, inflationBp: 300, ...NO_SSA, accountIds: ['zqrt1_a', 'zqrt1_b'] });
+    expect(data(first).settings).toEqual({ ...SETTINGS, annualSpendCents: null, inflationBp: 300, ...NO_SSA, balanceAge: 88, accountIds: ['zqrt1_a', 'zqrt1_b'] });
     expect(data(await get()).settings).toEqual(data(first).settings);
     const next = { birthYear: 1975, birthMonth: 2, retirementAge: 62, withdrawalAge: 67, growthBp: 735 };
     const second = await put({ ...next, accountIds: ['zqrt1_c'] });
     expect(second.status).toBe(200);
-    expect(data(await get()).settings).toEqual({ ...next, annualSpendCents: null, inflationBp: 300, ...NO_SSA, accountIds: ['zqrt1_c'] });
+    expect(data(await get()).settings).toEqual({ ...next, annualSpendCents: null, inflationBp: 300, ...NO_SSA, balanceAge: 88, accountIds: ['zqrt1_c'] });
     expect((await q('SELECT count(*)::int AS n FROM retirement_settings')).rows[0].n).toBe(1);
     expect((await stored()).links).toEqual(['zqrt1_c']);
   });
@@ -639,5 +647,99 @@ describe('retirement route, Social Security benefits (RT9-I)', () => {
     const r = await get(readTok);
     expect(r.status).toBe(200);
     expect(data(r).settings).toMatchObject({ ssaClaimAge: 68, ssaBenefits: { ...NO_SSA.ssaBenefits, age68: 170_000 } });
+  });
+});
+
+describe('retirement route, balance age (RT12-I)', () => {
+  const balanceAgeOf = async () => (await q('SELECT balance_age FROM retirement_settings')).rows.map((r) => Number(r.balance_age));
+
+  it('RT12-I1 a row written with only RT1 and RT2 columns reads back balanceAge 88 and parses the answer schema', async () => {
+    await q(
+      `INSERT INTO retirement_settings (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp)
+       VALUES (TRUE, 1980, 6, 60, 65, 700, NULL, 300)`
+    );
+    const r = await get();
+    expect(r.status).toBe(200);
+    expect(RetirementSettingsResponseSchema.safeParse(r.body.data).success).toBe(true);
+    expect(data(r).settings?.balanceAge).toBe(88);
+  });
+
+  it('RT12-I2 PUT with balanceAge 92 then GET round-trips it exactly, in one row', async () => {
+    await account('zqrt12_a', { subtype: 'brokerage' });
+    const first = await put({ ...SETTINGS, balanceAge: 92, accountIds: ['zqrt12_a'] });
+    expect(first.status).toBe(200);
+    expect(data(first).settings?.balanceAge).toBe(92);
+    expect(data(await get()).settings).toEqual({ ...SETTINGS, annualSpendCents: null, inflationBp: 300, ...NO_SSA, balanceAge: 92, accountIds: ['zqrt12_a'] });
+    expect(await balanceAgeOf()).toEqual([92]);
+  });
+
+  it('RT12-I3 a second PUT omitting balanceAge stores 88; the earlier 92 is not kept (negative control)', async () => {
+    await put({ ...SETTINGS, balanceAge: 92, accountIds: [] });
+    expect(await balanceAgeOf()).toEqual([92]);
+    const second = await put({ ...SETTINGS, accountIds: [] });
+    expect(second.status).toBe(200);
+    expect(data(second).settings?.balanceAge).toBe(88);
+    expect(data(await get()).settings?.balanceAge).toBe(88);
+    expect(await balanceAgeOf()).toEqual([88]);
+  });
+
+  it('RT12-I4 18 (with retirement age 18) and 100 are accepted and stored', async () => {
+    const low = await put({ ...SETTINGS, retirementAge: 18, withdrawalAge: 18, balanceAge: 18, accountIds: [] });
+    expect(low.status).toBe(200);
+    expect(await balanceAgeOf()).toEqual([18]);
+    const high = await put({ ...SETTINGS, balanceAge: 100, accountIds: [] });
+    expect(high.status).toBe(200);
+    expect(await balanceAgeOf()).toEqual([100]);
+    expect(data(await get()).settings?.balanceAge).toBe(100);
+  });
+
+  it('RT12-I5 17, 101, 88.5, "88", null, and 59 against retirement age 60 are each 400; nothing written, nothing echoed', async () => {
+    await put({ ...SETTINGS, balanceAge: 90, accountIds: [] });
+    const before = await stored();
+    for (const v of [17, 101, 88.5, '88', null, 59]) {
+      const r = await put({ ...SETTINGS, birthYear: 1971, balanceAge: v, accountIds: [] });
+      expect(r.status, String(v)).toBe(400);
+      expect(r.body.success).toBe(false);
+      expect(await stored(), String(v)).toEqual(before);
+      if (typeof v === 'number') expect(r.text, String(v)).not.toContain(String(v));
+      expect(r.text).not.toContain('1971');
+    }
+    expect(await balanceAgeOf()).toEqual([90]);
+  });
+
+  it('RT12-I6 retirement age 95 with balanceAge omitted is 400 and writes nothing (links and other settings unchanged)', async () => {
+    await account('zqrt12_a', { subtype: 'brokerage' });
+    await account('zqrt12_b', { subtype: '401k' });
+    await put({ ...SETTINGS, accountIds: ['zqrt12_a'] });
+    const before = await stored();
+    const r = await put({ ...SETTINGS, retirementAge: 95, withdrawalAge: 95, growthBp: 500, accountIds: ['zqrt12_a', 'zqrt12_b'] });
+    expect(r.status).toBe(400);
+    expect(await stored()).toEqual(before);
+    expect(before.links).toEqual(['zqrt12_a']);
+  });
+
+  it('RT12-I7 401 with no credential, 403 for a read-scope PUT, 200 for a read-scope GET carrying balanceAge', async () => {
+    await put({ ...SETTINGS, balanceAge: 91, accountIds: [] });
+    expect((await get(null)).status).toBe(401);
+    expect((await put({ ...SETTINGS, balanceAge: 70, accountIds: [] }, null)).status).toBe(401);
+    const refused = await put({ ...SETTINGS, balanceAge: 70, accountIds: [] }, readTok);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.code).toBe('INSUFFICIENT_SCOPE');
+    expect(await balanceAgeOf()).toEqual([91]);
+    const r = await get(readTok);
+    expect(r.status).toBe(200);
+    expect(data(r).settings?.balanceAge).toBe(91);
+  });
+
+  it('RT12-I8 raising the retirement age above 88 without sending balanceAge is refused: the effective 88 is judged, not the stored value', async () => {
+    await put({ ...SETTINGS, balanceAge: 95, accountIds: [] });
+    expect(await balanceAgeOf()).toEqual([95]);
+    const before = await stored();
+    // The stored 95 would allow retirement at 90; the omitted field is 88, which does not.
+    const r = await put({ ...SETTINGS, retirementAge: 90, withdrawalAge: 90, accountIds: [] });
+    expect(r.status).toBe(400);
+    expect(await stored()).toEqual(before);
+    // Sent explicitly, the same raise is accepted.
+    expect((await put({ ...SETTINGS, retirementAge: 90, withdrawalAge: 90, balanceAge: 95, accountIds: [] })).status).toBe(200);
   });
 });

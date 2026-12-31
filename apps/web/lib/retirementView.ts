@@ -54,9 +54,21 @@
 // `ssaMonths` is how many benefit months that window holds (1 to 12): the sentence says "a year" only for twelve and "over
 // the next N months" otherwise, and the monthly figure is the window's average (`ssaMonthlyCents`), never the sum over 12,
 // so a claim-year or closing-year window does not understate the benefit. The end point has an empty window and no figure.
+//
+// RT12 BALANCE AT N (plan/tasks/RT12-retirement-balance-at-age, owner D1-D3, GATES A0). One more headline, always the LAST
+// one, "Balance at N", N the stored `balanceAge`: four cards without a spend, five with one. Its figure is READ from what the
+// projection already returned, never from a second projection: with a spend it is `drawdown.monthlyCents[n]`, the very
+// array the chart's points are read from, so the card equals the chart point at age N to the cent; with no spend it is
+// RT1's growth-only `valueAfterMonths(start, growth, n)`, which is also how RT1's points are built, and which keeps going
+// past the withdrawal age where the chart stops. n = 12 × N − ageMonths, from the projection's month-only age, so no clock
+// is read. The branches, first match wins (`balanceHeadline`): no balance, an age behind today, an unknown drawdown, money
+// already gone (EQUAL to the depletion month counts as gone, because the reported balance there is already 0), otherwise
+// the figure. "—" is every unknown; a zero figure is shown only when the money has run out, and the age in "Ran out at age
+// A" is floored exactly as the "Lasts until age" card floors it, so the two cards never name different ages.
 
 import type { RetirementAccountChoice, RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
 import {
+  RETIREMENT_BALANCE_AGE_DEFAULT,
   RETIREMENT_DEFAULTS,
   RETIREMENT_INFLATION_DEFAULT_BP,
   RETIREMENT_MAX_SSA_MONTHLY_CENTS,
@@ -208,7 +220,10 @@ export type RetirementView =
       kind: 'projection';
       ageMonths: number;
       rateText: string;
-      /** Three slots (today, at the retirement age, the yearly spend); a fourth, "how long it lasts", with a spend. */
+      /**
+   * Three slots (today, at the retirement age, the yearly spend); a fourth, "how long it lasts", with a spend. RT12: then
+   * "Balance at N", always last, so four without a spend and five with one; indices 0 to 3 keep their meaning.
+   */
       headlines: RetirementHeadline[];
       /** RT2: null with no spend (the RT1 page); otherwise the line that states the spend. */
       drawdown: { spendText: string } | null;
@@ -337,6 +352,18 @@ export function buildRetirementView(input: {
     const card = lastsHeadline(lasts, start.startCents === null);
     headlines.push(gapSpan === null ? card : { ...card, note: `Uncovered from age ${Math.floor(gapSpan.from)} to ${Math.floor(gapSpan.to)}` });
   }
+  // RT12: the balance card, last, in every projection view (see the header and `balanceHeadline`).
+  headlines.push(
+    balanceHeadline({
+      balanceAge: settings.balanceAge,
+      birthYear: settings.birthYear,
+      birthMonth: settings.birthMonth,
+      ageMonths: projection.ageMonths,
+      startCents: start.startCents,
+      growthBp: settings.growthBp,
+      drawdown: drawdown === undefined ? null : { lasts, monthlyCents: drawdown.monthlyCents },
+    }),
+  );
 
   // RT8: the 401k band of month n. With a spend it is the drawdown's own per-pool figure; with none (or for today's
   // point of an unknown drawdown) it is the 401k pool grown alone, which is the RT1 expression of that pool.
@@ -562,6 +589,46 @@ function lastsHeadline(lasts: RetirementLasts | null, noStart: boolean): Retirem
   return { title: 'Lasts until age', value: String(Math.floor(lasts.ageMonths / 12)), sub: monthYear(lasts.year, lasts.month) };
 }
 
+/**
+ * RT12: the "Balance at N" card. n = 12 × N − ageMonths is the whole months from today's month to the birthday month of
+ * age N. The first branch that applies wins (spec "The card, fully stated"):
+ *   1. no starting balance: "—", "No balance yet";
+ *   2. n < 0: "—", "Age N is behind today" (the same words the "At <age>" card uses for a passed age);
+ *   3. a spend whose drawdown is unknown (an overflow): "—", the "Lasts" card's own "Too large to project exactly";
+ *   4. a spend that runs out at or before month n: a zero figure, "Ran out at age A", A floored like "Lasts until age";
+ *   5. otherwise the reported balance at month n with the birthday's month and year.
+ * Branch 4 uses `<=`: at the depletion month itself the reported balance is already 0, so calling it "still positive"
+ * would show a month under a zero figure. With a spend that lasts past 100, `monthlyCents` holds every month up to age 100,
+ * and N is at most 100, so month n is always in it. Without a spend the growth-only value has no overflow branch in the
+ * spec; if `valueAfterMonths` leaves the exact range (a figure far beyond any real one), the card shows "—" with the same
+ * "Too large to project exactly" rather than a month under a dash, so "—" always carries its reason.
+ */
+function balanceHeadline(input: {
+  balanceAge: number;
+  birthYear: number;
+  birthMonth: number;
+  ageMonths: number;
+  startCents: number | null;
+  growthBp: number;
+  /** Null with no spend; otherwise the drawdown's "lasts" and its reported monthly balances. */
+  drawdown: { lasts: RetirementLasts | null; monthlyCents: readonly number[] } | null;
+}): RetirementHeadline {
+  const { balanceAge, drawdown } = input;
+  const title = `Balance at ${balanceAge}`;
+  const n = 12 * balanceAge - input.ageMonths;
+  const tooLarge = { title, value: '—', sub: 'Too large to project exactly' };
+  if (input.startCents === null) return { title, value: '—', sub: 'No balance yet' };
+  if (n < 0) return { title, value: '—', sub: `Age ${balanceAge} is behind today` };
+  if (drawdown !== null && drawdown.lasts === null) return tooLarge;
+  const lasts = drawdown?.lasts ?? null;
+  if (lasts !== null && lasts.kind === 'until' && lasts.monthsAhead <= n) {
+    return { title, value: formatCents(0), sub: `Ran out at age ${Math.floor(lasts.ageMonths / 12)}` };
+  }
+  const cents = drawdown !== null ? (drawdown.monthlyCents[n] ?? null) : valueAfterMonths(input.startCents, input.growthBp, n);
+  if (cents === null) return tooLarge;
+  return { title, value: formatCents(cents), sub: monthYear(input.birthYear + balanceAge, input.birthMonth) };
+}
+
 /** The spend line: the amount, that it is in today's dollars, and the inflation it rises with (formatted as the growth rate). */
 function spendText(spendCents: number, inflationBp: number, retirement: RetirementMilestone): string {
   const from = retirement.status === 'future' ? `from age ${retirement.age}` : 'from today';
@@ -575,6 +642,8 @@ export interface RetirementFormValues {
   retirementAge: string;
   withdrawalAge: string;
   rate: string;
+  /** RT12: the balance age as text; 88 (the contract default) in the empty state. */
+  balanceAge: string;
   accountIds: string[];
 }
 
@@ -586,6 +655,7 @@ export function retirementFormValues(settings: RetirementSettings | null): Retir
       retirementAge: String(RETIREMENT_DEFAULTS.retirementAge),
       withdrawalAge: String(RETIREMENT_DEFAULTS.withdrawalAge),
       rate: basisPointsToPercentText(RETIREMENT_DEFAULTS.growthBp),
+      balanceAge: String(RETIREMENT_BALANCE_AGE_DEFAULT),
       accountIds: [],
     };
   }
@@ -595,6 +665,7 @@ export function retirementFormValues(settings: RetirementSettings | null): Retir
     retirementAge: String(settings.retirementAge),
     withdrawalAge: String(settings.withdrawalAge),
     rate: basisPointsToPercentText(settings.growthBp),
+    balanceAge: String(settings.balanceAge),
     accountIds: [...settings.accountIds],
   };
 }

@@ -50,6 +50,23 @@
 //                                                   the same points, labelled with the first carrying point's monthly cents
 // Superseded RT9-U6, RT10-U1, RT10-U5 and RT10-U8 are edited in place and marked "RT11 (superseded entry N)". Fabricated
 // `zqrt11_` ids; the worked examples A1-A7 of the spec, with their literals written out by hand.
+//
+// RT12 — the "Balance at N" card and the "Show balance at age" field (RT12-U1 to RT12-U16,
+// plan/tasks/RT12-retirement-balance-at-age/SPEC.md, GATES.md A0). Where each fact the spec names lives:
+//   - the card                        → the LAST element of `view.headlines`
+//   - its title "Balance at N"        → `.title`
+//   - its value (a figure, a zero figure when the money ran out, or "—")
+//                                     → `.value`, formatted from integer cents with `formatCents`
+//   - its sub (the birthday's month and year, "Ran out at age A", or the reason for "—")
+//                                     → `.sub`
+//   - the headline count              → `view.headlines.length`: 4 without a spend, 5 with one
+//   - the field's prefill             → `retirementFormValues(...).balanceAge`
+//   - the form's refusal and its PUT body
+//                                     → `submitRetirementSettings` in the form file, driven with a stubbed fetch
+// The earlier fixtures gain `balanceAge: 88`, which is what an existing row reads back as after the migration; the
+// earlier count, value-list and prefill assertions that the new card or field changes by design are listed in
+// EVIDENCE.md. The baseline comparisons (RT10-U1, RT11-U1) go through `pre12View`, which removes exactly the balance card.
+// Fabricated `zqrt12_` ids; the worked examples B1-B8 of the spec, with their literals written out by hand.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -83,7 +100,8 @@ import {
   ssaMonthlyCents,
 } from './retirementView';
 import { RETIREMENT_SSA_AGES, dollarsToCents } from '@b8/contracts/retirement';
-import RetirementSettingsForm from '@/components/RetirementSettingsForm';
+import RetirementSettingsForm, { submitRetirementSettings } from '@/components/RetirementSettingsForm';
+import { valueAfterMonths } from './domain/retirementProjection';
 import RetirementEditButton from '@/components/RetirementEditButton';
 import { RetirementTipBody } from '@/components/charts/RetirementProjectionChart';
 import RetirementProjectionChart from '@/components/charts/RetirementProjectionChart';
@@ -106,6 +124,8 @@ const NO_SSA = {
 } satisfies Pick<RetirementSettings, 'ssaClaimAge' | 'ssaBenefits'>;
 const SETTINGS: RetirementSettings = {
   birthYear: 1980, birthMonth: 6, retirementAge: 60, withdrawalAge: 65, growthBp: 700, annualSpendCents: null, inflationBp: 300, ...NO_SSA,
+  // RT12: every earlier fixture is a row read back after the migration, so it carries the default balance age.
+  balanceAge: 88,
   accountIds: ['zqrt1_a', 'zqrt1_b', 'zqrt1_c'],
 };
 const reading = (accountId: string, valueCents: number | null): RetirementReading =>
@@ -138,7 +158,7 @@ describe('RT1-U1 the chart', () => {
   it('RT1-U1 the marker ages come from the stored settings, so other ages move the markers', () => {
     const v = projection(buildRetirementView({ settings: { ...SETTINGS, retirementAge: 58, withdrawalAge: 62 }, readings: [reading('zqrt1_a', 100_000)], today: TODAY }));
     expect(v.markers).toEqual([{ age: 58, label: 'Retire' }, { age: 62, label: 'Withdrawals' }]);
-    expect(v.headlines.map((h) => h.title)).toEqual(['Today', 'At 58', 'Annual spending']);
+    expect(v.headlines.map((h) => h.title)).toEqual(['Today', 'At 58', 'Annual spending', 'Balance at 88']);
     // The axis starts at today's fractional age and reaches the withdrawal marker.
     expect(v.domain).toEqual([46.5, 62]);
     expect(src).not.toMatch(/\b(60|65)\b/);
@@ -175,7 +195,7 @@ describe('RT1-U4 no starting value', () => {
   it('RT1-U4 a null start renders "—" in every headline slot (spend blank) and no series', () => {
     for (const readings of [[], [reading('zqrt1_a', null)]]) {
       const v = projection(buildRetirementView({ settings: SETTINGS, readings, today: TODAY }));
-      expect(v.headlines.map((h) => h.value)).toEqual(['—', '—', '—']);
+      expect(v.headlines.map((h) => h.value)).toEqual(['—', '—', '—', '—']);
       expect(v.points).toEqual([]);
       expect(v.markers).toEqual([]);
     }
@@ -187,7 +207,7 @@ describe('RT1-U4 no starting value', () => {
     const unread = projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', null)], today: TODAY }));
     expect(unread.notices.join(' ')).toMatch(/None of the linked accounts has a balance yet/);
     const zero = projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', 0)], today: TODAY }));
-    expect(zero.headlines.map((h) => h.value)).toEqual([formatCents(0), formatCents(0), '—']);
+    expect(zero.headlines.map((h) => h.value)).toEqual([formatCents(0), formatCents(0), '—', formatCents(0)]);
     expect(zero.points.length).toBeGreaterThan(0);
     // The figure itself: whole dollars with a currency sign and grouping, and the dash only for null.
     expect(formatCents(0)).not.toBe('—');
@@ -223,7 +243,7 @@ describe('RT1-U6 a passed age', () => {
     const both = projection(buildRetirementView({
       settings: { ...SETTINGS, birthYear: 1960, birthMonth: 1 }, readings: [reading('zqrt1_a', 100_000)], today: TODAY,
     }));
-    expect(both.headlines.map((h) => h.value)).toEqual([formatCents(100_000), 'Reached', '—']);
+    expect(both.headlines.map((h) => h.value)).toEqual([formatCents(100_000), 'Reached', '—', formatCents(416_397)]);
     expect(both.markers).toEqual([]);
     expect(both.points).toHaveLength(1);
     expect(both.notices.join(' ')).toMatch(/already reached/);
@@ -245,7 +265,7 @@ describe('RT1-U7 the rate', () => {
 describe('RT1-U8 the empty state', () => {
   it('RT1-U8 with no settings row the view is empty and the form is prefilled 60 / 65 / 7 with the birth blank', () => {
     expect(buildRetirementView({ settings: null, readings: [], today: TODAY })).toEqual({ kind: 'empty' });
-    expect(retirementFormValues(null)).toEqual({ birthYear: '', birthMonth: '', retirementAge: '60', withdrawalAge: '65', rate: '7', accountIds: [] });
+    expect(retirementFormValues(null)).toEqual({ birthYear: '', birthMonth: '', retirementAge: '60', withdrawalAge: '65', rate: '7', balanceAge: '88', accountIds: [] });
     const html = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts: [] }));
     expect(html).toMatch(/<input[^>]*value="60"/);
     expect(html).toMatch(/<input[^>]*value="65"/);
@@ -296,6 +316,8 @@ describe('RT1-U11 the headline figures', () => {
       { title: 'Today', value: formatCents(10_000_000), sub: 'Age 59 years 6 months' },
       { title: 'At 60', value: formatCents(10_344_080), sub: 'June 2027' },
       { title: 'Annual spending', value: '—', sub: 'Not set' },
+      // RT12: the balance card, last; 342 months of 7% growth from the start.
+      { title: 'Balance at 88', value: formatCents(68_776_119), sub: 'June 2055' },
     ]);
     expect(v.rateText).toBe('7%');
   });
@@ -326,6 +348,8 @@ const FORM = 'components/RetirementSettingsForm.tsx';
 /** The RT2 worked examples' settings: birth 1966-12 (age 60 on 2026-12-30), ages 60/65, no growth or inflation. */
 const DD: RetirementSettings = {
   birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 65, growthBp: 0, annualSpendCents: 2_400_000, inflationBp: 0, ...NO_SSA,
+  // RT12: every earlier fixture is a row read back after the migration, so it carries the default balance age.
+  balanceAge: 88,
   accountIds: ['zqrt1_a'],
 };
 const E1 = () => projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', 6_000_000)], today: TODAY }));
@@ -374,14 +398,14 @@ describe('RT2-U1 the form fields', () => {
     // A stored 0 is a real zero spend (GATES A0-1) and prefills "0", not blank.
     expect(retirementDrawdownFormValues({ ...DD, annualSpendCents: 0 }).spend).toBe('0');
     // RT1's own prefill is unchanged by the two new fields.
-    expect(Object.keys(retirementFormValues(DD)).sort()).toEqual(['accountIds', 'birthMonth', 'birthYear', 'rate', 'retirementAge', 'withdrawalAge']);
+    expect(Object.keys(retirementFormValues(DD)).sort()).toEqual(['accountIds', 'balanceAge', 'birthMonth', 'birthYear', 'rate', 'retirementAge', 'withdrawalAge']);
   });
 });
 
 describe('RT2-U2 the fourth headline, E1', () => {
   it('RT2-U2 four headlines; the fourth reads "Lasts until age 62", sub "June 2029"; the first three are today, retire age, spend', () => {
     const v = E1();
-    expect(v.headlines).toHaveLength(4);
+    expect(v.headlines).toHaveLength(5);
     expect(v.headlines.slice(0, 3).map((h) => h.title)).toEqual(['Today', 'At 60', 'Annual spending']);
     expect(v.headlines[0].value).toBe(formatCents(6_000_000));
     expect(v.headlines[1].value).toBe(formatCents(6_000_000));
@@ -410,7 +434,7 @@ describe('RT2-U4 a null spend is the RT1 page', () => {
     const settings = { ...SETTINGS, birthYear: 1967, birthMonth: 6, retirementAge: 60, withdrawalAge: 61 };
     const readings = [reading('zqrt1_a', 10_000_000)];
     const v = projection(buildRetirementView({ settings, readings, today: TODAY }));
-    expect(v.headlines).toHaveLength(3);
+    expect(v.headlines).toHaveLength(4);
     expect(v.drawdown).toBeNull();
     // Inflation alone changes nothing on the page.
     expect(buildRetirementView({ settings: { ...settings, inflationBp: 2500 }, readings, today: TODAY })).toEqual(v);
@@ -490,7 +514,7 @@ describe('RT2-U8 the spend line and the Annual spending card', () => {
 describe('RT2-U9 null start versus zero start with a spend', () => {
   it('RT2-U9 a null start shows "—" in the three balance slots, the spend card keeps its figure and no points; a zero start shows a zero figure (negative control)', () => {
     const none = projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', null)], today: TODAY }));
-    expect(none.headlines.map((h) => h.value)).toEqual(['—', '—', formatCents(2_400_000), '—']);
+    expect(none.headlines.map((h) => h.value)).toEqual(['—', '—', formatCents(2_400_000), '—', '—']);
     expect(none.points).toEqual([]);
     expect(none.markers).toEqual([]);
     const zero = projection(buildRetirementView({ settings: DD, readings: [reading('zqrt1_a', 0)], today: TODAY }));
@@ -635,6 +659,8 @@ const RT8_ACCOUNTS = [
 /** The RT8 worked examples' settings: birth 1966-12 (age 60), ages 60/62, no growth or inflation, spend 2,400,000. */
 const TWO: RetirementSettings = {
   birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 62, growthBp: 0, annualSpendCents: 2_400_000, inflationBp: 0, ...NO_SSA,
+  // RT12: every earlier fixture is a row read back after the migration, so it carries the default balance age.
+  balanceAge: 88,
   accountIds: ['zqrt8_k', 'zqrt8_b'],
 };
 const view8 = (k: number | null, o: number | null, over: Partial<RetirementSettings> = {}) =>
@@ -652,7 +678,7 @@ const VX11 = () => view8(1_000_000, 500_000, { growthBp: 1200, annualSpendCents:
 describe('RT8-U1 the view of X1', () => {
   it('RT8-U1 four headlines; "Lasts until age 66", sub "February 2033", line "Uncovered from age 60 to 62"; markers, gap band and domain', () => {
     const v = VX1();
-    expect(v.headlines).toHaveLength(4);
+    expect(v.headlines).toHaveLength(5);
     expect(v.headlines.slice(0, 3)).toEqual([
       { title: 'Today', value: formatCents(11_000_000), sub: 'Age 60 years' },
       { title: 'At 60', value: formatCents(11_000_000), sub: 'December 2026' },
@@ -728,7 +754,7 @@ describe('RT8-U4 two bands only when both pools hold money', () => {
 describe('RT8-U5 when the gap line is absent', () => {
   it('RT8-U5 no line with a null spend, no start, an unknown drawdown or no gap; with a gap the grid still has four cards', () => {
     const noSpend = view8(10_000_000, 1_000_000, { annualSpendCents: null });
-    expect(noSpend.headlines).toHaveLength(3);
+    expect(noSpend.headlines).toHaveLength(4);
     expect(noSpend.gap).toBeNull();
     expect(noSpend.headlines.some((h) => h.note !== undefined)).toBe(false);
     const noStart = view8(null, null);
@@ -739,8 +765,8 @@ describe('RT8-U5 when the gap line is absent', () => {
     expect(huge.gap).toBeNull();
     expect(huge.headlines[3].note).toBeUndefined();
     expect(VX3().headlines[3].note).toBeUndefined();
-    expect(VX1().headlines).toHaveLength(4);
-    expect(read(PAGE)).toContain("view.headlines.length === 4 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4'");
+    expect(VX1().headlines).toHaveLength(5);
+    expect(read(PAGE)).toContain("view.headlines.length === 5 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5' : 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4'");
   });
 });
 
@@ -1180,6 +1206,19 @@ const VIEW_FIXTURE_TEXT = read('lib/domain/retirementDraws.baseline.fixture.json
 const VIEW_FIXTURE = JSON.parse(VIEW_FIXTURE_TEXT) as { baseSha: string; view: { name: string; input: Parameters<typeof buildRetirementView>[0]; result: RetirementView }[] };
 const RT10_POINT_KEYS = ['balances', 'source'] as const;
 /**
+ * RT12: the baseline fixture predates the balance age (its settings have no `balanceAge`) and the "Balance at N" card. The
+ * view is built as an existing row reads back after the migration (balance age 88), the card is checked to be the LAST
+ * headline, and exactly that one card is removed, so every other key, the first headlines included, is still compared
+ * with the frozen baseline. The card itself is RT12-U1..U11's.
+ */
+const pre12View = (input: Parameters<typeof buildRetirementView>[0]): RetirementView => {
+  const v = buildRetirementView(input.settings === null ? input : { ...input, settings: { ...input.settings, balanceAge: 88 } });
+  if (v.kind !== 'projection') return v;
+  const last = v.headlines[v.headlines.length - 1];
+  if (last?.title !== 'Balance at 88') throw new Error('RT12: the last headline is not the balance card');
+  return { ...v, headlines: v.headlines.slice(0, -1) };
+};
+/**
  * RT11 (superseded entry 10): with a benefit in force a point's `ssa` is a window sum now and `ssaMonths` is new, so both
  * are stripped for those sets; a surplus set's `value` and `other` also move. Sets with no benefit keep the RT10 strip.
  */
@@ -1223,7 +1262,7 @@ describe('RT10-U1 additivity against the 0b3213e baseline', () => {
     for (const k of RT10_POINT_KEYS) expect(VIEW_FIXTURE_TEXT).not.toContain(`"${k}"`);
     let withPoints = 0;
     for (const { name, input, result } of VIEW_FIXTURE.view) {
-      const v = buildRetirementView(input);
+      const v = pre12View(input);
       // RT11 (superseded entry 10): the extra keys stripped for a benefit in force, and the moved values of a surplus set.
       const extra = [...(viewInForce(input) ? RT11_SSA_POINT_KEYS : []), ...(viewSurplus(input) ? RT11_SURPLUS_POINT_KEYS : [])];
       expect(stripPoints(v, extra), name).toEqual(stripPoints(result, extra));
@@ -1575,7 +1614,7 @@ describe('RT11-U1 additivity of the view', () => {
   it('RT11-U1 no-benefit and b ≤ m sets are byte-identical after the strip; split, gap, markers, domain, headlines unchanged for every set', () => {
     const surplus: string[] = [];
     for (const { name, input, result } of VIEW_FIXTURE.view) {
-      const v = buildRetirementView(input);
+      const v = pre12View(input);
       if (!viewSurplus(input)) {
         const extra = viewInForce(input) ? RT11_SSA_POINT_KEYS : [];
         expect(stripPoints(v, extra), name).toEqual(stripPoints(result, extra));
@@ -1856,5 +1895,329 @@ describe('RT11-U14 a missing monthly figure is never shown as zero (REVIEW-1 N4)
       expect(c).toContain('Social Security (yearly)');
       expect(c).not.toContain('/mo');
     }
+  });
+});
+
+// ─── RT12: the "Balance at N" card (worked examples B1-B8; today 2026-12-30) ──────────────────────────────────────────
+
+const RT12_ACCOUNTS = [
+  { id: 'zqrt12_k', name: 'ZQRT12 Plan', type: 'investment', subtype: '401k' },
+  { id: 'zqrt12_b', name: 'ZQRT12 Brokerage', type: 'investment', subtype: 'brokerage' },
+];
+/** B1-B3: birth 1966-12 (age 60.0, ageMonths 720), ages 60 / 60, no growth or inflation, spend 3,600,000 a year. */
+const B12: RetirementSettings = {
+  birthYear: 1966, birthMonth: 12, retirementAge: 60, withdrawalAge: 60, growthBp: 0, annualSpendCents: 3_600_000, inflationBp: 0,
+  ...NO_SSA, balanceAge: 88, accountIds: ['zqrt12_b'],
+};
+const view12 = (over: Partial<RetirementSettings>, readings: RetirementReading[] = [reading('zqrt12_b', 7_200_000)]) =>
+  projection(buildRetirementView({ settings: { ...B12, ...over }, readings, today: TODAY, accounts: RT12_ACCOUNTS }));
+const card12 = (v: RetirementView & { kind: 'projection' }) => v.headlines[v.headlines.length - 1];
+const B1 = () => view12({ balanceAge: 61 });
+const B2 = () => view12({ balanceAge: 62 });
+const B3 = () => view12({ balanceAge: 88 });
+const B4 = (balanceAge: number) => view12({ annualSpendCents: 0, balanceAge });
+const B5 = (balanceAge = 88) => view12({ annualSpendCents: null, growthBp: 1200, withdrawalAge: 65, balanceAge });
+
+describe('RT12-U1 B1: spend, balance still positive', () => {
+  it('RT12-U1 "Balance at 61" reads 3,600,000 with "December 2027", last of five, equal to the chart point at 61', () => {
+    const v = B1();
+    expect(v.headlines).toHaveLength(5);
+    expect(card12(v)).toEqual({ title: 'Balance at 61', value: formatCents(3_600_000), sub: 'December 2027' });
+    expect(v.headlines.slice(0, 4).map((h) => h.title)).toEqual(['Today', 'At 60', 'Annual spending', 'Lasts until age']);
+    // Indices 0 to 3 do not depend on the balance age at all.
+    expect(v.headlines.slice(0, 4)).toEqual(view12({ balanceAge: 100 }).headlines.slice(0, 4));
+    const at61 = v.points.find((p) => p.age === 61)!;
+    expect(at61.value * 100).toBe(3_600_000);
+    expect(card12(v).value).toBe(formatCents(at61.value * 100));
+  });
+  it('RT12-U1 NEGATIVE: not the figure one month early (n = 11) or late (n = 13)', () => {
+    const value = card12(B1()).value;
+    expect(value).not.toBe(formatCents(3_900_000));
+    expect(value).not.toBe(formatCents(3_300_000));
+  });
+});
+
+describe('RT12-U2 B2: ran out exactly at the balance age (equal counts)', () => {
+  it('RT12-U2 "Ran out at age 62" with a zero figure, never a month sub or "—"', () => {
+    const c = card12(B2());
+    expect(c).toEqual({ title: 'Balance at 62', value: formatCents(0), sub: 'Ran out at age 62' });
+    expect(c.sub).not.toBe('December 2028');
+    expect(c.value).not.toBe('—');
+    expect(c.sub).not.toBe('Ran out at age 63');
+  });
+});
+
+describe('RT12-U3 B3: ran out well before the balance age', () => {
+  it('RT12-U3 the card still shows at 88, with "Ran out at age 62"; the sub does not name 88', () => {
+    const v = B3();
+    expect(v.headlines).toHaveLength(5);
+    expect(v.points.some((p) => p.age === 88)).toBe(false);
+    const c = card12(v);
+    expect(c).toEqual({ title: 'Balance at 88', value: formatCents(0), sub: 'Ran out at age 62' });
+    expect(c.sub).not.toContain('88');
+  });
+});
+
+describe('RT12-U4 B4: the money lasts past 100', () => {
+  it('RT12-U4 a zero spend keeps 7,200,000 at 88 ("December 2054") and at 100 ("December 2066"), never "Ran out"', () => {
+    const at88 = card12(B4(88));
+    const at100 = card12(B4(100));
+    expect(at88).toEqual({ title: 'Balance at 88', value: formatCents(7_200_000), sub: 'December 2054' });
+    expect(at100).toEqual({ title: 'Balance at 100', value: formatCents(7_200_000), sub: 'December 2066' });
+    for (const c of [at88, at100]) expect(c.sub).not.toMatch(/Ran out/);
+    expect(`${B4(88).headlines[3].title} ${B4(88).headlines[3].value}`).toBe('Lasts past 100');
+  });
+});
+
+describe('RT12-U5 B5: no spend, growth only, beyond the chart', () => {
+  it('RT12-U5 the growth-only value at month 336 matches an independent monthly compound within 1 cent; four headlines', () => {
+    const v = B5();
+    expect(v.headlines).toHaveLength(4);
+    expect(v.domain[1]).toBe(65);
+    // The reference: plain doubles, one growth factor per month, 336 times, written without the helper.
+    let reference = 7_200_000;
+    const monthly = Math.pow(1.12, 1 / 12);
+    for (let t = 0; t < 336; t++) reference *= monthly;
+    const helper = valueAfterMonths(7_200_000, 1200, 336)!;
+    expect(Math.abs(helper - reference)).toBeLessThanOrEqual(1);
+    const c = card12(v);
+    expect(c).toEqual({ title: 'Balance at 88', value: formatCents(helper), sub: 'December 2054' });
+    expect(helper).toBeGreaterThan(7_200_000);
+    expect(c.value).not.toBe(formatCents(7_200_000));
+    expect(c.value).not.toBe('—');
+    const at65 = v.points.find((p) => p.age === 65)!;
+    expect(c.value).not.toBe(formatCents(Math.round(at65.value * 100)));
+  });
+});
+
+describe('RT12-U6 B6: a balance age behind today', () => {
+  it('RT12-U6 birth 1960-01: 65 is "—" with "Age 65 is behind today"; 67 is a figure with "January 2027"', () => {
+    const over = { birthYear: 1960, birthMonth: 1 };
+    const behind = card12(view12({ ...over, balanceAge: 65 }));
+    expect(behind).toEqual({ title: 'Balance at 65', value: '—', sub: 'Age 65 is behind today' });
+    expect(behind.value).not.toBe(formatCents(0));
+    const ahead = card12(view12({ ...over, balanceAge: 67 }));
+    expect(ahead.title).toBe('Balance at 67');
+    expect(ahead.sub).toBe('January 2027');
+    // One month of a 3,600,000 yearly spend from 7,200,000, with no growth.
+    expect(ahead.value).toBe(formatCents(6_900_000));
+  });
+});
+
+describe('RT12-U7 B7 and B8: no balance, and an unknown drawdown', () => {
+  it('RT12-U7 no linked account, or a linked account with no reading: "—" with "No balance yet", never a zero figure', () => {
+    for (const v of [view12({ accountIds: [] }, []), view12({}, [reading('zqrt12_b', null)])]) {
+      const c = card12(v);
+      expect(c).toEqual({ title: 'Balance at 88', value: '—', sub: 'No balance yet' });
+      expect(c.value).not.toBe(formatCents(0));
+    }
+    // Without a spend too.
+    expect(card12(view12({ annualSpendCents: null }, [])).sub).toBe('No balance yet');
+  });
+  it('RT12-U7 a start near 9,000,000,000,000,000 at 2500 bp with a spend is "—" with "Too large to project exactly", no throw', () => {
+    const v = view12({ growthBp: 2500 }, [reading('zqrt12_b', 9_000_000_000_000_000)]);
+    expect(card12(v)).toEqual({ title: 'Balance at 88', value: '—', sub: 'Too large to project exactly' });
+  });
+});
+
+describe('RT12-U8 a balance age reached this month', () => {
+  it('RT12-U8 n = 0 shows today\'s balance and this month, with and without a spend', () => {
+    for (const v of [view12({ balanceAge: 60 }), view12({ balanceAge: 60, annualSpendCents: null })]) {
+      const c = card12(v);
+      expect(c.value).toBe(v.headlines[0].value);
+      expect(c.value).toBe(formatCents(7_200_000));
+      expect(c.sub).toBe('December 2026');
+    }
+  });
+});
+
+describe('RT12-U9 the chart-facing facts do not move with the balance age', () => {
+  it('RT12-U9 markers, points, gap, split, domain and rateText of B1, B2, B4 and B5 equal the views at 88 and 100', () => {
+    const sets: [string, (age: number) => RetirementView & { kind: 'projection' }][] = [
+      ['B1', (balanceAge) => view12({ balanceAge })],
+      ['B4', (balanceAge) => B4(balanceAge)],
+      ['B5', (balanceAge) => B5(balanceAge)],
+      ['two-pool', (balanceAge) => view12({ balanceAge, withdrawalAge: 62, accountIds: ['zqrt12_k', 'zqrt12_b'] },
+        [reading('zqrt12_k', 3_000_000), reading('zqrt12_b', 5_000_000)])],
+    ];
+    for (const [name, make] of sets) {
+      const views = [61, 62, 88, 100].map(make);
+      for (const v of views.slice(1)) {
+        for (const key of ['markers', 'points', 'gap', 'split', 'domain', 'rateText', 'notices', 'drawdown'] as const) {
+          expect(v[key], `${name} ${key}`).toEqual(views[0][key]);
+        }
+      }
+    }
+  });
+});
+
+describe('RT12-U10 the card equals the chart point at every whole age', () => {
+  it('RT12-U10 two pools with a benefit claimed at 62: a point where one exists, else a zero figure with "Ran out at age A"', () => {
+    const at = (balanceAge: number) => view12(
+      { balanceAge, annualSpendCents: 2_400_000, withdrawalAge: 62, accountIds: ['zqrt12_k', 'zqrt12_b'], ssaClaimAge: 62,
+        ssaBenefits: { ...NO_SSA.ssaBenefits, age62: 100_000 } },
+      [reading('zqrt12_k', 3_000_000), reading('zqrt12_b', 5_000_000)],
+    );
+    const base = at(60);
+    const lastsAge = base.headlines[3].value;
+    expect(base.headlines[3].title).toBe('Lasts until age');
+    let withPoint = 0;
+    let without = 0;
+    for (let age = 60; age <= 100; age++) {
+      const v = at(age);
+      const c = card12(v);
+      expect(c.title).toBe(`Balance at ${age}`);
+      const point = v.points.find((p) => p.age === age);
+      if (point !== undefined) {
+        withPoint++;
+        expect(c.value, `age ${age}`).toBe(formatCents(Math.round(point.value * 100)));
+      } else {
+        without++;
+        expect(c, `age ${age}`).toEqual({ title: `Balance at ${age}`, value: formatCents(0), sub: `Ran out at age ${lastsAge}` });
+      }
+    }
+    expect(withPoint).toBeGreaterThan(1);
+    expect(without).toBeGreaterThan(1);
+  });
+});
+
+describe('RT12-U11 the four existing cards are unchanged', () => {
+  it('RT12-U11 B1 and B5: titles, values and subs of the earlier cards are the pre-change strings', () => {
+    expect(B1().headlines.slice(0, 4)).toEqual([
+      { title: 'Today', value: formatCents(7_200_000), sub: 'Age 60 years' },
+      { title: 'At 60', value: formatCents(7_200_000), sub: 'December 2026' },
+      { title: 'Annual spending', value: formatCents(3_600_000), sub: "From age 60, in today's dollars" },
+      { title: 'Lasts until age', value: '62', sub: 'December 2028' },
+    ]);
+    expect(B5().headlines.slice(0, 3)).toEqual([
+      { title: 'Today', value: formatCents(7_200_000), sub: 'Age 60 years' },
+      { title: 'At 60', value: formatCents(7_200_000), sub: 'December 2026' },
+      { title: 'Annual spending', value: '—', sub: 'Not set' },
+    ]);
+    expect(B4(88).headlines[3]).toEqual({ title: 'Lasts', value: 'past 100', sub: 'Still above zero at age 100' });
+  });
+  it('RT12-U11 an RT8 gap case keeps its "Uncovered from age 60 to 62" note on the fourth card, not on the balance card', () => {
+    const v = VX1();
+    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 62');
+    expect(card12(v).title).toBe('Balance at 88');
+    expect(card12(v).note).toBeUndefined();
+  });
+});
+
+describe('RT12-U12 the form values', () => {
+  it('RT12-U12 the empty state prefills "88", a stored 95 prefills "95", and the other keys are unchanged', () => {
+    expect(retirementFormValues(null).balanceAge).toBe('88');
+    const stored = retirementFormValues({ ...DD, retirementAge: 95, withdrawalAge: 95, balanceAge: 95 });
+    expect(stored.balanceAge).toBe('95');
+    const { balanceAge: _e, ...emptyRest } = retirementFormValues(null);
+    expect(emptyRest).toEqual({ birthYear: '', birthMonth: '', retirementAge: '60', withdrawalAge: '65', rate: '7', accountIds: [] });
+    const { balanceAge: _d, ...ddRest } = retirementFormValues(DD);
+    expect(ddRest).toEqual({ birthYear: '1966', birthMonth: '12', retirementAge: '60', withdrawalAge: '65', rate: '0', accountIds: ['zqrt1_a'] });
+  });
+});
+
+describe('RT12-U13 the form source and markup', () => {
+  const src = read(FORM);
+  const code = strip(src);
+  it('RT12-U13 label, caption, required, the FIELD class, the PUT body carries balanceAge; after the withdrawal age, before growth', () => {
+    expect(src).toContain('Show balance at age');
+    expect(src).toContain('Whole years, from the retirement age to 100. Shown as the card &quot;Balance at N&quot;.');
+    expect(code).toMatch(/Show balance at age\s*<input required inputMode="numeric" autoComplete="off" value=\{values\.balanceAge\}[^>]*className=\{FIELD\}/);
+    expect(code).toMatch(/body: JSON\.stringify\(\{[\s\S]*?\bbalanceAge,[\s\S]*?\}\)/);
+    const first = code.indexOf('First withdrawal at age');
+    const field = code.indexOf('Show balance at age');
+    const growth = code.indexOf('Growth per year');
+    expect(first).toBeGreaterThan(-1);
+    expect(field).toBeGreaterThan(first);
+    expect(growth).toBeGreaterThan(field);
+    // In no tab panel: it comes before the tablist and both panels.
+    expect(field).toBeLessThan(code.indexOf('role="tablist"'));
+    expect(field).toBeLessThan(code.indexOf('role="tabpanel"'));
+    const html = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts: [] }));
+    const input = inputNamed(html, /Show balance at age/);
+    expect(input).toMatch(/class="[^"]*\btext-base sm:text-sm\b/);
+    expect(input).toMatch(/min-h-11/);
+    expect(input).toMatch(/required=""/);
+    expect(input).toMatch(/value="88"/);
+    expect(html.indexOf('Show balance at age')).toBeLessThan(html.indexOf('role="tablist"'));
+    expect(html).toMatch(/<label class="[^"]*col-span-2[^"]*">Show balance at age/);
+    const editing = renderToStaticMarkup(createElement(RetirementSettingsForm, {
+      settings: { ...DD, retirementAge: 95, withdrawalAge: 95, balanceAge: 95 }, accounts: [],
+    }));
+    expect(inputNamed(editing, /Show balance at age/)).toMatch(/value="95"/);
+  });
+  it('RT12-U13 NEGATIVE: the PUT body never leaves balanceAge out (no conditional spread around it)', () => {
+    expect(code).not.toMatch(/\.\.\.\([^)]*balanceAge/);
+    expect(code).not.toMatch(/balanceAge:\s*undefined/);
+  });
+});
+
+describe('RT12-U14 the form refuses a bad balance age and sends nothing', () => {
+  const REFUSAL = 'Type the balance age as a whole number from the retirement age up to 100.';
+  const formFor = (balanceAge: string, retirementAge = '60') => ({
+    values: { ...retirementFormValues(DD), ...retirementDrawdownFormValues(DD), retirementAge, withdrawalAge: '95', balanceAge },
+    ssa: retirementSsaFormValues(DD),
+    offered: new Set(['zqrt1_a']),
+  });
+  const withFetch = async (form: ReturnType<typeof formFor>) => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const outcome = await submitRetirementSettings(form);
+      return { outcome, fetchMock };
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+  it.each([['88', '60'], ['100', '60'], ['70', '70']])('RT12-U14 accepts %j with retirement age %j and sends it as a number', async (balanceAge, retirementAge) => {
+    const { outcome, fetchMock } = await withFetch(formFor(balanceAge, retirementAge));
+    expect(outcome).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect(body.balanceAge).toBe(Number(balanceAge));
+    expect('balanceAge' in body).toBe(true);
+  });
+  it.each([['87', '88'], ['101', '60'], ['88.5', '60'], ['abc', '60'], ['', '60'], ['-1', '60']])(
+    'RT12-U14 refuses %j with retirement age %j with the fixed sentence, and fetch is not called',
+    async (balanceAge, retirementAge) => {
+      const { outcome, fetchMock } = await withFetch(formFor(balanceAge, retirementAge));
+      expect(outcome).toEqual({ ok: false, message: REFUSAL });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('RT12-U15 the page grid follows the headline count', () => {
+  it('RT12-U15 lg:grid-cols-5 for five cards, lg:grid-cols-4 for four, two per row below lg, no col-span, break-words kept', () => {
+    const page = read(PAGE);
+    const code = strip(page);
+    expect(code).toContain("view.headlines.length === 5 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5' : 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4'");
+    expect(code).not.toMatch(/lg:grid-cols-3|sm:grid-cols-3|grid-cols-1/);
+    expect(code).not.toContain('col-span');
+    expect(code).toContain('break-words font-mono');
+    const flat = page.replace(/\s+/g, ' ');
+    expect(flat).toContain(
+      'Projected value, not adjusted for inflation. Growth only: no contributions and no withdrawals are included, and the rate is a steady average, not a forecast.',
+    );
+    expect(flat).toContain(
+      "Projected value in future dollars. The yearly spend, in today&apos;s dollars and rising with inflation, is withdrawn monthly from the retirement age: from other investments until the first-withdrawal age, then from the 401k first and from other investments once the 401k is empty. A Social Security benefit, when one is chosen, reduces the withdrawal from the claim age; no contributions are included, and the rate is a steady average, not a forecast.",
+    );
+  });
+});
+
+describe('RT12-U16 the store reads and writes balance_age', () => {
+  it('RT12-U16 the SELECT, the INSERT column list and the UPDATE clause name balance_age; no 88 substituted on read', () => {
+    const code = strip(read(STORE));
+    expect(code).toMatch(/SELECT birth_year[\s\S]*?balance_age\s+FROM retirement_settings/);
+    expect(code).toMatch(/INSERT INTO retirement_settings\s*\(singleton,[\s\S]*?, balance_age\)\s*VALUES/);
+    expect(code).toContain('balance_age = EXCLUDED.balance_age');
+    expect(code).not.toMatch(/\?\?\s*88\b/);
+    const readAll = code.slice(code.indexOf('async function readAll'), code.indexOf('export async function loadRetirement'));
+    expect(readAll).toContain('balanceAge: Number(settingsRow.balance_age)');
+    expect(readAll).not.toContain('RETIREMENT_BALANCE_AGE_DEFAULT');
+    expect(readAll).not.toMatch(/balance_age\s*\?\?/);
+    // The default is applied once, for an omitted request field, in the save.
+    expect(code.match(/body\.balanceAge \?\? RETIREMENT_BALANCE_AGE_DEFAULT/g)).toHaveLength(1);
   });
 });

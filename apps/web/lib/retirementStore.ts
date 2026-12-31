@@ -70,11 +70,21 @@
 // or an omitted key inside it is written NULL and an earlier value cannot survive a form that did not send it. The column
 // list is spelled out once (`SSA_COLUMNS`) and read in the same order the contract lists the ages, so the SELECT, the
 // INSERT and the UPDATE cannot name different columns.
+//
+// ─── RT12: THE BALANCE AGE ────────────────────────────────────────────────────────────────────
+//
+// One more typed input on the same row (migrations/1795500000000_retirement_balance_age.sql): `balance_age`, an INTEGER
+// that is NOT NULL, so it is read back as stored and never replaced on read. The default 88 is applied in exactly one
+// place, the save: an omitted `balanceAge` is written as `RETIREMENT_BALANCE_AGE_DEFAULT` for the RT2 reason (a PUT
+// replaces the whole form, so a stale form that does not know the field cannot keep an earlier age). The column default is
+// never relied on for a write, and the read never substitutes 88 for anything: the column cannot be NULL, so there is
+// nothing to substitute.
 
 import db from './db';
 import { latestValuationByAccount } from './domain/valuation';
 import { numericToCents, ssaKey } from './domain/retirementProjection';
 import {
+  RETIREMENT_BALANCE_AGE_DEFAULT,
   RETIREMENT_INFLATION_DEFAULT_BP,
   RETIREMENT_SSA_AGES,
   type RetirementAccountChoice,
@@ -178,9 +188,10 @@ async function readAll(q: Queryable): Promise<RetirementSettingsResponse> {
       annual_spend_cents: number | null;
       inflation_bp: number;
       ssa_claim_age: number | null;
+      balance_age: number;
     } & Record<string, number | null>>(
       `SELECT birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp,
-              ssa_claim_age, ${SSA_COLUMNS.map((c) => c.column).join(', ')}
+              ssa_claim_age, ${SSA_COLUMNS.map((c) => c.column).join(', ')}, balance_age
          FROM retirement_settings`
     )
   ).rows[0];
@@ -201,6 +212,7 @@ async function readAll(q: Queryable): Promise<RetirementSettingsResponse> {
     ssaBenefits: Object.fromEntries(
       SSA_COLUMNS.map((c) => [c.key, settingsRow[c.column] === null ? null : Number(settingsRow[c.column])])
     ) as RetirementSettings['ssaBenefits'],
+    balanceAge: Number(settingsRow.balance_age),
     accountIds,
   };
   return { settings, accounts, readings: await linkedReadings(q, accountIds) };
@@ -240,19 +252,22 @@ export async function saveRetirement(body: RetirementSettingsRequest): Promise<R
       }
 
       // RT9: the claim age is the eighth parameter and the nine amounts follow it, in SSA_COLUMNS order. `?? null` turns an omitted field into
-      // NULL (PUT replaces the whole form); it never turns a null into a number.
+      // NULL (PUT replaces the whole form); it never turns a null into a number. RT12: the balance age is the last parameter
+      // ($18), after the nine amounts; an omitted one is written as the default, for the same whole-form reason.
       await q.query(
         `INSERT INTO retirement_settings
            (singleton, birth_year, birth_month, retirement_age, withdrawal_age, growth_bp, annual_spend_cents, inflation_bp,
-            ssa_claim_age, ${SSA_COLUMNS.map((c) => c.column).join(', ')})
-         VALUES (TRUE, $1, $2, $3, $4, $5, $6, $7, $8, ${SSA_COLUMNS.map((_c, i) => `$${i + 9}`).join(', ')})
+            ssa_claim_age, ${SSA_COLUMNS.map((c) => c.column).join(', ')}, balance_age)
+         VALUES (TRUE, $1, $2, $3, $4, $5, $6, $7, $8, ${SSA_COLUMNS.map((_c, i) => `$${i + 9}`).join(', ')},
+                 $${SSA_COLUMNS.length + 9})
          ON CONFLICT (singleton) DO UPDATE SET
            birth_year = EXCLUDED.birth_year, birth_month = EXCLUDED.birth_month,
            retirement_age = EXCLUDED.retirement_age, withdrawal_age = EXCLUDED.withdrawal_age,
            growth_bp = EXCLUDED.growth_bp,
            annual_spend_cents = EXCLUDED.annual_spend_cents, inflation_bp = EXCLUDED.inflation_bp,
            ssa_claim_age = EXCLUDED.ssa_claim_age,
-           ${SSA_COLUMNS.map((c) => `${c.column} = EXCLUDED.${c.column}`).join(', ')}`,
+           ${SSA_COLUMNS.map((c) => `${c.column} = EXCLUDED.${c.column}`).join(', ')},
+           balance_age = EXCLUDED.balance_age`,
         [
           body.birthYear,
           body.birthMonth,
@@ -263,6 +278,7 @@ export async function saveRetirement(body: RetirementSettingsRequest): Promise<R
           body.inflationBp ?? RETIREMENT_INFLATION_DEFAULT_BP,
           body.ssaClaimAge ?? null,
           ...SSA_COLUMNS.map((c) => body.ssaBenefits?.[c.key] ?? null),
+          body.balanceAge ?? RETIREMENT_BALANCE_AGE_DEFAULT,
         ]
       );
       await q.query(`DELETE FROM retirement_accounts`);

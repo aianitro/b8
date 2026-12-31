@@ -32,10 +32,19 @@
 // parse (`parseSsaForm` in lib/retirementView.ts) holds each amount to the MONTHLY bound on its own, because the shared
 // dollars parser's ceiling is the yearly spend's. A chosen claim age whose amount is blank is allowed (the household may
 // pick the age first); a hint says no benefit is used until that amount is typed.
+//
+// RT12: ONE MORE FIELD, the balance age (plan/tasks/RT12-retirement-balance-at-age). It sits in the main grid directly
+// after "First withdrawal at age", spanning both columns like the spend, and on no tab, because it shapes the headline row
+// rather than the accounts or the benefits. It is typed as a whole number exactly like the other ages (`whole`), and it is
+// checked here against the TYPED retirement age and 100 before anything is sent: the server would refuse the same body, but
+// its sentence names the contract's rule, while this one tells the household what to type. The PUT body ALWAYS carries
+// `balanceAge`: an omitted one would be stored as 88 (PUT replaces the whole form), silently undoing a saved age.
 
 import { useId, useRef, useState, useTransition, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  RETIREMENT_MAX_AGE,
+  RETIREMENT_MIN_AGE,
   RETIREMENT_SSA_AGES,
   dollarsToCents,
   percentToBasisPoints,
@@ -49,6 +58,9 @@ import {
   retirementFormValues,
   retirementSsaFormValues,
   ssaBlankHint,
+  type RetirementDrawdownFormValues,
+  type RetirementFormValues,
+  type RetirementSsaFormValues,
   type SsaBenefitKey,
 } from '@/lib/retirementView';
 
@@ -65,6 +77,81 @@ type TabId = (typeof TABS)[number]['id'];
 /** A whole number typed into a field, or NaN (the server's schema refuses NaN as not an integer). */
 const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN);
 
+/** RT12: the fixed refusal sentence for a balance age that is not a whole number from the retirement age to 100. */
+const BALANCE_AGE_REFUSAL = 'Type the balance age as a whole number from the retirement age up to 100.';
+
+/** The typed spend: null when blank (no drawdown), integer cents, or undefined when it does not parse. */
+function annualSpendCents(text: string): number | null | undefined {
+  const t = text.trim();
+  if (t === '') return null;
+  const parsed = dollarsToCents(t);
+  return parsed.ok ? parsed.cents : undefined;
+}
+
+/** What one Save ended in: saved, or the sentence to show (and, for a refused amount, the tab that holds it). */
+export type RetirementSubmitOutcome = { ok: true } | { ok: false; message: string; tab?: TabId };
+
+/**
+ * One Save, outside React so it is unit-tested with a stubbed fetch (RT12-U14; the repo has no DOM renderer). Every field is
+ * checked in on-screen order and the first refusal is returned WITHOUT calling fetch; only a body that passed all of them
+ * is sent, and `onSending` runs just before it is. RT12 moved this out of the component unchanged apart from the balance
+ * age: the sentences, their order and the body's other keys are the RT1, RT2 and RT9 ones.
+ */
+export async function submitRetirementSettings(
+  form: { values: RetirementFormValues & RetirementDrawdownFormValues; ssa: RetirementSsaFormValues; offered: ReadonlySet<string> },
+  onSending: () => void = () => {},
+): Promise<RetirementSubmitOutcome> {
+  const { values, ssa, offered } = form;
+  // RT12: judged against the typed retirement age. A retirement age that does not parse leaves only the 18..100 bounds
+  // here; the server then refuses the retirement age itself.
+  const balanceAge = whole(values.balanceAge);
+  const retirementAge = whole(values.retirementAge);
+  if (
+    !Number.isInteger(balanceAge) ||
+    balanceAge < RETIREMENT_MIN_AGE ||
+    balanceAge > RETIREMENT_MAX_AGE ||
+    (Number.isInteger(retirementAge) && balanceAge < retirementAge)
+  ) {
+    return { ok: false, message: BALANCE_AGE_REFUSAL };
+  }
+  const rate = percentToBasisPoints(values.rate.trim());
+  if (!rate.ok) return { ok: false, message: 'Type the growth rate as a percent from 0 to 25, with at most two decimals, like 7 or 7.25.' };
+  const inflation = percentToBasisPoints(values.inflation.trim());
+  if (!inflation.ok) return { ok: false, message: 'Type the inflation rate as a percent from 0 to 25, with at most two decimals, like 3 or 2.5.' };
+  const spend = annualSpendCents(values.spend);
+  if (spend === undefined) {
+    return { ok: false, message: 'Type the yearly spend in dollars as digits with at most two decimals and no dollar sign or commas, or leave it blank.' };
+  }
+  const ssaParsed = parseSsaForm(ssa);
+  if (!ssaParsed.ok) return { ok: false, message: ssaParsed.message, tab: 'ssa' };
+  onSending();
+  try {
+    const res = await fetch('/api/v1/retirement', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        birthYear: whole(values.birthYear),
+        birthMonth: whole(values.birthMonth),
+        retirementAge: whole(values.retirementAge),
+        withdrawalAge: whole(values.withdrawalAge),
+        growthBp: rate.bp,
+        annualSpendCents: spend,
+        inflationBp: inflation.bp,
+        ssaClaimAge: ssaParsed.ssaClaimAge,
+        ssaBenefits: ssaParsed.ssaBenefits,
+        // RT12: always sent; an omitted one would be stored as the default (see the header).
+        balanceAge,
+        accountIds: values.accountIds.filter((id) => offered.has(id)),
+      }),
+    });
+    const json = (await res.json().catch(() => null)) as { success?: boolean; error?: { message?: string } } | null;
+    if (!res.ok || !json?.success) return { ok: false, message: json?.error?.message ?? 'That did not save. Try again.' };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'The server could not be reached. Try again.' };
+  }
+}
+
 export default function RetirementSettingsForm({
   settings,
   accounts,
@@ -78,6 +165,7 @@ export default function RetirementSettingsForm({
   const initial = { ...retirementFormValues(settings), ...retirementDrawdownFormValues(settings) };
   const [values, setValues] = useState(initial);
   const spendHint = useId();
+  const balanceHint = useId();
   const ids = useId();
   const [ssa, setSsa] = useState(() => retirementSsaFormValues(settings));
   const [tab, setTab] = useState<TabId>('accounts');
@@ -118,65 +206,20 @@ export default function RetirementSettingsForm({
     setValues((v) => ({ ...v, accountIds: on ? [...v.accountIds, id] : v.accountIds.filter((x) => x !== id) }));
   }
 
-  /** The typed spend: null when blank (no drawdown), integer cents, or undefined when it does not parse. */
-  function annualSpendCents(): number | null | undefined {
-    const text = values.spend.trim();
-    if (text === '') return null;
-    const parsed = dollarsToCents(text);
-    return parsed.ok ? parsed.cents : undefined;
-  }
-
   async function save() {
     if (saving) return;
-    const rate = percentToBasisPoints(values.rate.trim());
-    if (!rate.ok) {
-      setError('Type the growth rate as a percent from 0 to 25, with at most two decimals, like 7 or 7.25.');
+    const outcome = await submitRetirementSettings({ values, ssa, offered }, () => {
+      setSaving(true);
+      setError(null);
+    });
+    setSaving(false);
+    if (!outcome.ok) {
+      if (outcome.tab) setTab(outcome.tab);
+      setError(outcome.message);
       return;
     }
-    const inflation = percentToBasisPoints(values.inflation.trim());
-    if (!inflation.ok) {
-      setError('Type the inflation rate as a percent from 0 to 25, with at most two decimals, like 3 or 2.5.');
-      return;
-    }
-    const spend = annualSpendCents();
-    if (spend === undefined) {
-      setError('Type the yearly spend in dollars as digits with at most two decimals and no dollar sign or commas, or leave it blank.');
-      return;
-    }
-    const ssaParsed = parseSsaForm(ssa);
-    if (!ssaParsed.ok) {
-      setTab('ssa');
-      setError(ssaParsed.message);
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/v1/retirement', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          birthYear: whole(values.birthYear),
-          birthMonth: whole(values.birthMonth),
-          retirementAge: whole(values.retirementAge),
-          withdrawalAge: whole(values.withdrawalAge),
-          growthBp: rate.bp,
-          annualSpendCents: spend,
-          inflationBp: inflation.bp,
-          ssaClaimAge: ssaParsed.ssaClaimAge,
-          ssaBenefits: ssaParsed.ssaBenefits,
-          accountIds: values.accountIds.filter((id) => offered.has(id)),
-        }),
-      });
-      const json = (await res.json().catch(() => null)) as { success?: boolean; error?: { message?: string } } | null;
-      if (!res.ok || !json?.success) throw new Error(json?.error?.message ?? 'That did not save. Try again.');
-      onSaved?.();
-      startRefresh(() => router.refresh());
-    } catch (e) {
-      setError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'The server could not be reached. Try again.');
-    } finally {
-      setSaving(false);
-    }
+    onSaved?.();
+    startRefresh(() => router.refresh());
   }
 
   return (
@@ -200,6 +243,12 @@ export default function RetirementSettingsForm({
         <label className={LABEL}>
           First withdrawal at age
           <input required inputMode="numeric" autoComplete="off" value={values.withdrawalAge} onChange={set('withdrawalAge')} className={FIELD} />
+        </label>
+        <label className={`${LABEL} col-span-2`}>
+          Show balance at age
+          <input required inputMode="numeric" autoComplete="off" value={values.balanceAge} onChange={set('balanceAge')}
+            aria-describedby={balanceHint} className={FIELD} />
+          <span id={balanceHint} className="text-xs text-slate-400">Whole years, from the retirement age to 100. Shown as the card &quot;Balance at N&quot;.</span>
         </label>
         <label className={LABEL}>
           Growth per year, %

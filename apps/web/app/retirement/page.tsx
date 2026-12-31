@@ -28,6 +28,11 @@ export const dynamic = 'force-dynamic';
 //
 // RT9 SOCIAL SECURITY (plan/tasks/RT9-retirement-ssa-benefits): a chosen benefit reduces each withdrawal from the claim age.
 // The page itself only gains one clause in the drawdown footnote; the marker and the shorter gap arrive in the view.
+//
+// RT12 BALANCE AT N (plan/tasks/RT12-retirement-balance-at-age): the view always ends the headlines with "Balance at N", so
+// a projection has four cards without a spend and five with one. The grid class is chosen from that count: five across at
+// lg with a spend, four without, and two per row below lg in both, the fifth card alone on its last row. RT1's three-card
+// row can no longer happen on a projection, so its class is gone.
 
 import { loadRetirement, databaseToday } from '@/lib/retirementStore';
 import { buildRetirementView } from '@/lib/retirementView';
@@ -61,7 +66,7 @@ export default async function RetirementPage() {
         <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{view.message}</p>
       ) : (
         <>
-          <div className={view.headlines.length === 4 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4' : 'mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3'}>
+          <div className={view.headlines.length === 5 ? 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5' : 'mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4'}>
             {view.headlines.map((h) => (
               <div key={h.title} className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{h.title}</p>

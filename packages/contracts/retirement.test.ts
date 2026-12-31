@@ -202,6 +202,8 @@ const SETTINGS = {
   withdrawalAge: 65,
   growthBp: 700,
   ...NO_SSA,
+  // RT12: an answer always carries the balance age; 88 is what an existing row reads back as after the migration.
+  balanceAge: 88,
   accountIds: ['acct-a'],
 };
 
@@ -328,7 +330,7 @@ describe('RT2-C8 cents to dollars text', () => {
 // ─── RT9 (Social Security benefits), cases RT9-C1 to RT9-C5 ─────────────────────────────────────
 
 /** A full answer settings object: RT1 and RT2 fields plus the two RT9 fields. */
-const ANSWER = { ...VALID, annualSpendCents: null, inflationBp: 300, ...NO_SSA };
+const ANSWER = { ...VALID, annualSpendCents: null, inflationBp: 300, ...NO_SSA, balanceAge: 88 }; // RT12: balanceAge required in the answer
 const answerSettings = (over: Record<string, unknown>) => RetirementSettingsSchema.safeParse({ ...ANSWER, ...over });
 
 describe('RT9-C1 the request may omit both fields; the answer requires them', () => {
@@ -441,5 +443,111 @@ describe('RT9-C8 the monthly bound is not the dollars parser\'s bound', () => {
     expect(dollarsToCents('10000.01')).toEqual({ ok: true, cents: RETIREMENT_MAX_SSA_MONTHLY_CENTS + 1 });
     expect(parse({ ssaBenefits: { age62: RETIREMENT_MAX_SSA_MONTHLY_CENTS + 1 } }).success).toBe(false);
     expect(parse({ ssaBenefits: { age62: RETIREMENT_MAX_SSA_MONTHLY_CENTS } }).success).toBe(true);
+  });
+});
+
+// ─── RT12 (balance age), cases RT12-C1 to RT12-C6 (plan/tasks/RT12-retirement-balance-at-age/SPEC.md) ───────────────
+// `balanceAge` is optional in the request (an omitted one is stored as 88 by the store), required and never null in the
+// answer, a whole number from 18 to 100, and never before the retirement age, judged on the EFFECTIVE value: an omitted
+// field counts as the 88 it will be stored as. Every value is fabricated.
+
+describe('RT12-C1 optional in the request, required in the answer', () => {
+  it('RT12-C1 a request omitting balanceAge parses and stays without it; the answer refuses a missing key and null', () => {
+    const r = RetirementSettingsRequestSchema.safeParse(VALID);
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.balanceAge).toBeUndefined();
+    const { balanceAge: _a, ...noBalanceAge } = ANSWER;
+    expect(RetirementSettingsSchema.safeParse(noBalanceAge).success).toBe(false);
+    expect(answerSettings({ balanceAge: null }).success).toBe(false);
+    expect(answerSettings({}).success).toBe(true);
+    expect(parse({ balanceAge: null }).success).toBe(false);
+  });
+});
+
+describe('RT12-C2 bounds (negative control)', () => {
+  it.each([17, 101, 88.5, '88', null, Number.NaN])('RT12-C2 refuses balance age %j in the request and the answer', (v) => {
+    expect(parse({ balanceAge: v }).success).toBe(false);
+    expect(answerSettings({ balanceAge: v }).success).toBe(false);
+  });
+  it.each([18, 60, 88, 100])('RT12-C2 accepts balance age %j when it is not before the retirement age', (v) => {
+    const ages = { retirementAge: 18, withdrawalAge: 18 };
+    expect(parse({ ...ages, balanceAge: v }).success).toBe(true);
+    expect(answerSettings({ ...ages, balanceAge: v }).success).toBe(true);
+    const r = parse({ ...ages, balanceAge: v });
+    if (r.success) expect(r.data.balanceAge).toBe(v);
+  });
+});
+
+describe('RT12-C3 not before the retirement age, judged on the effective value', () => {
+  const issuesOf = (r: { success: boolean; error?: { issues: { path: PropertyKey[]; message: string }[] } }) =>
+    r.success ? [] : r.error!.issues.map((i) => ({ path: i.path, message: i.message }));
+  it('RT12-C3 70 with 69 is refused on balanceAge with the fixed message; 70 with 70 is accepted', () => {
+    const before = { retirementAge: 70, withdrawalAge: 70, balanceAge: 69 };
+    for (const r of [parse(before), answerSettings(before)]) {
+      expect(r.success).toBe(false);
+      expect(issuesOf(r)).toEqual([{ path: ['balanceAge'], message: 'balance age must not be before the retirement age' }]);
+    }
+    const equal = { retirementAge: 70, withdrawalAge: 70, balanceAge: 70 };
+    expect(parse(equal).success).toBe(true);
+    expect(answerSettings(equal).success).toBe(true);
+  });
+  it('RT12-C3 retirement age 95 with balanceAge omitted (effective 88) is refused on balanceAge; 88 with 88 accepted, 89 with 88 refused', () => {
+    const omitted = parse({ retirementAge: 95, withdrawalAge: 95 });
+    expect(omitted.success).toBe(false);
+    expect(issuesOf(omitted)).toEqual([{ path: ['balanceAge'], message: 'balance age must not be before the retirement age' }]);
+    expect(parse({ retirementAge: 88, withdrawalAge: 88 }).success).toBe(true);
+    expect(answerSettings({ retirementAge: 88, withdrawalAge: 88, balanceAge: 88 }).success).toBe(true);
+    expect(parse({ retirementAge: 89, withdrawalAge: 89, balanceAge: 88 }).success).toBe(false);
+    expect(answerSettings({ retirementAge: 89, withdrawalAge: 89, balanceAge: 88 }).success).toBe(false);
+  });
+  it('RT12-C3 the age-order refusal and its message are unchanged, and the withdrawal age does not bound the balance age', () => {
+    const order = parse({ retirementAge: 66, withdrawalAge: 65 });
+    expect(order.success).toBe(false);
+    const orderIssues = issuesOf(order);
+    expect(orderIssues.some((i) => i.path.join('.') === 'retirementAge')).toBe(true);
+    expect(orderIssues.some((i) => i.path.join('.') === 'balanceAge')).toBe(false);
+    // A balance age before the withdrawal age but not before the retirement age is fine.
+    expect(parse({ retirementAge: 60, withdrawalAge: 70, balanceAge: 65 }).success).toBe(true);
+  });
+});
+
+describe('RT12-C4 constants', () => {
+  it('RT12-C4 RETIREMENT_BALANCE_AGE_DEFAULT is 88 and the other bounds are unchanged', () => {
+    expect(contract.RETIREMENT_BALANCE_AGE_DEFAULT).toBe(88);
+    expect(contract.RETIREMENT_MIN_AGE).toBe(18);
+    expect(contract.RETIREMENT_MAX_AGE).toBe(100);
+    expect(RETIREMENT_DEFAULTS).toEqual({ retirementAge: 60, withdrawalAge: 65, growthBp: 700 });
+    expect(RETIREMENT_INFLATION_DEFAULT_BP).toBe(300);
+    expect(RETIREMENT_MAX_GROWTH_BP).toBe(2500);
+    expect(RETIREMENT_MAX_INFLATION_BP).toBe(2500);
+  });
+});
+
+describe('RT12-C5 earlier requests still parse unchanged', () => {
+  it('RT12-C5 RT1, RT2 and RT9 bodies without balanceAge parse to exactly what was sent', () => {
+    const bodies = [
+      VALID,
+      { ...VALID, annualSpendCents: 2_400_000, inflationBp: 250 },
+      { ...VALID, annualSpendCents: 2_400_000, inflationBp: 250, ssaClaimAge: 67, ssaBenefits: { age67: 150_000 } },
+    ];
+    for (const body of bodies) {
+      const r = RetirementSettingsRequestSchema.safeParse(body);
+      expect(r.success && r.data).toEqual(body);
+    }
+  });
+});
+
+describe('RT12-C6 the header comment', () => {
+  it('RT12-C6 names whole years, nominal, never null and the default 88', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./retirement.ts', import.meta.url), 'utf8');
+    const header = src.slice(0, src.indexOf('\nimport '));
+    const rt12 = header.slice(header.indexOf('RT12'));
+    expect(rt12.length).toBeGreaterThan(0);
+    expect(rt12).toMatch(/whole-year/);
+    expect(rt12).toMatch(/nominal/);
+    expect(rt12).toMatch(/never\s+(\/\/\s*)?null/);
+    expect(rt12).toMatch(/\(88\)/);
+    expect(rt12).toMatch(/18 to 100/);
   });
 });

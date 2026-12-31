@@ -3188,6 +3188,13 @@ CREATE TABLE retirement_settings (
   ssa_benefit_70_cents INTEGER
                      CONSTRAINT retirement_settings_ssa_benefit_70_range
                        CHECK (ssa_benefit_70_cents IS NULL OR ssa_benefit_70_cents BETWEEN 0 AND 1000000),
+  -- RT12 (migration 1795500000000), a typed INPUT, never a derived value. balance_age is the whole-year age (18 to 100, the
+  -- same bounds as the other ages) at which the page shows the card "Balance at N"; the projected balance itself is always
+  -- derived on read. NOT NULL with default 88: it is never "unknown", and the default equals RETIREMENT_BALANCE_AGE_DEFAULT
+  -- in the contract. No CHECK ties it to retirement_age: the contract and the route refuse a balance age below the
+  -- retirement age, and the migration backfilled any existing row so that it stays valid under that rule.
+  balance_age      INTEGER NOT NULL DEFAULT 88
+                     CONSTRAINT retirement_settings_balance_age_range CHECK (balance_age BETWEEN 18 AND 100),
   -- Equal ages are allowed; retiring after the first withdrawal is not.
   CONSTRAINT retirement_settings_age_order CHECK (retirement_age <= withdrawal_age)
 );
