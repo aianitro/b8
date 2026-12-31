@@ -1,3 +1,5 @@
+'use client';
+
 // Places (PL1) — the two URL-driven switches of /places: World or US above the map, and the three
 // buckets (Countries, US states, US national parks) above the list. Links, drawn as the Trips page
 // draws its tabs (a segmented control), so a reload and a `router.refresh()` after an edit stay on
@@ -11,6 +13,8 @@
 //
 // TV1d: the bucket switch above the old visited list went with that list; only the map switch stays,
 // and it still carries `bucket` in its links because the URL keeps that parameter (the page ignores it).
+//
+// A click also remembers the map in this browser (`lib/places/mapPref.ts`), so a /travel URL with no `map` opens on it.
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -18,6 +22,7 @@ import { Globe } from 'lucide-react';
 import type { PlaceBucketKey, PlaceMapView } from '@b8/contracts/places';
 import { placesHref } from '@/lib/places/params';
 import { countryFlag } from '@/lib/places/flag';
+import { rememberMap } from '@/lib/places/mapPref';
 
 // PL1l: icons in place of the words — a globe for World, the US flag for US; the word stays as the
 // link's accessible name and hover title. The flag is the emoji from `countryFlag`, like the lists.
@@ -39,7 +44,7 @@ export function PlacesMapSwitch({ map, bucket, who = null, tab: openTab, year }:
   return (
     <nav aria-label="Map" className="mb-3 inline-grid grid-cols-2 gap-0.5 rounded-full bg-gray-100 p-0.5">
       {(['world', 'us'] as const).map((m) => (
-        <Link key={m} aria-label={MAP_LABEL[m]} title={MAP_LABEL[m]} href={placesHref({ map: m, bucket, who, tab: openTab, year })} data-map-link={m} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
+        <Link key={m} aria-label={MAP_LABEL[m]} title={MAP_LABEL[m]} href={placesHref({ map: m, bucket, who, tab: openTab, year })} data-map-link={m} onClick={() => rememberMap(m)} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
           {MAP_ICON[m]}
         </Link>
       ))}

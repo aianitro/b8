@@ -57,6 +57,8 @@ import { travelMembers, travelVisits } from '@/lib/travel/travelMap';
 import PlacesMap from '@/components/PlacesMap';
 import PlacesMembers from '@/components/PlacesMembers';
 import { PlacesMapSwitch } from '@/components/PlacesTabs';
+import { cookies } from 'next/headers';
+import { MAP_PREF_COOKIE, mapPref } from '@/lib/places/mapPref';
 import TripsTabs from '@/components/TripsTabs';
 import TripRollup from '@/components/TripRollup';
 import TripItemsList from '@/components/TripItemsList';
@@ -73,9 +75,12 @@ function logFailure(message: string, err: unknown): void {
 }
 
 export default async function TravelPage({ searchParams }: PageProps = {}) {
-  const params = (await searchParams) ?? {};
-  const legacy = legacyMilesTarget(params);
+  const asked = (await searchParams) ?? {};
+  const legacy = legacyMilesTarget(asked);
   if (legacy !== null) redirect(legacy);
+  // The map last picked in this browser (owner 2026-12-31) stands in for an absent `map`; the URL's own value wins.
+  const remembered = asked.map === undefined ? mapPref((await cookies()).get(MAP_PREF_COOKIE)?.value) : undefined;
+  const params = remembered === undefined ? asked : { ...asked, map: remembered };
   const [viewer, today] = await Promise.all([
     pageViewer('/travel'),
     db.query<{ d: string }>('SELECT CURRENT_DATE::text AS d').then((r) => r.rows[0].d),
