@@ -357,8 +357,8 @@ describe('RT2-U4 a null spend is the RT1 page', () => {
 
   it('RT2-U4 the page keeps RT1\'s subtitle and note for a null spend; the drawdown note drops "no withdrawals" (negative control)', () => {
     const page = read(PAGE).replace(/\s+/g, ' ');
-    // The RT1 subtitle and footnote, verbatim, in the `drawdown === null` branch.
-    expect(page).toContain("Growing at {view.rateText} a year from today&apos;s balance.");
+    // The RT1 footnote, verbatim, in the `drawdown === null` branch. The growth subtitle left the page (owner 2026-12-30).
+    expect(page).not.toContain('Growing at');
     const rt1Note = /view\.drawdown === null \? \( <p className="text-xs text-slate-400"> ([^<]*)<\/p>/.exec(page);
     expect(rt1Note?.[1].trim()).toBe(
       'Projected value, not adjusted for inflation. Growth only: no contributions and no withdrawals are included, and the rate is a steady average, not a forecast.'
@@ -413,8 +413,8 @@ describe('RT2-U8 the spend line and the Annual spending card', () => {
     expect(line).toContain("today's dollars");
     expect(line).toContain('3%');
     expect(projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', 10_000_000)], today: TODAY })).drawdown).toBeNull();
-    // The page draws the line only when it exists.
-    expect(strip(read(PAGE))).toMatch(/view\.drawdown !== null \? \([\s\S]*?\{view\.drawdown\.spendText\}/);
+    // The spend line left the page (owner 2026-12-30); the Annual spending card states the amount.
+    expect(read(PAGE)).not.toContain('spendText');
   });
 
   it('RT2-U8 E1 the third card is the yearly spend from the retirement age, in today\'s dollars', () => {

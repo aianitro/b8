@@ -37,9 +37,6 @@ export default async function RetirementPage() {
       <div className="mb-6 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">Retirement</h1>
-          {view.kind === 'projection' ? (
-            <p className="mt-1 text-sm text-slate-500">Growing at {view.rateText} a year from today&apos;s balance.</p>
-          ) : null}
         </div>
         {data.settings !== null ? <RetirementEditButton settings={data.settings} accounts={data.accounts} /> : null}
       </div>
@@ -66,10 +63,6 @@ export default async function RetirementPage() {
               </div>
             ))}
           </div>
-
-          {view.drawdown !== null ? (
-            <p data-spend-line className="-mt-2 mb-6 text-sm text-slate-500">{view.drawdown.spendText}</p>
-          ) : null}
 
           {view.notices.length > 0 ? (
             <div className="mb-6 grid gap-1 rounded-2xl border border-amber-200 bg-amber-50 p-4">
