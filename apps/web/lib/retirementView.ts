@@ -39,10 +39,21 @@
 // ready lists for the chart's tooltip. `balances` is the pools at that point (`balanceLines`). `source` is where the
 // spending of the window that STARTS at the point comes from: the months n ≤ t < min(n + 12, E), E the drawdown's end, so
 // a partial last year uses only the months left and the 'end' point has none. Each of the four amounts (401k, Social
-// Security covered, other investments, uncovered) is the sum of the projection's unrounded monthly draws over the window,
-// rounded ONCE to whole cents; rounding each month first would put a year's figure a few cents off the exact sum. The
-// percentages are of the lines shown, so they add to exactly 100 (`sourceLines`). Nothing here changes a figure the page
-// showed before: the new keys sit beside the old ones and are read from facts the projection already decided.
+// Security, which is the full benefit since RT11, other investments, uncovered) is the sum of the projection's unrounded
+// monthly draws over the window, rounded ONCE to whole cents; rounding each month first would put a year's figure a few
+// cents off the exact sum. The percentages are of the lines shown, so they add to exactly 100 (`sourceLines`). Nothing
+// here changes a figure the page showed before: the new keys sit beside the old ones and are read from facts the
+// projection already decided.
+//
+// RT11 ONE SSA FIGURE (plan/tasks/RT11-retirement-ssa-full-benefit, owner D1-D3, GATES A0). The projection now saves a
+// benefit's surplus above the spend into the other investments, and its SSA draw is the FULL benefit of each month. So the
+// tooltip's Source "Social Security" line, the sentence under it and the SSA track all show ONE number per point, the
+// point's `ssa`: the full benefit summed over the same window as Source (n ≤ t < min(n + 12, E)), counting only the months
+// from max(S, F), because benefit months before the first withdrawal are neither spent nor banked (A0-1). It is rounded once
+// from the unrounded monthly amounts, and it is read from the very sum Source reads, so the three places cannot disagree.
+// `ssaMonths` is how many benefit months that window holds (1 to 12): the sentence says "a year" only for twelve and "over
+// the next N months" otherwise, and the monthly figure is the window's average (`ssaMonthlyCents`), never the sum over 12,
+// so a claim-year or closing-year window does not understate the benefit. The end point has an empty window and no figure.
 
 import type { RetirementAccountChoice, RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
 import {
@@ -110,11 +121,15 @@ export interface RetirementChartPoint {
   k401?: number;
   other?: number;
   /**
-   * The yearly Social Security benefit at this point, in dollars (owner 2026-12-31): 12 × the typed monthly amount, inflated
-   * from today at the spend's rate, as the projection applies it. Present only for a benefit in force and from the claim
-   * month on; the chart draws it as a line on its own right-hand axis.
+   * RT11: the FULL Social Security benefit of the window starting at this point, in dollars: the projection's unrounded
+   * monthly benefits over the benefit months of n ≤ t < min(n + 12, E) from max(S, F), summed and rounded once to cents,
+   * divided by 100 only here. The Source "Social Security" line carries the same cents, the sentence prints it and the SSA
+   * track plots it. Present only for a benefit in force beside a known drawdown, with at least one benefit month in the
+   * window and at least `TIP_LINE_MIN_CENTS`, so the three places agree on whether to show it; absent at the end point.
    */
   ssa?: number;
+  /** RT11: the number of benefit months in that window (1 to 12), present exactly when `ssa` is. */
+  ssaMonths?: number;
   /**
    * RT10: the tooltip's Balances lines, in order 401k, Other investments, Total, integer cents. A pool line is present only
    * when its cents would display as at least one whole dollar (50 cents or more); Total only beside two pool lines, or
@@ -331,18 +346,17 @@ export function buildRetirementView(input: {
     return pools.k401Cents === null ? 0 : valueAfterMonths(pools.k401Cents, settings.growthBp, n);
   };
 
-  // The yearly benefit of month n in dollars, rounded to the cent once, or null before the claim month / with no benefit.
-  const benefit = drawdown?.ssa;
-  const ssaAt = (n: number): number | null =>
-    benefit === undefined || n < benefit.claimMonths
-      ? null
-      : Math.round(benefit.monthlyCents * 12 * Math.pow((10000 + settings.inflationBp) / 10000, n / 12)) / 100;
-
   // RT10: the window sums of month n, only beside a known drawdown (the arrays are empty for an unknown one).
   const draws = lasts === null ? null : (drawdown?.monthlyDraws ?? null);
   const drawEnd = drawdown?.endMonths ?? null;
   const sourceAt = (n: number): RetirementPointSource | undefined =>
     draws === null || drawEnd === null ? undefined : windowSource(draws, n, drawEnd);
+  // RT11: the full benefit of the same window, only for a benefit in force (see the header).
+  const benefit = drawdown?.ssa;
+  const ssaAt = (n: number): WindowSsa | undefined =>
+    benefit === undefined || draws === null || drawEnd === null || drawdown === undefined
+      ? undefined
+      : windowSsa(draws, n, drawEnd, Math.max(benefit.claimMonths, drawdown.firstWithdrawalMonths));
 
   const points: RetirementChartPoint[] = projection.points.flatMap((p) =>
     p.valueCents === null
@@ -358,7 +372,7 @@ export function buildRetirementView(input: {
           value: p.valueCents / 100,
           today: p.kind === 'today',
           ...(split === null ? {} : bandsAt(p.valueCents, k401At(p.monthsAhead))),
-          ...(ssaAt(p.monthsAhead) === null ? {} : { ssa: ssaAt(p.monthsAhead)! }),
+          ...ssaFields(ssaAt(p.monthsAhead)),
           balances: balanceLines(p.valueCents, k401At(p.monthsAhead)),
           ...(sourceAt(p.monthsAhead) === undefined ? {} : { source: sourceAt(p.monthsAhead)! }),
         }]
@@ -457,6 +471,43 @@ export function windowSource(draws: RetirementMonthlyDraws, n: number, endMonths
   };
   const lines = sourceLines({ k401: sum(draws.k401), ssa: sum(draws.ssa), other: sum(draws.other), uncovered: sum(draws.uncovered) });
   return lines.length === 0 ? undefined : { months: stop - n, lines };
+}
+
+/** RT11: the full benefit of one window, once-rounded cents, and how many benefit months it counts. */
+export interface WindowSsa {
+  cents: number;
+  months: number;
+}
+
+/**
+ * RT11: the full Social Security benefit of the window that starts at month n, the months n ≤ t < min(n + 12, E) from
+ * `fromMonths` = max(S, F) on. The sum runs over exactly the indexes `windowSource` sums (the draw is 0 outside the benefit
+ * months), in the same order, so its once-rounded cents are the Source line's to the cent. Undefined when the window holds
+ * no benefit month or the sum would not show as a whole dollar.
+ */
+export function windowSsa(draws: RetirementMonthlyDraws, n: number, endMonths: number, fromMonths: number): WindowSsa | undefined {
+  const stop = Math.min(n + 12, endMonths);
+  const months = stop - Math.max(n, fromMonths);
+  if (!(months >= 1)) return undefined;
+  let s = 0;
+  for (let t = n; t < stop; t++) s += draws.ssa[t] ?? 0;
+  const cents = roundCents(s);
+  return cents >= TIP_LINE_MIN_CENTS ? { cents, months } : undefined;
+}
+
+/** RT11: a window's figure as the point's two keys, or none. */
+function ssaFields(w: WindowSsa | undefined): { ssa?: number; ssaMonths?: number } {
+  return w === undefined ? {} : { ssa: w.cents / 100, ssaMonths: w.months };
+}
+
+/**
+ * RT11: the monthly figure of a point's SSA window, integer cents: the once-rounded window sum divided by the number of
+ * benefit months it counts, rounded half away from zero. For a full window that is the yearly figure over 12; for a
+ * partial one it is the average of the months counted, never the sum over 12. Null when the point carries no figure.
+ */
+export function ssaMonthlyCents(point: Pick<RetirementChartPoint, 'ssa' | 'ssaMonths'>): number | null {
+  if (point.ssa === undefined || point.ssaMonths === undefined || !(point.ssaMonths >= 1)) return null;
+  return roundCents(Math.round(point.ssa * 100) / point.ssaMonths);
 }
 
 /** The tie tolerance of two shares' fractional parts (spec "Yearly amounts and shares"). */

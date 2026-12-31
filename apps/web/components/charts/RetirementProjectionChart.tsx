@@ -43,27 +43,30 @@
 // label's box is 16 px tall in the browser, so 20 px clears "Withdrawals" with a gap, and the plot is far taller than two
 // rows, so it never reaches "Runs out" or the gap band's "Uncovered" on the top row. No other label moves, and which
 // markers render, and in what order, is the view's and unchanged.
-// SSA TRACK (owner 2026-12-31, supersedes the right-axis SSA line of RT9a/RT9b, "quite brutal"): the yearly Social Security
-// benefit (`ssa` on each point, from the claim month, inflated like the spend) is drawn on a slim track UNDER the chart that
-// shares its age axis, not as a line over the bands on a second axis. A benefit of tens of thousands a year has nothing to say
-// on a scale of millions, a dual axis invites a false comparison, and the line kept crossing the bands and the marker labels.
-// The track is a soft blue area that starts at the claim age and rises with inflation, labelled once with the first monthly
-// amount; the tooltip still gives yearly and monthly amounts for every age. The track uses the main chart's side margins and
-// left axis width, so its ages line up with the plot above. With no benefit in force no point carries `ssa`, and no track is
+// SSA TRACK (owner 2026-12-31, supersedes the right-axis SSA line of RT9a/RT9b, "quite brutal"): the Social Security benefit
+// is drawn on a slim track UNDER the chart that shares its age axis, not as a line over the bands on a second axis. A
+// benefit of tens of thousands a year has nothing to say on a scale of millions, a dual axis invites a false comparison,
+// and the line kept crossing the bands and the marker labels. The track is a soft blue area from the first point that
+// carries a figure, labelled once with that point's monthly amount. The track uses the main chart's side margins and left
+// axis width, so its ages line up with the plot above. With no benefit in force no point carries `ssa`, and no track is
 // drawn.
 // RT10 TOOLTIP (owner 2026-12-31, plan/tasks/RT10-retirement-tooltip-sources): every chart, one band or two, now shares one
 // tooltip body (`RetirementTipBody`) with a Balances section (the pools that hold at least a dollar at that point, Total
 // only beside two of them) and a Source section (where the spending of the next twelve months, or of the months left, comes
 // from, with whole-number shares that add to 100). The single-band chart's old "Projected" line is gone: its one Balances
-// line names the pool instead. The Social Security sentence stays last and unchanged; it states the whole benefit, where
-// Source states only the part that covers the spending.
+// line names the pool instead. The Social Security sentence stays last.
+// RT11 ONE SSA FIGURE (plan/tasks/RT11-retirement-ssa-full-benefit, owner D1-D3): a benefit above the spend is now saved
+// into the other investments, and the point's `ssa` is the FULL benefit of the window starting at that point (the same
+// window as Source, counting only the months from the first withdrawal). The Source "Social Security" line, the sentence
+// and the track all show that one number, so the three can never disagree. The sentence says "a year" only for a twelve-
+// month window and "over the next N months" otherwise, with the window's average month beside it (`ssaMonthlyCents`).
 // "Claims SSA" and "Runs out" are drawn from one small list, each with its own fixed position, row and label, so the
 // source keeps the three ReferenceLine elements RT1-U1 pins (that test, frozen since RT2, counts the elements written in
 // this file).
 
 import { Area, AreaChart, CartesianGrid, ComposedChart, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { LANDSCAPE_HEX } from '@/lib/chartColors';
-import type { RetirementChartGap, RetirementChartMarker, RetirementChartPoint, RetirementChartSplit } from '@/lib/retirementView';
+import { ssaMonthlyCents, type RetirementChartGap, type RetirementChartMarker, type RetirementChartPoint, type RetirementChartSplit } from '@/lib/retirementView';
 
 const fmt = (v: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(v);
 
@@ -187,6 +190,7 @@ const ROW = 'flex items-baseline justify-between gap-4 whitespace-nowrap';
  */
 export function RetirementTipBody({ point, heading }: { point: RetirementChartPoint; heading: string }) {
   const { source } = point;
+  const ssaMonthly = ssaMonthlyCents(point);
   return (
     <div style={TIP_STYLE} className="max-w-[300px] bg-white px-3 py-2">
       <p className="mb-1 text-slate-500">{heading}</p>
@@ -211,21 +215,30 @@ export function RetirementTipBody({ point, heading }: { point: RetirementChartPo
           ))}
         </>
       )}
-      {point.ssa === undefined ? null : (
-        <p className="mt-1" style={{ color: SSA }}>Social Security: {fmt(point.ssa)} a year ({fmt(point.ssa / 12)} a month)</p>
+      {point.ssa === undefined || point.ssaMonths === undefined ? null : (
+        <p className="mt-1" style={{ color: SSA }}>
+          {/* A missing monthly figure is left out, never printed as a zero amount. */}
+          {point.ssaMonths !== 12
+            ? <>Social Security: {fmt(point.ssa)} over the next {point.ssaMonths} month{point.ssaMonths === 1 ? '' : 's'}{ssaMonthly === null ? null : <> ({fmt(ssaMonthly / 100)} a month)</>}</>
+            : ssaMonthly === null
+              ? <>Social Security: {fmt(point.ssa)} a year</>
+              : <>Social Security: {fmt(point.ssa)} a year ({fmt(ssaMonthly / 100)} a month)</>}
+        </p>
       )}
     </div>
   );
 }
 
 /**
- * The Social Security track: a 32 px strip under the chart, on the same age axis, whose soft area starts at the claim age
- * and rises with inflation. One label on its own row above names it and the first monthly amount; it starts at the claim
- * age, or ends there when the claim falls in the right half of the axis, so it never runs off the edge.
+ * The Social Security track: a 32 px strip under the chart, on the same age axis, whose soft area plots each point's `ssa`
+ * (RT11: the window's full benefit, so a partial first or last window is lower). One label on its own row above names it
+ * and the first carrying point's monthly figure; it starts at that point, or ends there when it falls in the right half of
+ * the axis, so it never runs off the edge.
  */
 function SsaTrack({ points, domain }: { points: RetirementChartPoint[]; domain: [number, number] }) {
   const first = points.find((p) => p.ssa !== undefined);
   if (!first || first.ssa === undefined || !(first.ssa > 0)) return null;
+  const monthly = ssaMonthlyCents(first);
   const span = domain[1] - domain[0];
   const frac = span > 0 ? Math.min(1, Math.max(0, (first.age - domain[0]) / span)) : 0;
   const plot = `(100% - ${Y_AXIS_W + RIGHT_M}px)`;
@@ -237,7 +250,8 @@ function SsaTrack({ points, domain }: { points: RetirementChartPoint[]; domain: 
     <div data-ssa-track className="relative mt-1">
       <p className="relative h-4 whitespace-nowrap text-xs leading-4 text-slate-500">
         <span className="absolute" style={at}>
-          <span className="font-medium" style={{ color: SSA }}>Social Security</span> · {fmt(first.ssa / 12)}/mo
+          <span className="font-medium" style={{ color: SSA }}>Social Security</span>
+          {monthly === null ? null : <> · {fmt(monthly / 100)}/mo</>}
         </span>
       </p>
       <ResponsiveContainer width="100%" height={32}>

@@ -38,6 +38,18 @@
 // The line pieces are `balanceLines` and `sourceLines`; the tooltip body is `RetirementTipBody` in the chart file, rendered
 // statically below. Fabricated `zqrt10_` ids and round cents; amounts in the markup are formatted with `formatCents`, never
 // written as currency strings.
+//
+// RT11 — one SSA figure per point, the full benefit (RT11-U1 to RT11-U13, plan/tasks/RT11-retirement-ssa-full-benefit/SPEC.md,
+// GATES.md A0). Where each fact lives (cents unless named dollars):
+//   - the point's SSA cents (the FULL benefit over the window's benefit months, rounded once)
+//                                                → `Math.round(point.ssa × 100)`; `point.ssa` itself is dollars
+//   - the window's benefit months |A| (1..12)    → `point.ssaMonths`, present exactly when `ssa` is
+//   - the point's monthly SSA cents              → `ssaMonthlyCents(point)` (the cents over |A|, rounded once)
+//   - the three places that show it              → the Source line `{ key: 'ssa', cents }` in `point.source.lines`; the
+//                                                   sentence in `RetirementTipBody`; the SSA track's `dataKey="ssa"` over
+//                                                   the same points, labelled with the first carrying point's monthly cents
+// Superseded RT9-U6, RT10-U1, RT10-U5 and RT10-U8 are edited in place and marked "RT11 (superseded entry N)". Fabricated
+// `zqrt11_` ids; the worked examples A1-A7 of the spec, with their literals written out by hand.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,11 +80,13 @@ import {
   balanceLines,
   sourceLines,
   type RetirementChartPoint,
+  ssaMonthlyCents,
 } from './retirementView';
 import { RETIREMENT_SSA_AGES, dollarsToCents } from '@b8/contracts/retirement';
 import RetirementSettingsForm from '@/components/RetirementSettingsForm';
 import RetirementEditButton from '@/components/RetirementEditButton';
 import { RetirementTipBody } from '@/components/charts/RetirementProjectionChart';
+import RetirementProjectionChart from '@/components/charts/RetirementProjectionChart';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -1111,11 +1125,19 @@ describe('RT9-U12 RT8 and RT5 behaviour is untouched', () => {
 
 describe('RT9-U6 the SSA benefit line (owner 2026-12-31)', () => {
   it('RT9-U6 points carry the yearly benefit from the claim age on, inflated like the spend; none without a benefit in force', () => {
-    const v = VS3(); // claim 62; the fixture's yearly benefit is 12 × the typed monthly amount
+    const v = VS3(); // claim 62 (S = 24), E = 56; the typed monthly amount is 100,000 cents
     const f = (10000 + TWO.inflationBp) / 10000;
+    // RT11 (superseded entry 9): a point's figure is the full benefit summed over the benefit months of the window that
+    // starts at it, n ≤ t < min(n + 12, E) from max(S, F) = 24, and absent when that window is empty (the end point).
     for (const p of v.points) {
       if (p.age < 62) expect(p.ssa, String(p.age)).toBeUndefined();
-      else expect(p.ssa, String(p.age)).toBeCloseTo(12_000 * Math.pow(f, p.age - 60), 2);
+      else {
+        const n = Math.round(12 * p.age) - 720;
+        let sum = 0;
+        for (let t = Math.max(n, 24); t < Math.min(n + 12, 56); t++) sum += 1_000 * Math.pow(f, t / 12);
+        if (sum === 0) expect(p.ssa, String(p.age)).toBeUndefined();
+        else expect(p.ssa, String(p.age)).toBeCloseTo(sum, 2);
+      }
     }
     expect(v.points.some((p) => p.ssa !== undefined)).toBe(true);
     // Negative controls: no claim age, and a claim age whose amount is a typed 0.
@@ -1157,16 +1179,40 @@ const bal10 = (p: RetirementChartPoint) => p.balances.map((l) => [l.key, l.cents
 const VIEW_FIXTURE_TEXT = read('lib/domain/retirementDraws.baseline.fixture.json');
 const VIEW_FIXTURE = JSON.parse(VIEW_FIXTURE_TEXT) as { baseSha: string; view: { name: string; input: Parameters<typeof buildRetirementView>[0]; result: RetirementView }[] };
 const RT10_POINT_KEYS = ['balances', 'source'] as const;
-const stripPoints = (v: RetirementView): RetirementView => {
+/**
+ * RT11 (superseded entry 10): with a benefit in force a point's `ssa` is a window sum now and `ssaMonths` is new, so both
+ * are stripped for those sets; a surplus set's `value` and `other` also move. Sets with no benefit keep the RT10 strip.
+ */
+const RT11_SSA_POINT_KEYS = ['ssa', 'ssaMonths'] as const;
+const RT11_SURPLUS_POINT_KEYS = ['value', 'other'] as const;
+const stripPoints = (v: RetirementView, extra: readonly string[] = []): RetirementView => {
   if (v.kind !== 'projection') return v;
   return {
     ...v,
     points: v.points.map((p) => {
       const out: Record<string, unknown> = { ...p };
-      for (const k of RT10_POINT_KEYS) delete out[k];
+      for (const k of [...RT10_POINT_KEYS, ...extra]) delete out[k];
       return out as unknown as RetirementChartPoint;
     }),
   };
+};
+
+/** RT11: a view input whose benefit is in force (a claim age, a typed amount above 0 for it, a spend). */
+const typedOfSettings = (st: RetirementSettings | null): number | null =>
+  st === null || st.ssaClaimAge === null ? null : (st.ssaBenefits as unknown as Record<string, number | null>)[`age${st.ssaClaimAge}`] ?? null;
+const viewInForce = (input: Parameters<typeof buildRetirementView>[0]) => {
+  const b = typedOfSettings(input.settings);
+  return b !== null && b > 0 && input.settings!.annualSpendCents !== null;
+};
+/** RT11: the surplus-input rule on a view input: in force, b > spend/12, and a month max(S, F) ≤ t < E (E from the domain). */
+const viewSurplus = (input: Parameters<typeof buildRetirementView>[0]) => {
+  if (!viewInForce(input)) return false;
+  const st = input.settings!;
+  const v = buildRetirementView(input);
+  if (v.kind !== 'projection') return false;
+  const E = Math.round(12 * v.domain[1]) - v.ageMonths;
+  const first = Math.max(12 * st.ssaClaimAge! - v.ageMonths, 12 * st.retirementAge - v.ageMonths, 0);
+  return typedOfSettings(st)! > st.annualSpendCents! / 12 && first < E;
 };
 
 describe('RT10-U1 additivity against the 0b3213e baseline', () => {
@@ -1178,7 +1224,9 @@ describe('RT10-U1 additivity against the 0b3213e baseline', () => {
     let withPoints = 0;
     for (const { name, input, result } of VIEW_FIXTURE.view) {
       const v = buildRetirementView(input);
-      expect(stripPoints(v), name).toEqual(result);
+      // RT11 (superseded entry 10): the extra keys stripped for a benefit in force, and the moved values of a surplus set.
+      const extra = [...(viewInForce(input) ? RT11_SSA_POINT_KEYS : []), ...(viewSurplus(input) ? RT11_SURPLUS_POINT_KEYS : [])];
+      expect(stripPoints(v, extra), name).toEqual(stripPoints(result, extra));
       if (v.kind === 'projection' && result.kind === 'projection') {
         for (const key of ['split', 'gap', 'markers', 'domain', 'headlines', 'notices', 'drawdown', 'rateText'] as const) {
           expect(v[key], `${name} ${key}`).toEqual(result[key]);
@@ -1284,13 +1332,17 @@ describe('RT10-U5 Z3: a benefit above the spend', () => {
   it('RT10-U5 Social Security 100% of 1,200,000 (never 1,800,000) at every age 62 to 99; age 100 has no Source; the SSA yearly line is unchanged', () => {
     const v = VZ3();
     expect(v.points.map((p) => p.age)).toEqual(Array.from({ length: 39 }, (_x, i) => 62 + i));
+    // RT11 (superseded entry 11): the surplus is saved, so Other grows by 50,000 a month; Source and the figure are the full
+    // benefit, 1,800,000 a year; age 100 (E) has neither.
     for (const p of v.points) {
-      expect(p.ssa, p.label).toBe(18_000); // the whole yearly benefit in dollars, as before
-      expect(bal10(p), p.label).toEqual([['other', 1_000_000]]);
+      const n = 12 * (p.age - 62);
+      if (p.age === 100) expect(p.ssa, p.label).toBeUndefined();
+      else expect(p.ssa, p.label).toBe(18_000);
+      expect(bal10(p), p.label).toEqual([['other', 1_000_000 + 50_000 * n]]);
       if (p.age === 100) expect(p.source, p.label).toBeUndefined();
-      else expect(src10(p), p.label).toEqual([['ssa', 1_200_000, 100]]);
+      else expect(src10(p), p.label).toEqual([['ssa', 1_800_000, 100]]);
     }
-    expect(v.points.some((p) => p.source?.lines.some((l) => l.cents === 1_800_000))).toBe(false);
+    expect(v.points.some((p) => p.source?.lines.some((l) => l.cents === 1_200_000))).toBe(false);
   });
 });
 
@@ -1374,7 +1426,7 @@ describe('RT10-U8 the tooltip body markup', () => {
     renderToStaticMarkup(createElement(RetirementTipBody, { point: p, heading })).replace(/<!-- -->/g, '');
   /** A fabricated point with all four Source lines and a benefit. */
   const FULL: RetirementChartPoint = {
-    age: 62, label: 'Age 62', value: 30_000, today: false, k401: 10_000, other: 20_000, ssa: 18_000,
+    age: 62, label: 'Age 62', value: 30_000, today: false, k401: 10_000, other: 20_000, ssa: 18_000, ssaMonths: 12,
     balances: [{ key: 'k401', cents: 1_000_000 }, { key: 'other', cents: 2_000_000 }, { key: 'total', cents: 3_000_000 }],
     source: {
       months: 12,
@@ -1485,6 +1537,334 @@ describe('RT10-U11 RT5/RT8/RT9 behaviour holds beside the new keys', () => {
     }
     // RT9-U5 shape: the SSA yearly figure is still on every point from the claim age, and only there.
     const v = VS3();
-    for (const p of v.points) expect(p.ssa === undefined, String(p.age)).toBe(p.age < 62);
+    // RT11 (GATES A1): the end point (n = E) has an empty SSA window and carries no figure (spec default 12, owner A0-2).
+    for (const p of v.points) expect(p.ssa === undefined, String(p.age)).toBe(p.age < 62 || p === v.points.at(-1));
+  });
+});
+
+// ─── RT11: one SSA figure per point, the full benefit ────────────────────────────────────────
+
+const RT11_ACCOUNTS = [
+  { id: 'zqrt11_k', name: 'ZQRT11 Plan', type: 'investment', subtype: '401k' },
+  { id: 'zqrt11_b', name: 'ZQRT11 Brokerage', type: 'investment', subtype: 'brokerage' },
+  { id: 'zqrt11_n', name: 'ZQRT11 Other', type: 'investment', subtype: null },
+];
+const ELEVEN: RetirementSettings = { ...TWO, accountIds: ['zqrt11_k', 'zqrt11_b'] };
+const view11 = (over: Partial<RetirementSettings>, k: number | null, o: number | null) =>
+  projection(buildRetirementView({
+    settings: { ...ELEVEN, ...over }, readings: [reading('zqrt11_k', k), reading('zqrt11_b', o)], today: TODAY, accounts: RT11_ACCOUNTS,
+  }));
+const VA1 = () => view11(withClaim({ ...ELEVEN, birthYear: 1964, retirementAge: 62, withdrawalAge: 62, annualSpendCents: 1_800_000 }, 62, { 62: 50_000 }), 600_000, 3_000_000);
+const VA2 = () => view11(withClaim({ ...ELEVEN, birthYear: 1964, retirementAge: 62, withdrawalAge: 62, annualSpendCents: 1_200_000 }, 62, { 62: 150_000 }), null, 1_000_000);
+const VA3 = (benefit: number) => view11(withClaim({ ...ELEVEN, retirementAge: 65, withdrawalAge: 65 }, 62, { 62: benefit }), null, 6_000_000);
+const VA4 = () => view11(withClaim(ELEVEN, 61, { 61: 300_000 }), 10_000_000, 1_000_000);
+const VA5 = (age: number | null) => view11(withClaim({ ...ELEVEN, withdrawalAge: 60, annualSpendCents: 0 }, age, { 62: 100_000 }), null, 1_000_000);
+const VA6 = () => view11(withClaim({ ...ELEVEN, withdrawalAge: 60, inflationBp: 1200 }, 60, { 60: 300_000 }), null, 5_000_000);
+const VA7 = () => view11(withClaim({ ...ELEVEN, annualSpendCents: 1_200_000 }, 61, { 61: 150_000 }), 3_000_000, null);
+/** A claim six months ahead: birth 1967-06 (59 years 6 months), ages 59/59, claim 60. */
+const VPARTIAL = () => view11(withClaim({ ...ELEVEN, birthYear: 1967, birthMonth: 6, retirementAge: 59, withdrawalAge: 59 }, 60, { 60: 300_000 }), null, 50_000_000);
+/** A one-month closing window: net 100,000 a month from a start of 1,300,000, so E = 13 and the age-61 window is t = 12 only. */
+const VCLOSING = () => view11(withClaim({ ...ELEVEN, withdrawalAge: 60 }, 60, { 60: 100_000 }), null, 1_300_000);
+const RT11_VIEWS = [VA1, VA2, () => VA3(80_000), () => VA3(300_000), VA4, () => VA5(62), VA6, VA7, VPARTIAL, VCLOSING];
+const ssaCents = (p: RetirementChartPoint) => (p.ssa === undefined ? undefined : Math.round(p.ssa * 100));
+const sourceSsa = (p: RetirementChartPoint) => p.source?.lines.find((l) => l.key === 'ssa')?.cents;
+const tip = (p: RetirementChartPoint) => renderToStaticMarkup(createElement(RetirementTipBody, { point: p, heading: p.label })).replace(/<!-- -->/g, '');
+const chartHtml = (v: RetirementView & { kind: 'projection' }) =>
+  renderToStaticMarkup(createElement(RetirementProjectionChart, { points: v.points, split: v.split, gap: v.gap, markers: v.markers, domain: v.domain })).replace(/<!-- -->/g, '');
+
+describe('RT11-U1 additivity of the view', () => {
+  it('RT11-U1 no-benefit and b ≤ m sets are byte-identical after the strip; split, gap, markers, domain, headlines unchanged for every set', () => {
+    const surplus: string[] = [];
+    for (const { name, input, result } of VIEW_FIXTURE.view) {
+      const v = buildRetirementView(input);
+      if (!viewSurplus(input)) {
+        const extra = viewInForce(input) ? RT11_SSA_POINT_KEYS : [];
+        expect(stripPoints(v, extra), name).toEqual(stripPoints(result, extra));
+        if (extra.length === 0) expect(stripPoints(v), name).toEqual(result);
+        continue;
+      }
+      surplus.push(name);
+      const r = projection(v);
+      const b = projection(result);
+      for (const key of ['split', 'gap', 'markers', 'domain', 'headlines', 'notices', 'drawdown', 'rateText'] as const) {
+        expect(r[key], `${name} ${key}`).toEqual(b[key]);
+      }
+      expect(r.points.map((p) => [p.age, p.label, p.today, p.k401]), name).toEqual(b.points.map((p) => [p.age, p.label, p.today, p.k401]));
+      r.points.forEach((p, i) => expect(p.value, `${name} ${p.label}`).toBeGreaterThanOrEqual(b.points[i].value));
+      expect(r.points.some((p, i) => p.value > b.points[i].value), name).toBe(true);
+    }
+    expect(surplus).toEqual(['VZ3']);
+  });
+});
+
+describe('RT11-U2 one figure in three places', () => {
+  it('RT11-U2 at every carrying point, Source SSA cents = point cents = the sentence\'s number; the track plots `ssa` of the same points', () => {
+    let carrying = 0;
+    for (const make of [...RT11_VIEWS, ...RT10_VIEWS]) {
+      for (const p of make().points) {
+        const cents = ssaCents(p);
+        if (cents === undefined) {
+          expect(sourceSsa(p), p.label).toBeUndefined();
+          expect(tip(p), p.label).not.toContain('Social Security:');
+          continue;
+        }
+        carrying++;
+        expect(sourceSsa(p), p.label).toBe(cents);
+        expect(tip(p), p.label).toContain(`Social Security: ${formatCents(cents)} `);
+        expect(p.ssaMonths, p.label).toBeGreaterThanOrEqual(1);
+      }
+    }
+    expect(carrying).toBeGreaterThan(100);
+    // The track is an Area of `ssa` over the very points the tooltip reads.
+    const track = /function SsaTrack[\s\S]*?\n}\n/.exec(strip(read(CHART)))?.[0] ?? '';
+    expect(track).toMatch(/<AreaChart data=\{points\}/);
+    expect(track).toMatch(/dataKey="ssa"/);
+  });
+  it('RT11-U2 NEGATIVE: the covered part (A2: 1,200,000) and 12 × b × f(n) (A6) are not the figure', () => {
+    for (const p of VA2().points.slice(0, -1)) expect(ssaCents(p), p.label).not.toBe(1_200_000);
+    expect(ssaCents(VA6().points[0])).not.toBe(3_600_000);
+  });
+});
+
+describe('RT11-U3 A1 view', () => {
+  it('RT11-U3 34/33/33 today, 67/33 at 63 and 64, 600,000 a year (50,000 a month), no figure at 65, the track ends at 64', () => {
+    const v = VA1();
+    expect(src10(v.points[0])).toEqual([['k401', 600_000, 34], ['ssa', 600_000, 33], ['other', 600_000, 33]]);
+    expect(bal10(v.points[0])).toEqual([['k401', 600_000], ['other', 3_000_000], ['total', 3_600_000]]);
+    for (const age of [63, 64]) expect(src10(pointAt(v, age))).toEqual([['ssa', 600_000, 33], ['other', 1_200_000, 67]]);
+    expect(bal10(pointAt(v, 63))).toEqual([['other', 2_400_000]]);
+    for (const age of [62, 63, 64]) {
+      expect(ssaCents(pointAt(v, age))).toBe(600_000);
+      expect(ssaMonthlyCents(pointAt(v, age))).toBe(50_000);
+    }
+    expect(tip(v.points[0])).toContain(`Social Security: ${formatCents(600_000)} a year (${formatCents(50_000)} a month)`);
+    const end = pointAt(v, 65);
+    expect(end.ssa).toBeUndefined();
+    expect(end.source).toBeUndefined();
+    expect(bal10(end)).toEqual([['total', 0]]);
+    expect(v.points.filter((p) => p.ssa !== undefined).at(-1)!.age).toBe(64);
+  });
+});
+
+describe('RT11-U4 A2 view', () => {
+  it('RT11-U4 39 points; SSA 18,000 dollars at 62..99 and none at 100; Source Social Security 100%; Other grows by 600,000 a year', () => {
+    const v = VA2();
+    expect(v.points).toHaveLength(39);
+    for (const p of v.points) {
+      const n = 12 * (p.age - 62);
+      expect(bal10(p), p.label).toEqual([['other', 1_000_000 + 50_000 * n]]);
+      if (p.age === 100) {
+        expect(p.ssa, p.label).toBeUndefined();
+        expect(p.source, p.label).toBeUndefined();
+      } else {
+        expect(p.ssa, p.label).toBe(18_000);
+        expect(src10(p), p.label).toEqual([['ssa', 1_800_000, 100]]);
+      }
+    }
+    expect(bal10(pointAt(v, 63))).toEqual([['other', 1_600_000]]);
+    expect(bal10(pointAt(v, 99))).toEqual([['other', 23_200_000]]);
+    expect(bal10(pointAt(v, 100))).toEqual([['other', 23_800_000]]);
+    expect(tip(v.points[0])).toContain(`Social Security: ${formatCents(1_800_000)} a year (${formatCents(150_000)} a month)`);
+  });
+});
+
+describe('RT11-U5 A3 view', () => {
+  it('RT11-U5 (a) no figure at 60..64, 960,000 at 65 with Source 40/60; (b) 3,600,000 at 65, Other 6,000,000 / 7,200,000 / 12,000,000', () => {
+    const a = VA3(80_000);
+    for (const age of [60, 61, 62, 63, 64]) {
+      expect(pointAt(a, age).ssa, String(age)).toBeUndefined();
+      expect(pointAt(a, age).source, String(age)).toBeUndefined();
+    }
+    expect(ssaCents(pointAt(a, 65))).toBe(960_000);
+    expect(ssaMonthlyCents(pointAt(a, 65))).toBe(80_000);
+    expect(src10(pointAt(a, 65))).toEqual([['ssa', 960_000, 40], ['other', 1_440_000, 60]]);
+    const b = VA3(300_000);
+    for (const age of [60, 61, 62, 63, 64]) expect(pointAt(b, age).ssa, String(age)).toBeUndefined();
+    expect(src10(pointAt(b, 65))).toEqual([['ssa', 3_600_000, 100]]);
+    expect(bal10(pointAt(b, 65))).toEqual([['other', 6_000_000]]);
+    expect(bal10(pointAt(b, 66))).toEqual([['other', 7_200_000]]);
+    expect(bal10(pointAt(b, 70))).toEqual([['other', 12_000_000]]);
+    expect(bal10(pointAt(b, 65))).not.toEqual([['other', 16_800_000]]);
+    for (const v of [a, b]) expect(v.points.find((p) => p.ssa !== undefined)!.age).toBe(65);
+  });
+});
+
+describe('RT11-U6 A4 view', () => {
+  it('RT11-U6 today Other 42 / Uncovered 58; at 61 the 401k alone and Social Security 100; at 62 three Balances lines; the card line', () => {
+    const v = VA4();
+    expect(src10(v.points[0])).toEqual([['other', 1_000_000, 42], ['uncovered', 1_400_000, 58]]);
+    expect(v.points[0].ssa).toBeUndefined();
+    expect(bal10(v.points[0])).toEqual([['k401', 10_000_000], ['other', 1_000_000], ['total', 11_000_000]]);
+    expect(bal10(pointAt(v, 61))).toEqual([['k401', 10_000_000]]);
+    expect(src10(pointAt(v, 61))).toEqual([['ssa', 3_600_000, 100]]);
+    expect(tip(pointAt(v, 61))).toContain(`Social Security: ${formatCents(3_600_000)} a year (${formatCents(300_000)} a month)`);
+    expect(bal10(pointAt(v, 62))).toEqual([['k401', 10_000_000], ['other', 1_200_000], ['total', 11_200_000]]);
+    expect(v.headlines[3].note).toBe('Uncovered from age 60 to 61');
+    expect(`${v.headlines[3].title} ${v.headlines[3].value}`).toBe('Lasts past 100');
+  });
+});
+
+describe('RT11-U7 A5 view: spend 0', () => {
+  it('RT11-U7 with a benefit, Source Social Security 100% from the claim age; with none, no Source anywhere', () => {
+    const v = VA5(62);
+    for (const p of v.points) {
+      if (p.age >= 62 && p.age < 100) expect(src10(p), p.label).toEqual([['ssa', 1_200_000, 100]]);
+      else expect(p.source, p.label).toBeUndefined();
+    }
+    expect(bal10(pointAt(v, 62))).toEqual([['other', 1_000_000]]);
+    expect(bal10(pointAt(v, 63))).toEqual([['other', 2_200_000]]);
+    expect(bal10(pointAt(v, 100))).toEqual([['other', 46_600_000]]);
+    const none = VA5(null);
+    expect(none.points.every((p) => p.source === undefined && p.ssa === undefined)).toBe(true);
+    expect(none.points.every((p) => p.value === 10_000)).toBe(true);
+  });
+});
+
+describe('RT11-U8 A6 view: inflation', () => {
+  it('RT11-U8 about 3,793,950 (316,163 a month) today and 4,249,224 (354,102 a month) at 61; monthly is the cents over |A|', () => {
+    const v = VA6();
+    const today = v.points[0];
+    const at61 = pointAt(v, 61);
+    expect(Math.abs(ssaCents(today)! - 3_793_950)).toBeLessThanOrEqual(600);
+    expect(Math.abs(ssaMonthlyCents(today)! - 316_163)).toBeLessThanOrEqual(50);
+    expect(Math.abs(ssaCents(at61)! - 4_249_224)).toBeLessThanOrEqual(700);
+    expect(Math.abs(ssaMonthlyCents(at61)! - 354_102)).toBeLessThanOrEqual(60);
+    for (const p of v.points.filter((x) => x.ssa !== undefined)) expect(ssaMonthlyCents(p), p.label).toBe(Math.round(ssaCents(p)! / p.ssaMonths!));
+    expect(Math.abs(bal10(at61)[0][1] as number - 6_264_650)).toBeLessThanOrEqual(200);
+    expect(Math.abs(bal10(pointAt(v, 62))[0][1] as number - 7_681_058)).toBeLessThanOrEqual(400);
+  });
+});
+
+describe('RT11-U9 A7 view: one band, two Balances lines', () => {
+  it('RT11-U9 split null and no band keys, yet Balances at 62 carries 401k, Other and Total; the 401k line is constant', () => {
+    const v = VA7();
+    expect(v.split).toBeNull();
+    for (const p of v.points) {
+      expect('k401' in p || 'other' in p, p.label).toBe(false);
+      expect(p.balances.find((l) => l.key === 'k401')?.cents, p.label).toBe(3_000_000);
+    }
+    expect(bal10(pointAt(v, 61))).toEqual([['k401', 3_000_000]]);
+    expect(bal10(pointAt(v, 62))).toEqual([['k401', 3_000_000], ['other', 600_000], ['total', 3_600_000]]);
+    expect(src10(v.points[0])).toEqual([['uncovered', 1_200_000, 100]]);
+    expect(src10(pointAt(v, 61))).toEqual([['ssa', 1_800_000, 100]]);
+    expect(bal10(pointAt(v, 100))).toEqual([['k401', 3_000_000], ['other', 23_400_000], ['total', 26_400_000]]);
+  });
+});
+
+describe('RT11-U10 the sentence wording', () => {
+  it('RT11-U10 a full window reads "a year"; a 6-month first window "over the next 6 months" at the full monthly figure; 1 month singular', () => {
+    expect(tip(VA2().points[0])).toContain(`Social Security: ${formatCents(1_800_000)} a year (${formatCents(150_000)} a month)`);
+    const first = VPARTIAL().points[0];
+    expect(first.ssaMonths).toBe(6);
+    expect(ssaCents(first)).toBe(1_800_000);
+    // The average of the six months counted, not the sum over twelve (which would read half the benefit).
+    expect(ssaMonthlyCents(first)).toBe(300_000);
+    expect(tip(first)).toContain(`Social Security: ${formatCents(1_800_000)} over the next 6 months (${formatCents(300_000)} a month)`);
+    expect(tip(first)).not.toContain('a year');
+    expect(tip(first)).not.toContain(formatCents(150_000));
+    const closing = projection(VCLOSING());
+    expect(closing.domain[1]).toBe(61 + 1 / 12);
+    const last = pointAt(closing, 61);
+    expect(last.ssaMonths).toBe(1);
+    expect(tip(last)).toContain(`Social Security: ${formatCents(100_000)} over the next 1 month (${formatCents(100_000)} a month)`);
+    expect(tip(last)).not.toContain('1 months');
+    expect(tip(last)).not.toContain('a year');
+  });
+  it('RT11-U10 NEGATIVE: a partial window labelled "a year" would be a different sentence', () => {
+    const first = VPARTIAL().points[0];
+    expect(tip(first)).not.toContain(`Social Security: ${formatCents(1_800_000)} a year`);
+    expect(tip({ ...first, ssaMonths: 12 })).toContain(`Social Security: ${formatCents(1_800_000)} a year`);
+  });
+});
+
+describe('RT11-U11 the SSA track', () => {
+  it('RT11-U11 the label shows the first carrying point\'s monthly figure; no figure at E; drawn only when a point carries one', () => {
+    for (const [v, monthly] of [[VA3(300_000), 300_000], [VPARTIAL(), 300_000], [VA6(), ssaMonthlyCents(VA6().points[0])!]] as const) {
+      const first = v.points.find((p) => p.ssa !== undefined)!;
+      expect(ssaMonthlyCents(first)).toBe(monthly);
+      const h = chartHtml(v);
+      expect(h).toContain('data-ssa-track');
+      expect(h).toContain(`Social Security</span> · ${formatCents(monthly)}/mo`);
+    }
+    expect(chartHtml(VPARTIAL())).not.toContain(`${formatCents(150_000)}/mo`);
+    expect(VA2().points.at(-1)!.ssa).toBeUndefined();
+    const notInForce = [
+      view11(withClaim(ELEVEN, 62, { 62: 0 }), null, 1_000_000),
+      view11(withClaim(ELEVEN, 62, { 63: 100_000 }), null, 1_000_000),
+      view11(withClaim(ELEVEN, null, { 62: 100_000 }), null, 1_000_000),
+      view11(withClaim({ ...ELEVEN, annualSpendCents: null }, 62, { 62: 100_000 }), null, 1_000_000),
+    ];
+    for (const v of notInForce) {
+      expect(v.points.every((p) => p.ssa === undefined && p.ssaMonths === undefined)).toBe(true);
+      expect(chartHtml(v)).not.toContain('data-ssa-track');
+    }
+  });
+});
+
+describe('RT11-U12 the chart source', () => {
+  it('RT11-U12 three ReferenceLines, 260 and 32 px, no fetch, the words, no new colour, no superseded phrase in the comments', () => {
+    const raw = read(CHART);
+    const src = strip(raw);
+    expect(src.match(/<ReferenceLine\b/g)).toHaveLength(3);
+    expect(src).toContain('<ResponsiveContainer width="100%" height={260}>');
+    expect(src).toContain('<ResponsiveContainer width="100%" height={32}>');
+    expect(src).not.toContain('fetch(');
+    for (const w of ['Social Security', 'Uncovered', 'Other investments', '401k', 'Total', 'a year (', 'over the next']) expect(src).toContain(w);
+    const hexes = new Set(src.match(/#[0-9a-fA-F]{3,6}\b/g));
+    expect([...hexes].sort()).toEqual(['#14b8a6', '#64748b', '#94a3b8', '#b45309', '#d97706', '#e2e8f0', '#f1f5f9', '#fff']);
+    for (const f of [CHART, 'lib/retirementView.ts', 'lib/domain/retirementProjection.ts']) {
+      expect(read(f), f).not.toMatch(/no deposit|not saved|covers only the spend|nothing is deposited|surplus is not/);
+    }
+  });
+});
+
+describe('RT11-U13 width discipline', () => {
+  it('RT11-U13 the longest case: capped at 300 px, every Source row non-wrapping, the SSA sentence a wrapping paragraph', () => {
+    const LONGEST: RetirementChartPoint = {
+      age: 62, label: 'Runs out · age 99 years 11 months · November 2066', value: 99_999_999, today: false,
+      ssa: 99_999_999.99, ssaMonths: 11,
+      balances: [{ key: 'k401', cents: 9_999_999_999 }, { key: 'other', cents: 9_999_999_999 }, { key: 'total', cents: 19_999_999_998 }],
+      source: {
+        months: 11,
+        lines: [
+          { key: 'k401', cents: 9_999_999_999, percent: 25 }, { key: 'ssa', cents: 9_999_999_999, percent: 25 },
+          { key: 'other', cents: 9_999_999_999, percent: 25 }, { key: 'uncovered', cents: 9_999_999_999, percent: 25 },
+        ],
+      },
+    };
+    const h = tip(LONGEST);
+    expect(h).toMatch(/max-w-\[300px\]/);
+    expect(h).toContain('over the next 11 months');
+    const rows = h.match(/<p class="[^"]*"[^>]*>[\s\S]*?<\/p>/g) ?? [];
+    const sourceRows = rows.filter((r) => r.includes('25%'));
+    expect(sourceRows).toHaveLength(4);
+    for (const r of sourceRows) expect(r).toMatch(/whitespace-nowrap/);
+    const sentence = rows.find((r) => r.includes('Social Security:'))!;
+    expect(sentence).toBeDefined();
+    expect(sentence).not.toMatch(/whitespace-nowrap|truncate|overflow-hidden/);
+    expect(h).not.toContain('truncate');
+  });
+});
+
+describe('RT11-U14 a missing monthly figure is never shown as zero (REVIEW-1 N4)', () => {
+  it('RT11-U14 with no monthly figure the sentence drops its "a month" part and the track label drops its "/mo" part', () => {
+    const base = VA2().points[0];
+    // A window count below 1 has no monthly figure (`ssaMonthlyCents` is null); the sentence still states the window sum.
+    const odd: RetirementChartPoint = { ...base, ssaMonths: 0 };
+    expect(ssaMonthlyCents(odd)).toBeNull();
+    const h = tip(odd);
+    expect(h).toContain(`Social Security: ${formatCents(1_800_000)} over the next 0 months`);
+    expect(h).not.toContain('a month');
+    expect(h).not.toContain(formatCents(0));
+    // The track label of a first point with no window count names the benefit alone.
+    const v = VA2();
+    const noCount = { ...v, points: v.points.map((p) => ({ ...p, ssaMonths: undefined })) };
+    const c = chartHtml(noCount);
+    expect(c).toContain('data-ssa-track');
+    expect(c).not.toContain('/mo');
+    expect(c).not.toContain(`${formatCents(0)}/mo`);
+    // With the figure present both parts are back (negative control).
+    expect(tip(base)).toContain(`(${formatCents(150_000)} a month)`);
+    expect(chartHtml(v)).toContain(`Social Security</span> · ${formatCents(150_000)}/mo`);
   });
 });

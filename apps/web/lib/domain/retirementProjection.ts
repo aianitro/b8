@@ -93,9 +93,10 @@
 // The subtraction is made in TODAY's dollars and only then inflated, for two reasons. A benefit equal to the monthly spend
 // then gives exactly 0, not 1e-11 of float dust that would read as a positive withdrawal or a gap month. And the benefit
 // rises with the spend from today, as SSA's own cost-of-living rise is meant to track prices; inflating it from the claim
-// month instead would make a later claim worth less in real terms, which is not what the owner typed. The floor at 0 is
-// the "no deposit" rule: a benefit larger than the spend is not saved into either pool. Nothing is withdrawn before F, so
-// a claim before the retirement age changes nothing until F, and those earlier benefit months are not banked either.
+// month instead would make a later claim worth less in real terms, which is not what the owner typed. Nothing is withdrawn
+// before F, so a claim before the retirement age changes nothing until F, and those earlier benefit months are not banked
+// either (RT11 keeps that, owner A0-1). RT9 floored the net at 0 and let a benefit above the spend vanish; RT11 (below)
+// saves that surplus into the other investments instead.
 //
 // The benefit is IN FORCE only with a claim age, a non-null amount for it above 0, and a spend. A typed 0 is stored and
 // shown as 0 but is numerically no benefit, and it is reported as not in force so no "Claims SSA" marker is drawn for it.
@@ -115,15 +116,31 @@
 // computes or can read off what it computes; it decides nothing new, and no figure above is derived from them:
 //   K draw      payK(t), the RT8 value (0 before V)
 //   O draw      payO(t)
-//   SSA covered min(b, spend/12) × inflation^(t/12) while the benefit is in force and t ≥ S, else 0. That is W(t) − N(t)
-//               written directly: N floors at 0 before inflating, so a benefit above the monthly spend covers only the spend
-//               (the surplus is not saved, RT9), and the subtraction W − N would leave float dust where this is exact.
+//   SSA         the FULL benefit b × inflation^(t/12) while the benefit is in force and t ≥ max(S, F), else 0 (RT11: it
+//               was the covered part min(b, spend/12) inflated; RT11 shows the whole benefit, and a surplus above the spend is
+//               the deposit below)
 //   Uncovered   N(t) − payO(t) in a month of the reported gap run, else 0 (never negative)
 // They exist only for F ≤ t < E. Before F nothing is withdrawn, so a benefit claimed earlier covers nothing there (those
 // months are not banked, RT9); at E the loop stops before withdrawing. A month in which the money simply RUNS OUT is not a
 // gap month (RT8 edge rule 1: no 401k left to hold back, so it is depletion): the part the pools could not pay is in none of
-// the four, and that month's four add to less than W(t). In every other month they add to W(t) within float dust.
+// the four, and that month's four add to less than W(t) + D(t). In every other month they add to W(t) + D(t) within float
+// dust, D(t) being RT11's deposit (0 whenever the benefit is at most the spend).
 // Like the pools they are carried unrounded; the view rounds a year's sum once. Indexed by the same t as `monthlyCents`.
+//
+// ─── RT11: A SURPLUS BENEFIT IS SAVED (plan/tasks/RT11-retirement-ssa-full-benefit, SPEC "The model", owner A0) ──────────
+//
+// A benefit larger than the month's spend used to cover the spend and lose the rest. From the first month a benefit is in
+// force AND money is being spent, t ≥ max(S, F), the surplus is now deposited into the other investments:
+//   D(t) = max(0, b − spend/12) × inflation^(t/12)
+// subtracted in today's dollars before inflating, exactly like the net, so a benefit equal to the monthly spend deposits
+// exactly 0 and one a cent above it deposits one cent inflated. N(t) and D(t) are never both positive. The month's order is
+// check (depletion and the cap, unchanged, so a total of 0 ends the drawdown BEFORE any deposit and a later benefit revives
+// nothing), pay N(t) (RT8 order), deposit D(t) into O, then grow both pools: a deposit made at the start of a month earns
+// that month's growth. The deposit only ever goes to O, never to the 401k pool, before or after V: the 401k band, the
+// gap, "lasts" and E are therefore decided on exactly the quantities they were before (with b > spend/12 the net is
+// already 0 from max(S, F), so nothing is charged after it), and only the totals and the SSA draw can move. No month
+// before F receives a deposit, so the growth-only closed form up to F and "At <retirement age>" cannot move. A total
+// pushed past Number.MAX_SAFE_INTEGER by deposits is the unknown drawdown, as any other overflow.
 
 import { RETIREMENT_INFLATION_DEFAULT_BP, RETIREMENT_MAX_AGE, type RetirementSettings } from '@b8/contracts/retirement';
 import { cents } from './giftMatch';
@@ -257,7 +274,7 @@ export interface RetirementDrawdown {
 export interface RetirementMonthlyDraws {
   /** payK(t): what the 401k paid. */
   k401: number[];
-  /** The part of the spend Social Security covered: min(benefit, spend/12) inflated, from max(S, F). */
+  /** RT11: the FULL Social Security benefit of the month, inflated from today, for max(S, F) ≤ t < E (else 0). */
   ssa: number[];
   /** payO(t): what the other investments paid. */
   other: number[];
@@ -427,10 +444,11 @@ function projectDrawdown(
   const inflation = (10000 + inflationBp) / 10000;
   const monthly = spend / 12; // a fraction of a cent on purpose: never rounded per month
   // RT9: the net of a claimed month in today's dollars, floored at 0 BEFORE inflating, so a benefit equal to the monthly
-  // spend is exactly 0 (no float dust) and a surplus is never deposited. Not rounded to a cent either.
+  // spend is exactly 0 (no float dust). Not rounded to a cent either.
   const claimedMonthly = inForce ? Math.max(0, monthly - typed) : monthly;
-  // RT10: the covered part in today's dollars, the min written out rather than `monthly − claimedMonthly` (see the header).
-  const coveredMonthly = inForce ? Math.min(typed, monthly) : 0;
+  // RT11: the surplus of a claimed month in today's dollars, the mirror of the net and floored the same way, so at most one
+  // of the two is positive and a benefit equal to the spend deposits exactly 0.
+  const surplusMonthly = inForce ? Math.max(0, typed - monthly) : 0;
   const values: number[] = []; // the reported total of every instant 0..E
   const k401Values: number[] = []; // the reported 401k band of every instant 0..E
   const draws: RetirementMonthlyDraws = { k401: [], ssa: [], other: [], uncovered: [] }; // RT10, every instant 0..E
@@ -474,7 +492,11 @@ function projectDrawdown(
       break;
     }
     if (t >= F) {
-      const due = (inForce && t >= S ? claimedMonthly : monthly) * Math.pow(inflation, t / 12);
+      const claimed = inForce && t >= S;
+      const inflate = Math.pow(inflation, t / 12);
+      const due = (claimed ? claimedMonthly : monthly) * inflate;
+      // RT11: the deposit of the month (0 unless the benefit is above the spend), into O only, after the withdrawal.
+      const deposit = claimed ? surplusMonthly * inflate : 0;
       // Phase 2 (before the withdrawal age) never touches the 401k; phase 3 takes it first and O completes the month.
       const payK = t >= V ? Math.min(k, due) : 0;
       const payO = Math.min(o, due - payK);
@@ -491,12 +513,12 @@ function projectDrawdown(
         inGap = gapStart !== null && gapEnd === null;
       }
       draws.k401.push(payK);
-      draws.ssa.push(inForce && t >= S ? coveredMonthly * Math.pow(inflation, t / 12) : 0);
+      draws.ssa.push(claimed ? typed * inflate : 0);
       draws.other.push(payO);
       // payK is 0 before V, so this is N − payO; the clamp only keeps float dust from reading as a negative amount.
       draws.uncovered.push(inGap ? Math.max(0, due - payK - payO) : 0);
       k = (k - payK) * g;
-      o = (o - payO) * g;
+      o = (o - payO + deposit) * g;
     } else {
       noDraw(); // before F nothing is withdrawn
     }
