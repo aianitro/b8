@@ -39,8 +39,15 @@ describe('TO-U2: listViewFor', () => {
     expect(listViewFor('upcoming', 2026, [YEAR_NOW, LATER, PAST], TODAY)).toEqual({ tab: 'upcoming', tabs: ['upcoming', 'past', 'all'] });
   });
   it('asked for Ongoing with nothing ongoing, the list is Upcoming', () => {
-    expect(listViewFor('ongoing', 2026, [PAST], TODAY)).toEqual({ tab: 'upcoming', tabs: ['upcoming', 'past', 'all'] });
+    expect(listViewFor('ongoing', 2026, [LATER, PAST], TODAY)).toEqual({ tab: 'upcoming', tabs: ['upcoming', 'past', 'all'] });
     expect(listViewFor('ongoing', 2026, [MONTH_NOW], TODAY).tab).toBe('ongoing');
+  });
+  it('with nothing on Upcoming the switch has no Upcoming (nor Ongoing), and asking for either opens Past', () => {
+    for (const asked of ['upcoming', 'ongoing'] as const) {
+      expect(listViewFor(asked, 2026, [PAST], TODAY)).toEqual({ tab: 'past', tabs: ['past', 'all'] });
+      expect(listViewFor(asked, null, [], TODAY)).toEqual({ tab: 'past', tabs: ['past', 'all'] });
+    }
+    expect(listViewFor('all', null, [PAST], TODAY)).toEqual({ tab: 'all', tabs: ['past', 'all'] });
   });
   it('a past or a future year draws no switch and lists everything, whatever the asked tab', () => {
     for (const asked of ['upcoming', 'ongoing', 'past', 'all'] as const) {

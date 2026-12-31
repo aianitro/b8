@@ -266,15 +266,19 @@ export interface TravelListView {
 }
 
 /**
- * The list view of a year (owner 2026-12-28). The current year and All years draw the switch: Upcoming, Ongoing (only
- * when one of `items` is ongoing), Past and All; asked for Ongoing with nothing ongoing, the list is Upcoming. Any other
+ * The list view of a year (owner 2026-12-28). The current year and All years draw the switch: Upcoming (only when one
+ * of `items` is on it, owner 2026-12-30), Ongoing (only when one of `items` is ongoing), Past and All; asked for Ongoing with nothing ongoing, the list is Upcoming. Any other
  * year draws no switch and lists everything in it (`all`): a past year is all past, a future one all upcoming. `items`
  * are the year's items after the `who` focus; `today` is CURRENT_DATE, so the current year is read from it, not a clock.
  */
 export function listViewFor<T extends OngoingKey>(asked: TravelTab, year: number | null, items: readonly T[], today: string): TravelListView {
   if (year !== null && year !== Number(today.slice(0, 4))) return { tab: 'all', tabs: null };
   const ongoing = items.some((t) => itemIsOngoing(t, today));
-  const tabs: TravelTab[] = ongoing ? ['upcoming', 'ongoing', 'past', 'all'] : ['upcoming', 'past', 'all'];
+  // Upcoming only when something is on it (owner 2026-12-30); an ongoing item is an Upcoming one, so no Upcoming means
+  // no Ongoing either, and a URL asking for either opens Past.
+  const upcoming = items.some((t) => t.tab === 'upcoming');
+  const tabs: TravelTab[] = [...(upcoming ? ['upcoming' as const] : []), ...(ongoing ? ['ongoing' as const] : []), 'past', 'all'];
+  if (!upcoming && (asked === 'upcoming' || asked === 'ongoing')) return { tab: 'past', tabs };
   return { tab: asked === 'ongoing' && !ongoing ? 'upcoming' : asked, tabs };
 }
 
