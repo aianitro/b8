@@ -9,6 +9,11 @@
 // (the ledger rows stay exactly as they were, which the confirmation says), and its places and members go with it.
 //
 // An item with places and nobody who went is on no map; the head says so in one sentence (`NO_MEMBER_NOTE`).
+//
+// PLACE DATES (TR1u, SPEC.md R7). A place or city with a visit date shows it beside its label as '14 Mar 2026' (the
+// contract's `tripPlaceDateLabel`, the one copy of that format), and the list runs dated lines first by date, then the
+// rest in the old order (`itemPlaceLines`). A line with no date gets no span and no placeholder, so an item with no dates
+// renders exactly the markup it did before.
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -19,9 +24,9 @@ import { placeFlag } from '@/lib/places/flag';
 import { CITY_UNRESOLVED_TEXT, cityFlag } from '@/lib/travel/travelPage';
 import { cityLabel } from '@b8/contracts/travelCities';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
-import type { TripDetail } from '@b8/contracts/trips';
+import { tripPlaceDateLabel, type TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
-import { NO_MEMBER_NOTE } from '@/lib/travel/travelPage';
+import { NO_MEMBER_NOTE, itemPlaceLines } from '@/lib/travel/travelPage';
 import TripItemForm from './TripItemForm';
 import TripItemAnswer from './TripItemAnswer';
 
@@ -92,23 +97,32 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
               <h2 className="text-xs font-medium text-gray-400">Places</h2>
               {trip.places.length === 0 && trip.cities.length === 0 ? <p className="mt-1 text-sm text-gray-400">No places yet.</p> : (
                 <ul data-item-places="" className="mt-1 min-w-0 space-y-1 text-sm text-gray-700">
-                  {/* One place per line: a fixed icon column (flag, or a fir tree for a national park), then the label. */}
-                  {trip.places.map((p) => (
-                    <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} data-item-place={p.kind} className="flex min-w-0 items-start gap-2">
-                      <PlaceIcon flag={placeFlag(p)} park={p.kind === 'park'} />
-                      <span className="min-w-0 break-words">{travelPlaceLabel(p) ?? p.code}</span>
-                    </li>
-                  ))}
-                  {/* PL4: the cities after the places, flag and label; an unresolved one says it has no pin of its own. */}
-                  {trip.cities.map((c) => (
-                    <li key={`city-${c.parentKind}-${c.code}-${c.name}`} data-item-city={c.source} className="flex min-w-0 items-start gap-2">
-                      <PlaceIcon flag={cityFlag(c)} park={false} />
-                      <span className="min-w-0 break-words">
-                        {cityLabel(c) ?? c.name}
-                        {c.source === 'unresolved' ? <span data-city-unresolved="" className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
-                      </span>
-                    </li>
-                  ))}
+                  {/* One place per line: a fixed icon column (flag, or a fir tree for a national park), then the label, then
+                      the visit date when there is one. PL4: a city reads alike, and an unresolved one says it has no pin of
+                      its own. TR1u: dated lines first by date, then the rest with places before cities, as before. */}
+                  {itemPlaceLines(trip).map((line) => {
+                    if (line.type === 'place') {
+                      const p = line.place;
+                      return (
+                        <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} data-item-place={p.kind} className="flex min-w-0 items-start gap-2">
+                          <PlaceIcon flag={placeFlag(p)} park={p.kind === 'park'} />
+                          <span className="min-w-0 break-words">{travelPlaceLabel(p) ?? p.code}</span>
+                          <PlaceDate day={p.visitedOn} />
+                        </li>
+                      );
+                    }
+                    const c = line.city;
+                    return (
+                      <li key={`city-${c.parentKind}-${c.code}-${c.name}`} data-item-city={c.source} className="flex min-w-0 items-start gap-2">
+                        <PlaceIcon flag={cityFlag(c)} park={false} />
+                        <span className="min-w-0 break-words">
+                          {cityLabel(c) ?? c.name}
+                          {c.source === 'unresolved' ? <span data-city-unresolved="" className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
+                        </span>
+                        <PlaceDate day={c.visitedOn} />
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -144,4 +158,13 @@ function PlaceIcon({ flag, park }: { flag: string | null; park: boolean }) {
         : flag}
     </span>
   );
+}
+
+/**
+ * TR1u: a line's visit date, '14 Mar 2026', after its label; nothing at all when the line has none (no dash, no "Date
+ * unknown"). It never shrinks or wraps, so on a phone a long label wraps beside it instead of running under it.
+ */
+function PlaceDate({ day }: { day: string | null | undefined }) {
+  if (typeof day !== 'string' || day === '') return null;
+  return <span data-item-place-date="" className="shrink-0 whitespace-nowrap text-xs leading-5 text-gray-500">{tripPlaceDateLabel(day)}</span>;
 }

@@ -143,7 +143,7 @@ describe('PL4-I1 and I1b: a listed city never calls out', () => {
   it('PL4-I1: a list key stores the list record, source list, with the list coordinates, 0 calls', async () => {
     caseId = 'I1';
     const d = detailOf(await api.create(item('I1', { cities: [{ listKey: CHICAGO.key }] })), 201);
-    expect(d.cities).toEqual([{ name: 'Chicago', parentKind: 'state', code: 'IL', source: 'list' }]);
+    expect(d.cities).toEqual([{ name: 'Chicago', parentKind: 'state', code: 'IL', source: 'list', visitedOn: null }]);
     const [row] = await cityRows(d.id);
     expect(row).toMatchObject({ place_name: 'Chicago', parent_kind: 'state', place_code: 'IL', geo_source: 'list', city_key: CHICAGO.key });
     expect([Number(row.lat), Number(row.lon)]).toEqual([CHICAGO.lat, CHICAGO.lon]);
@@ -152,7 +152,7 @@ describe('PL4-I1 and I1b: a listed city never calls out', () => {
   it('PL4-I1b: a typed case and space variant of a listed city is the list record, 0 calls', async () => {
     caseId = 'I1b';
     const d = detailOf(await api.create(item('I1b', { cities: [typed('chicago ')] })), 201);
-    expect(d.cities).toEqual([{ name: 'Chicago', parentKind: 'state', code: 'IL', source: 'list' }]);
+    expect(d.cities).toEqual([{ name: 'Chicago', parentKind: 'state', code: 'IL', source: 'list', visitedOn: null }]);
     expect((await cityRows(d.id))[0].city_key).toBe(CHICAGO.key);
     expect(callsOf('I1b')).toHaveLength(0);
   });
@@ -195,7 +195,7 @@ describe('PL4-I3 to I6: one call per town, then the cache', () => {
       note: 'ZQPL4 private note', memberIds: [ann, bob], cities: [typed('Zqtown')],
     })), 201);
     zqtownItem = d.id;
-    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'geocoded' }]);
+    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'geocoded', visitedOn: null }]);
     expect(callsOf('I3')).toHaveLength(1);
     const [c] = callsOf('I3');
     expect([...c.url.searchParams.keys()].sort()).toEqual(['accept-language', 'addressdetails', 'city', 'countrycodes', 'format', 'limit', 'state']);
@@ -336,7 +336,7 @@ describe('PL4-I13 and I14: the map', () => {
     caseId = 'I14';
     await q(`DELETE FROM trips WHERE name LIKE 'ZQPL4%'`);
     const d = detailOf(await api.create(item('I14', { memberIds: [bob], places: [{ kind: 'state', code: 'IL', name: 'Zqville' }] })), 201);
-    expect(d.places).toEqual([{ kind: 'state', code: 'IL', name: 'Zqville' }]);
+    expect(d.places).toEqual([{ kind: 'state', code: 'IL', name: 'Zqville', visitedOn: null }]);
     expect(d.cities).toEqual([]);
     const map = await mapOf();
     expect(map.cityFacts.filter((f) => f.memberId === bob)).toEqual([]);

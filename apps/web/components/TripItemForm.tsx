@@ -28,6 +28,13 @@
 // TERRITORIES (PL5). The place picker's Kind offers Territory beside Country, US state and National park, in "From the
 // list" only; a territory chip reads its name with its own flag. A town in a territory is added in City mode.
 //
+// PLACE DATES (TR1u, plan/tasks/TR1u-place-visit-date/SPEC.md R6). Every place chip and city chip has its own optional
+// visit date (`data-place-date`, a native date field named after the place). Its `min` and `max` follow the period AS TYPED
+// (`placeDateBounds`: the first and last day of the period, nothing while it is incomplete, and only `max` = the database's
+// `today` for "No date"), and a change to any period field blanks at once every date the new period no longer admits
+// (`blankStaleDates`, the server's own rule), so a Save never sends a stored date the server would refuse. Clearing a
+// field means no date (`null`). A place removed and added again starts with an empty field, as any new place does.
+//
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every button `min-h-11` on a phone.
 
 import { useState, useTransition } from 'react';
@@ -38,13 +45,14 @@ import { travelPlaceLabel } from '@b8/contracts/travel';
 import { tripPeriodProblem, type TripDetail, type TripItemPlaceKey, type TripPrecision } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
 import {
-  NO_MEMBER_NOTE, createItemBody, editItemBody, formValueOf, offersAlreadyWent, offersNoDate, samePlaces,
-  type TravelItemFormValue,
+  NO_MEMBER_NOTE, blankStaleDates, createItemBody, editItemBody, formValueOf, offersAlreadyWent, offersNoDate, placeDateBounds,
+  removeFormCity, removeFormPlace, samePlaces, setCityDate, setPlaceDate, type TravelItemFormValue,
 } from '@/lib/travel/travelPage';
 import PlacePlanPlace, { type PlanPlaceMode } from './PlacePlanPlace';
 import CityPlacePicker from './CityPlacePicker';
 import { placeFlag } from '@/lib/places/flag';
 import { CITY_UNRESOLVED_TEXT, cityText, sameCities, type FormCity } from '@/lib/travel/travelPage';
+import { cityLabel } from '@b8/contracts/travelCities';
 
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
 const LABEL = 'text-xs font-medium text-gray-500';
@@ -141,13 +149,23 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   const busy = saving || refreshing;
   const set = (patch: Partial<TravelItemFormValue>) => setV((cur) => ({ ...cur, ...patch }));
   const showEnd = v.precision === 'day' || spans;
+  // TR1u: a period field changed, so every shown place date is derived again from the date the user gave it (G3 B1): blank
+  // while the typed period does not admit it, back as soon as it does. `endOpen` says whether a month or year form shows its
+  // own To field, whose blank value is then a To still being typed (the caller passes the state AFTER its own change).
+  const setPeriod = (patch: Partial<TravelItemFormValue>, endOpen: boolean = showEnd) =>
+    setV((cur) => blankStaleDates({ ...cur, ...patch }, today, endOpen));
+  const bounds = placeDateBounds(v, today, showEnd);
+  const dateOf = (value: string) => (value === '' ? null : value);
   const unit = v.precision === 'year' ? 'year' : 'month';
   const noDate = offersNoDate(item);
   // "We already went": an existing item by its stored state (Q10); a new one by the period typed so far.
   const went = item !== null
     ? offersAlreadyWent(item, today)
     : (() => { const end = formPeriodEnd(v); return end !== null && offersAlreadyWent({ periodEnd: end, went: false, needsConfirm: false }, today); })();
-  const ready = v.name.trim() !== '' && (!v.dated || v.start !== '');
+  // TR1u G3 N4: a month or year form showing its own To field is not ready while that To is blank (still being typed),
+  // or Save would send a one-unit period that the shown place dates were never judged against. A day To may stay blank.
+  const endPending = v.dated && v.precision !== 'day' && spans && v.end === '';
+  const ready = v.name.trim() !== '' && (!v.dated || v.start !== '') && !endPending;
 
   function switchMode(next: PlanPlaceMode) {
     setMode(next);
@@ -225,7 +243,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
       {noDate ? (
         <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-0">
           <input type="checkbox" data-item-field="no-date" checked={!v.dated} disabled={busy}
-            onChange={(e) => set({ dated: !e.target.checked })}
+            onChange={(e) => setPeriod({ dated: !e.target.checked })}
             className="h-5 w-5 text-base sm:text-sm disabled:opacity-50" />
           No date
         </label>
@@ -238,7 +256,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
             <label className="block min-w-0">
               <span className={LABEL}>Dates as</span>
               <select value={v.precision} disabled={busy} aria-label="Dates as" data-item-field="precision"
-                onChange={(e) => { set({ precision: e.target.value as TripPrecision, start: '', end: '' }); setSpans(false); }}
+                onChange={(e) => { setPeriod({ precision: e.target.value as TripPrecision, start: '', end: '' }, false); setSpans(false); }}
                 className={FIELD}>
                 {(Object.keys(PRECISION_LABEL) as TripPrecision[]).map((p) => <option key={p} value={p}>{PRECISION_LABEL[p]}</option>)}
               </select>
@@ -247,31 +265,31 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
               <>
                 <label className="block min-w-0">
                   <span className={LABEL}>From</span>
-                  <input type="date" value={v.start} onChange={(e) => set({ start: e.target.value })} required disabled={busy} aria-label="From" className={FIELD} />
+                  <input type="date" value={v.start} onChange={(e) => setPeriod({ start: e.target.value })} required disabled={busy} aria-label="From" className={FIELD} />
                 </label>
                 <label className="block min-w-0">
                   <span className={LABEL}>To <span className="font-normal text-gray-400">(optional)</span></span>
-                  <input type="date" value={v.end} onChange={(e) => set({ end: e.target.value })} disabled={busy} aria-label="To" className={FIELD} />
+                  <input type="date" value={v.end} onChange={(e) => setPeriod({ end: e.target.value })} disabled={busy} aria-label="To" className={FIELD} />
                 </label>
               </>
             )}
             {v.precision === 'month' && (
               <>
-                <MonthField key="month-start" label={showEnd ? 'From' : 'Month'} value={v.start} onChange={(x) => set({ start: x })} disabled={busy} required />
-                {showEnd && <MonthField key="month-end" label="To" value={v.end} onChange={(x) => set({ end: x })} disabled={busy} />}
+                <MonthField key="month-start" label={showEnd ? 'From' : 'Month'} value={v.start} onChange={(x) => setPeriod({ start: x })} disabled={busy} required />
+                {showEnd && <MonthField key="month-end" label="To" value={v.end} onChange={(x) => setPeriod({ end: x })} disabled={busy} />}
               </>
             )}
             {v.precision === 'year' && (
               <>
                 <label className="block min-w-0">
                   <span className={LABEL}>{showEnd ? 'From' : 'Year'}</span>
-                  <input value={v.start} onChange={(e) => set({ start: e.target.value.replace(/[^0-9]/g, '') })} required disabled={busy}
+                  <input value={v.start} onChange={(e) => setPeriod({ start: e.target.value.replace(/[^0-9]/g, '') })} required disabled={busy}
                     aria-label={showEnd ? 'From' : 'Year'} placeholder="YYYY" inputMode="numeric" maxLength={4} className={FIELD} />
                 </label>
                 {showEnd && (
                   <label className="block min-w-0">
                     <span className={LABEL}>To</span>
-                    <input value={v.end} onChange={(e) => set({ end: e.target.value.replace(/[^0-9]/g, '') })} disabled={busy}
+                    <input value={v.end} onChange={(e) => setPeriod({ end: e.target.value.replace(/[^0-9]/g, '') })} disabled={busy}
                       aria-label="To" placeholder="YYYY" inputMode="numeric" maxLength={4} className={FIELD} />
                   </label>
                 )}
@@ -280,7 +298,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
           </div>
           {v.precision !== 'day' && (
             <button type="button" disabled={busy} data-toggle="span"
-              onClick={() => { if (spans) set({ end: '' }); setSpans(!spans); }}
+              onClick={() => { if (spans) setPeriod({ end: '' }, false); setSpans(!spans); }}
               className="min-h-11 text-xs text-gray-500 underline-offset-2 hover:text-gray-800 hover:underline disabled:opacity-50 sm:min-h-0">
               {spans ? `Just one ${unit}` : `+ Spans several ${unit}s`}
             </button>
@@ -292,28 +310,42 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
         <legend className={LABEL}>Places</legend>
         {v.places.length > 0 ? (
           <ul data-item-places-edit="" className="mt-1 flex min-w-0 flex-wrap gap-2">
-            {v.places.map((p) => (
-              <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="flex min-w-0 items-center gap-1 rounded-full border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
+            {v.places.map((p, i) => (
+              <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
                 <span className="min-w-0 break-words">{placeFlag(p) !== null ? <span aria-hidden="true" className="mr-1">{placeFlag(p)}</span> : null}{travelPlaceLabel(p) ?? p.code}</span>
-                <button type="button" disabled={busy} aria-label={`Remove ${travelPlaceLabel(p) ?? p.code}`}
-                  onClick={() => set({ places: v.places.filter((x) => !samePlaces([x], [p])) })}
-                  className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 disabled:opacity-50 sm:min-h-6 sm:min-w-6">×</button>
+                {/* The date and the remove button stay together, so a narrow chip wraps after its label. */}
+                <span className="flex items-center gap-1">
+                  <input type="date" data-place-date="" value={p.visitedOn ?? ''} min={bounds.min} max={bounds.max} disabled={busy}
+                    aria-label={`Visit date, ${travelPlaceLabel(p) ?? p.code} (optional)`}
+                    onChange={(e) => { const d = dateOf(e.target.value); setV((cur) => setPlaceDate(cur, i, d)); }}
+                    className="min-h-11 min-w-0 rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50 sm:min-h-0 sm:py-0.5" />
+                  <button type="button" disabled={busy} aria-label={`Remove ${travelPlaceLabel(p) ?? p.code}`}
+                    onClick={() => setV((cur) => removeFormPlace(cur, p))}
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 disabled:opacity-50 sm:min-h-6 sm:min-w-6">×</button>
+                </span>
               </li>
             ))}
           </ul>
         ) : v.cities.length === 0 ? <p className="mt-1 text-xs text-gray-400">No places yet.</p> : null}
         {v.cities.length > 0 ? (
           <ul data-item-cities-edit="" className="mt-1 flex min-w-0 flex-wrap gap-2">
-            {v.cities.map((c) => (
+            {v.cities.map((c, i) => (
               <li key={`${c.parentKind}-${c.code}-${c.name.toLowerCase()}`} data-item-city-chip={c.source ?? 'new'}
-                className="flex min-w-0 items-center gap-1 rounded-full border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
+                className="flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
                 <span className="min-w-0 break-words">
                   {cityText(c)}
                   {c.source === 'unresolved' ? <span className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
                 </span>
-                <button type="button" disabled={busy} aria-label={`Remove ${cityText(c)}`}
-                  onClick={() => set({ cities: v.cities.filter((x) => !sameCities([x], [c])) })}
-                  className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 disabled:opacity-50 sm:min-h-6 sm:min-w-6">×</button>
+                {/* The date and the remove button stay together, so a narrow chip wraps after its label. */}
+                <span className="flex items-center gap-1">
+                  <input type="date" data-place-date="" value={c.visitedOn ?? ''} min={bounds.min} max={bounds.max} disabled={busy}
+                    aria-label={`Visit date, ${cityLabel(c) ?? c.name} (optional)`}
+                    onChange={(e) => { const d = dateOf(e.target.value); setV((cur) => setCityDate(cur, i, d)); }}
+                    className="min-h-11 min-w-0 rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50 sm:min-h-0 sm:py-0.5" />
+                  <button type="button" disabled={busy} aria-label={`Remove ${cityText(c)}`}
+                    onClick={() => setV((cur) => removeFormCity(cur, c))}
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 disabled:opacity-50 sm:min-h-6 sm:min-w-6">×</button>
+                </span>
               </li>
             ))}
           </ul>

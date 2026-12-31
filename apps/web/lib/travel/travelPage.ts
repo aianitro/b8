@@ -16,7 +16,10 @@ import {
   TRIP_YEAR_MAX,
   TRIP_YEAR_MIN,
   compareTripItemPlaces,
+  tripPeriodProblem,
+  tripPlaceDateProblem,
   type TripDetail,
+  type TripItemPlace,
   type TripItemPlaceKey,
   type TripPrecision,
   type TripSummary,
@@ -27,6 +30,7 @@ import { tripHasEnded } from '@b8/contracts/placePlans';
 import { tripIsPast } from '@b8/contracts/travel';
 import { placesHref, resolveWho } from '@/lib/places/params';
 import { countryFlag } from '@/lib/places/flag';
+import { periodEndOf, periodStartOf } from '@/lib/domain/trips';
 import {
   cityIdentity, cityLabel, type CityParentKind, type CitySource, type TripCity, type TripCityRequest,
 } from '@b8/contracts/travelCities';
@@ -352,6 +356,14 @@ export interface TravelItemFormValue {
   cities: FormCity[];
   memberIds: number[];
   went: boolean;
+  /**
+   * TR1u (R6, G3 B1): the date the user last GAVE each place and city, keyed by `dateSourceKey`, apart from the date the
+   * field SHOWS (`visitedOn` on the entry). Only the date field, `formValueOf`, and removing an entry change it. A period
+   * change derives every shown date from it again (`blankStaleDates`), so a date hidden by a half-typed or narrowed period
+   * comes back when the period admits it again, instead of being lost to a backspace. The request builders read only the
+   * shown dates; this map is never sent.
+   */
+  dateSource: Readonly<Record<string, string>>;
 }
 
 // ─── Cities (PL4, plan/tasks/PL4-travel-cities/SPEC.md R1, R2, R11, R18) ───────────────────────────────────────────────
@@ -367,6 +379,8 @@ export interface FormCity {
   code: string;
   listKey?: string;
   source?: CitySource;
+  /** TR1u: the city's visit day as the date field holds it ('YYYY-MM-DD'); null or absent for none. */
+  visitedOn?: string | null;
 }
 
 /** The sentence beside an unresolved city: it is pinned on its state or country, not at a point of its own (R11). */
@@ -398,7 +412,7 @@ export function sameCities(a: readonly Pick<FormCity, 'name' | 'parentKind' | 'c
 
 /** A stored city as the form starts with it. */
 function formCityOf(c: TripCity): FormCity {
-  return { name: c.name, parentKind: c.parentKind, code: c.code, source: c.source };
+  return { name: c.name, parentKind: c.parentKind, code: c.code, source: c.source, visitedOn: c.visitedOn ?? null };
 }
 
 /** The answer "Yes" to "Did you go?": exactly this body, nothing else, so nothing but the answer can change. */
@@ -433,7 +447,149 @@ export function sameMembers(a: readonly number[], b: readonly number[]): boolean
   return x.every((id, i) => id === y[i]);
 }
 
-/** `POST /api/v1/trips`. No date sends no period key at all; a date sends precision, start and end together. */
+// ─── Place dates (TR1u, plan/tasks/TR1u-place-visit-date/SPEC.md R2, R4, R6, R7) ────────────────────────────────────────
+
+/** A form date as the request means it: a day text, or null for none (an emptied date field is '' and means none). */
+function dateOf(d: string | null | undefined): string | null {
+  return typeof d === 'string' && d !== '' ? d : null;
+}
+
+/**
+ * Whether any entry of `now` carries a different date than the same entry (same identity) of `stored`. Called only when the
+ * two lists name the same entries, so a changed date alone still counts as a change and sends the list (R6).
+ */
+function datesDiffer<T extends { visitedOn?: string | null }>(now: readonly T[], stored: readonly T[], key: (x: T) => string): boolean {
+  const before = new Map(stored.map((x) => [key(x), dateOf(x.visitedOn)]));
+  return now.some((x) => before.get(key(x)) !== dateOf(x.visitedOn));
+}
+
+/** A place as an Edit sends it: every entry carries `visitedOn`, the day or `null`, so absent (keep) is never sent (R6). */
+function placeWithDate(p: TripItemPlaceKey): TripItemPlaceKey {
+  return { ...placeForRequest(p), visitedOn: dateOf(p.visitedOn) };
+}
+
+/** A city as an Edit sends it: likewise always with `visitedOn`. */
+function cityWithDate(c: FormCity): TripCityRequest {
+  return { ...cityForRequest(c), visitedOn: dateOf(c.visitedOn) };
+}
+
+/** The `dateSource` key of a place or a city: the same identities `samePlaces` and `sameCities` use. */
+const placeSourceKey = (p: TripItemPlaceKey) => `place\u0000${placeKey(p)}`;
+const citySourceKey = (c: Pick<FormCity, 'name' | 'parentKind' | 'code'>) => `city\u0000${cityIdentity(c)}`;
+
+/** `dateSource` with `key` set to `day`, or removed when `day` is none. */
+function withSource(source: Readonly<Record<string, string>>, key: string, day: string | null): Record<string, string> {
+  const next = { ...source };
+  if (day === null) delete next[key]; else next[key] = day;
+  return next;
+}
+
+/** The date field of place `index` changed: the shown date and the source copy both become `day` (null = cleared). */
+export function setPlaceDate(v: TravelItemFormValue, index: number, day: string | null): TravelItemFormValue {
+  const p = v.places[index];
+  if (p === undefined) return v;
+  const d = dateOf(day);
+  return { ...v, places: v.places.map((x, i) => (i === index ? { ...x, visitedOn: d } : x)), dateSource: withSource(v.dateSource, placeSourceKey(p), d) };
+}
+
+/** The date field of city `index` changed, likewise. */
+export function setCityDate(v: TravelItemFormValue, index: number, day: string | null): TravelItemFormValue {
+  const c = v.cities[index];
+  if (c === undefined) return v;
+  const d = dateOf(day);
+  return { ...v, cities: v.cities.map((x, i) => (i === index ? { ...x, visitedOn: d } : x)), dateSource: withSource(v.dateSource, citySourceKey(c), d) };
+}
+
+/** A place removed from the form takes its source date with it, so the same place added again starts empty (R6). */
+export function removeFormPlace(v: TravelItemFormValue, place: TripItemPlaceKey): TravelItemFormValue {
+  return { ...v, places: v.places.filter((x) => !samePlaces([x], [place])), dateSource: withSource(v.dateSource, placeSourceKey(place), null) };
+}
+
+/** A city removed from the form, likewise. */
+export function removeFormCity(v: TravelItemFormValue, city: FormCity): TravelItemFormValue {
+  return { ...v, cities: v.cities.filter((x) => !sameCities([x], [city])), dateSource: withSource(v.dateSource, citySourceKey(city), null) };
+}
+
+/**
+ * The form's period as the date rule reads it: `undated` ("No date"), `incomplete` (dated, but the start is blank or the
+ * typed period is not valid yet, so nothing can be judged against it), or the period itself, a blank end being the start
+ * exactly as the request builders send it. `endOpen` (G3 B1): the month or year form shows its own To field ("Spans
+ * several"), so a blank end there is a To still being typed, not a one-unit period, and counts as incomplete. A day
+ * period's blank To stays the one-day period it has always been.
+ */
+type FormDatePeriod = { state: 'undated' } | { state: 'incomplete' } | { state: 'dated'; precision: TripPrecision; start: string; end: string };
+function formDatePeriod(v: Pick<TravelItemFormValue, 'dated' | 'precision' | 'start' | 'end'>, endOpen: boolean): FormDatePeriod {
+  if (!v.dated) return { state: 'undated' };
+  if (v.start === '') return { state: 'incomplete' };
+  if (endOpen && v.precision !== 'day' && v.end === '') return { state: 'incomplete' };
+  const end = v.end === '' ? v.start : v.end;
+  if (tripPeriodProblem(v.precision, v.start, end) !== null) return { state: 'incomplete' };
+  return { state: 'dated', precision: v.precision, start: v.start, end };
+}
+
+/**
+ * The `min` and `max` of every place date field (R6), from the period AS TYPED (never the stored item): a dated period's
+ * first day of its first unit and last day of its last unit; nothing while the period is incomplete; for "No date", no
+ * `min` and `max` = `today`, the database day the page read (never the browser's clock).
+ */
+export function placeDateBounds(v: Pick<TravelItemFormValue, 'dated' | 'precision' | 'start' | 'end'>, today: string, endOpen = false): { min?: string; max?: string } {
+  const p = formDatePeriod(v, endOpen);
+  if (p.state === 'undated') return { max: today };
+  if (p.state === 'incomplete') return {};
+  return { min: periodStartOf(p.precision, p.start), max: periodEndOf(p.precision, p.end) };
+}
+
+/**
+ * The form after a period field changed (R6): every shown place and city date is derived again from its SOURCE copy
+ * (`dateSource`, the date the user last gave it): shown when the contract's `tripPlaceDateProblem` (the server's own rule)
+ * accepts it for the typed period, blank when it does not. So the blanking is visible at once, the next Save never sends a
+ * date the server would refuse, and a date blanked by a half-finished edit (a backspaced year, "No date" ticked and
+ * unticked) returns as soon as the period admits it again (G3 B1). While the typed period is incomplete (a blank start, a
+ * year half typed, an open To still blank) nothing changes. An entry with no source key shows its own date as its source
+ * (only a date the field never set, which `formValueOf` and the field itself never leave).
+ */
+export function blankStaleDates(v: TravelItemFormValue, today: string, endOpen = false): TravelItemFormValue {
+  const p = formDatePeriod(v, endOpen);
+  if (p.state === 'incomplete') return v;
+  const period = p.state === 'undated' ? null : { precision: p.precision, start: p.start, end: p.end };
+  const shown = (key: string, own: string | null | undefined): string | null => {
+    const src = key in v.dateSource ? v.dateSource[key] : dateOf(own);
+    return src !== null && tripPlaceDateProblem(period, src, today) === null ? src : null;
+  };
+  return {
+    ...v,
+    places: v.places.map((x) => ({ ...x, visitedOn: shown(placeSourceKey(x), x.visitedOn) })),
+    cities: v.cities.map((x) => ({ ...x, visitedOn: shown(citySourceKey(x), x.visitedOn) })),
+  };
+}
+
+/** One line of the item page's Places list (R7): a place or a city, as the response holds it. */
+export type ItemPlaceLine = { type: 'place'; place: TripItemPlace } | { type: 'city'; city: TripCity };
+
+/**
+ * The item page's one Places list in its order (R7): places and cities with a date first, ascending by date, then those
+ * without one. Ties and the undated keep the response's order, places (`compareTripItemPlaces`) before cities
+ * (`compareTripCities`), because the sort is stable and the dated key is the date text alone (fixed width, so text order is
+ * day order). With no date anywhere this is exactly places then cities, as before TR1u.
+ */
+export function itemPlaceLines(trip: Pick<TripDetail, 'places' | 'cities'>): ItemPlaceLine[] {
+  const lines: ItemPlaceLine[] = [
+    ...trip.places.map((place): ItemPlaceLine => ({ type: 'place', place })),
+    ...trip.cities.map((city): ItemPlaceLine => ({ type: 'city', city })),
+  ];
+  const dayOf = (l: ItemPlaceLine) => dateOf(l.type === 'place' ? l.place.visitedOn : l.city.visitedOn);
+  return lines.sort((a, b) => {
+    const x = dayOf(a);
+    const y = dayOf(b);
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+    return x < y ? -1 : x > y ? 1 : 0;
+  });
+}
+
+/**
+ * `POST /api/v1/trips`. No date sends no period key at all; a date sends precision, start and end together. TR1u: a place
+ * or city with a date carries `visitedOn`; one without carries no key (a new item has nothing to keep).
+ */
 export function createItemBody(v: TravelItemFormValue): Record<string, unknown> {
   const body: Record<string, unknown> = { name: v.name };
   if (v.note.trim() !== '') body.note = v.note;
@@ -444,8 +600,9 @@ export function createItemBody(v: TravelItemFormValue): Record<string, unknown> 
     body.start = v.start;
     body.end = v.end === '' ? v.start : v.end;
   }
-  if (v.places.length > 0) body.places = v.places.map(placeForRequest);
-  if (v.cities.length > 0) body.cities = v.cities.map(cityForRequest);
+  const withDate = <T extends object>(x: T, d: string | null | undefined): T => { const day = dateOf(d); return day === null ? x : { ...x, visitedOn: day }; };
+  if (v.places.length > 0) body.places = v.places.map((p) => withDate(placeForRequest(p), p.visitedOn));
+  if (v.cities.length > 0) body.cities = v.cities.map((c) => withDate(cityForRequest(c), c.visitedOn));
   if (v.memberIds.length > 0) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
   if (v.went) body.went = true;
   return body;
@@ -457,6 +614,11 @@ export function createItemBody(v: TravelItemFormValue): Record<string, unknown> 
  * (the route replaces them wholesale, so an unchanged list is left out rather than overwriting a newer one); an emptied
  * list is `[]`. A blank budget clears a stored one and is omitted otherwise. `went` only when it changed. Never
  * `needsConfirm`. An empty object means nothing changed.
+ *
+ * TR1u (R6): a list also counts as changed when only a date in it changed, and a list that is sent carries `visitedOn` on
+ * EVERY entry (the day, or `null`), so the server's "absent keeps" can never restore a date the user cleared. A period-only
+ * edit sends no list: the server clears the dates the new period leaves outside it (R5), and the form has already blanked
+ * the same ones on screen (`blankStaleDates`).
  */
 export function editItemBody(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 'precision' | 'start' | 'end' | 'places' | 'cities' | 'memberIds' | 'went'>, v: TravelItemFormValue): Record<string, unknown> {
   const body: Record<string, unknown> = {};
@@ -478,9 +640,11 @@ export function editItemBody(item: Pick<TripDetail, 'name' | 'note' | 'budget' |
       body.end = end;
     }
   }
-  if (!samePlaces(v.places, item.places)) body.places = v.places.map(placeForRequest);
+  if (!samePlaces(v.places, item.places) || datesDiffer(v.places, item.places, placeKey)) body.places = v.places.map(placeWithDate);
   // PL4: the cities likewise, as a whole list only when they changed; never resent just because places changed.
-  if (!sameCities(v.cities, item.cities)) body.cities = v.cities.map(cityForRequest);
+  if (!sameCities(v.cities, item.cities) || datesDiffer<Pick<FormCity, 'name' | 'parentKind' | 'code' | 'visitedOn'>>(v.cities, item.cities, cityIdentity)) {
+    body.cities = v.cities.map(cityWithDate);
+  }
   if (!sameMembers(v.memberIds, item.memberIds)) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
   if (v.went !== item.went) body.went = v.went;
   return body;
@@ -489,7 +653,7 @@ export function editItemBody(item: Pick<TripDetail, 'name' | 'note' | 'budget' |
 /** The form's starting state for an item (Edit), or for a new one (Add, a month with nothing typed). */
 export function formValueOf(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 'precision' | 'start' | 'end' | 'places' | 'cities' | 'memberIds' | 'went'> | null): TravelItemFormValue {
   if (item === null) {
-    return { name: '', note: '', budget: '', dated: true, precision: 'month', start: '', end: '', places: [], cities: [], memberIds: [], went: false };
+    return { name: '', note: '', budget: '', dated: true, precision: 'month', start: '', end: '', places: [], cities: [], memberIds: [], went: false, dateSource: {} };
   }
   return {
     name: item.name,
@@ -501,10 +665,16 @@ export function formValueOf(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 
     // A one-unit month or year starts with a blank end (its field is hidden), so changing the start moves the end
     // with it instead of turning the item into a span (TV1b G3 N1). A day item keeps its visible "To" value.
     end: item.end === null || (item.precision !== 'day' && item.end === item.start) ? '' : item.end,
-    places: item.places.map(placeForRequest),
+    // TR1u: each place keeps its stored date (null for none) for its date field.
+    places: item.places.map((p) => ({ ...placeForRequest(p), visitedOn: p.visitedOn ?? null })),
     cities: item.cities.map(formCityOf),
     memberIds: [...item.memberIds],
     went: item.went,
+    // TR1u: each stored date is also the entry's source copy (G3 B1).
+    dateSource: Object.fromEntries([
+      ...item.places.flatMap((p) => (dateOf(p.visitedOn) === null ? [] : [[placeSourceKey(p), p.visitedOn as string]])),
+      ...item.cities.flatMap((c) => (dateOf(c.visitedOn) === null ? [] : [[citySourceKey(c), c.visitedOn as string]])),
+    ]),
   };
 }
 

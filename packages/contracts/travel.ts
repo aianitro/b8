@@ -47,6 +47,12 @@
 // order, then status (visited before planned). `cityFacts` are ordered by member id, then `compareTripCities` of (parent kind,
 // parent code, name), then status (visited before planned).
 //
+// PLACE DATES (TR1u). A fact's `label` is the one text both tooltips print. When the chosen item has a visit date on a place
+// that supports the fact (the place itself, a typed place with that parent, each city with that parent), `label` is the
+// EARLIEST such date through `tripPlaceDateLabel` ('14 Mar 2026'); a city fact uses its own date. With no such date `label` is
+// exactly what it was (the item's period label, null for an undated item). No other field, count, order or choice of item
+// changes, and a date never turns an Upcoming item's place into a visited one.
+//
 // STRICT OBJECTS throughout: an extra key is exactly the key that must be refused.
 //
 // Layering: `zod`, `./places`, `./placePlans`, `./trips` and `./travelCities` only. No `next/*`, no `pg`, no `lib/**`.
@@ -55,6 +61,7 @@ import { z } from 'zod';
 import { PLACE_KINDS, PinColorSchema, PlaceCountsSchema, PlaceKindSchema, isPlaceInCatalog } from './places';
 import type { PinColor, PlaceKind } from './places';
 import { planPlaceLabel, tripHasEnded } from './placePlans';
+import { tripPlaceDateLabel, tripUnitProblem } from './trips';
 import type { TripItemPlaceKey } from './trips';
 import { CityParentKindSchema, cityIdentity, compareTripCities } from './travelCities';
 import type { CityParentKind } from './travelCities';
@@ -247,6 +254,8 @@ export interface TravelMapItemCity {
   name: string;
   lat: number | null;
   lon: number | null;
+  /** TR1u: the city's own visit day ('YYYY-MM-DD'), or null / absent for none. Read only for a fact's `label`. */
+  visitedOn?: string | null | undefined;
 }
 
 export interface TravelMapMemberInput {
@@ -266,6 +275,33 @@ function itemBefore(a: TravelMapItem, b: TravelMapItem): boolean {
     return a.periodStart < b.periodStart;
   }
   return a.id < b.id;
+}
+
+/** A usable place date: a real `YYYY-MM-DD` day (a malformed stored value is ignored, never thrown on or shown). */
+function usableDay(d: string | null | undefined): d is string {
+  return typeof d === 'string' && tripUnitProblem('day', d) === null;
+}
+
+/**
+ * The label of a (kind, code) fact on its chosen item: the earliest visit date among the places that support it, formatted;
+ * otherwise the item's period label (null when undated), unchanged from before TR1u.
+ */
+function factLabel(item: TravelMapItem, kind: PlaceKind, code: string): string | null {
+  let earliest: string | null = null;
+  for (const p of item.places) {
+    if (p.kind === kind && p.code === code && usableDay(p.visitedOn) && (earliest === null || p.visitedOn < earliest)) {
+      earliest = p.visitedOn;
+    }
+  }
+  for (const c of item.cities) {
+    // A city whose parent is the United States as a country is an orphan in the derivation and supports nothing.
+    if (kind === 'country' && code === 'US') break;
+    if (c.parentKind === kind && c.code === code && usableDay(c.visitedOn) && (earliest === null || c.visitedOn < earliest)) {
+      earliest = c.visitedOn;
+    }
+  }
+  if (earliest !== null) return tripPlaceDateLabel(earliest);
+  return item.periodStart === null ? null : item.periodLabel;
 }
 
 /**
@@ -347,7 +383,7 @@ export function deriveTravelMap(input: {
     code: c.code,
     status: c.status,
     itemId: c.item.id,
-    label: c.item.periodStart === null ? null : c.item.periodLabel,
+    label: factLabel(c.item, c.kind, c.code),
     // The key is absent, never false, when the parent has a support that draws its own pin.
     ...(c.plain ? {} : { pinless: true as const }),
   }));
@@ -362,7 +398,7 @@ export function deriveTravelMap(input: {
     lon: c.city.lon,
     status: c.status,
     itemId: c.item.id,
-    label: c.item.periodStart === null ? null : c.item.periodLabel,
+    label: usableDay(c.city.visitedOn) ? tripPlaceDateLabel(c.city.visitedOn) : c.item.periodStart === null ? null : c.item.periodLabel,
   }));
   cityFacts.sort(compareCityFacts);
 

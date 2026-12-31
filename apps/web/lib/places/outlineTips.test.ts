@@ -1,7 +1,7 @@
 // What an outline's tooltip says (owner 2026-12-29). Everything here is fabricated.
 import { describe, expect, it } from 'vitest';
 import type { PlaceMember } from '@b8/contracts/places';
-import type { TravelMapFact } from '@b8/contracts/travel';
+import { deriveTravelMap, type TravelMapFact, type TravelMapItem } from '@b8/contracts/travel';
 import { mapWorld } from './mapWorld';
 import { mapUs } from './mapUs';
 import { outlineTips } from './outlineTips';
@@ -64,5 +64,19 @@ describe('outline tooltips', () => {
     const t = outlineTips('world', mapWorld, MEMBERS, shown(4), FACTS, 4);
     expect(t['outline-DE'].plan).toEqual({ kind: 'country', code: 'DE' });
     expect(t['outline-FR'].plan).toBeUndefined();
+  });
+});
+
+// TR1u (SPEC.md R8): an outline tip prints the same label, so a dated place reads its own day.
+describe('outline tooltips with a place date (TR1u)', () => {
+  const items: TravelMapItem[] = [
+    { id: 1, periodStart: '2026-03-01', periodEnd: '2026-03-31', periodLabel: 'Mar 2026', went: false, needsConfirm: false, memberIds: [4], cities: [],
+      places: [{ kind: 'country', code: 'FR', visitedOn: '2026-03-14' }, { kind: 'country', code: 'DE', visitedOn: null }] },
+  ];
+  const facts = deriveTravelMap({ today: '2030-06-15', members: [{ id: 4, pinColor: 'blue' }], items }).facts;
+  it('says the place date when set and the period label when not', () => {
+    const t = outlineTips('world', mapWorld, MEMBERS, travelVisits(facts), facts, null);
+    expect(said(t, 'outline-FR')).toEqual(['ZQ Alice: Visited 14 Mar 2026']);
+    expect(said(t, 'outline-DE')).toEqual(['ZQ Alice: Visited Mar 2026']);
   });
 });

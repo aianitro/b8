@@ -278,7 +278,7 @@ describe('TV1-I4 places and members', () => {
       name: 'ZQTV Places', places: [{ kind: 'park', code: 'yell' }, { kind: 'country', code: 'JP', name: ' Kyoto ' }],
       memberIds: [bob, ann],
     });
-    expect(d.places).toEqual([{ kind: 'country', code: 'JP', name: 'Kyoto' }, { kind: 'park', code: 'yell' }]);
+    expect(d.places).toEqual([{ kind: 'country', code: 'JP', name: 'Kyoto', visitedOn: null }, { kind: 'park', code: 'yell', visitedOn: null }]);
     expect(d.memberIds).toEqual([ann, bob].sort((a, b) => a - b));
     expect(detailOf(await api.detail(d.id))).toEqual(d);
   });
@@ -286,7 +286,7 @@ describe('TV1-I4 places and members', () => {
   it('a PATCH replaces both lists wholesale', async () => {
     const d = await created({ name: 'ZQTV Replace', places: [{ kind: 'country', code: 'FR' }], memberIds: [ann] });
     const p = detailOf(await api.patch(d.id, { places: [{ kind: 'state', code: 'TX' }], memberIds: [cy] }));
-    expect([p.places, p.memberIds]).toEqual([[{ kind: 'state', code: 'TX' }], [cy]]);
+    expect([p.places, p.memberIds]).toEqual([[{ kind: 'state', code: 'TX', visitedOn: null }], [cy]]);
   });
 
   it('an absent key leaves the list unchanged, an empty array clears it', async () => {
@@ -341,7 +341,7 @@ describe('TV1-I4 places and members', () => {
   it('a stored orphan is invisible on the item and the map, and a PATCH of places removes it', async () => {
     const d = await created({ name: 'ZQTV Orphan', places: [{ kind: 'country', code: 'FR' }], memberIds: [ann] });
     await q(`INSERT INTO trip_places (trip_id, place_kind, place_code) VALUES ($1, 'country', 'ZZ')`, [d.id]);
-    expect(detailOf(await api.detail(d.id)).places).toEqual([{ kind: 'country', code: 'FR' }]);
+    expect(detailOf(await api.detail(d.id)).places).toEqual([{ kind: 'country', code: 'FR', visitedOn: null }]);
     expect(mapOf(await api.map()).facts.filter((f) => f.code === 'ZZ')).toEqual([]);
     detailOf(await api.patch(d.id, { places: [{ kind: 'country', code: 'FR' }] }));
     expect(await count('SELECT COUNT(*) AS n FROM trip_places WHERE trip_id = $1', [d.id])).toBe(1);
@@ -351,7 +351,7 @@ describe('TV1-I4 places and members', () => {
 describe('TV1-I5 the same code in two kinds', () => {
   it('country DE and state DE are two places, labelled Germany and Delaware', async () => {
     const d = await created({ name: 'ZQTV DE', places: [{ kind: 'state', code: 'DE' }, { kind: 'country', code: 'DE' }] });
-    expect(d.places).toEqual([{ kind: 'country', code: 'DE' }, { kind: 'state', code: 'DE' }]);
+    expect(d.places).toEqual([{ kind: 'country', code: 'DE', visitedOn: null }, { kind: 'state', code: 'DE', visitedOn: null }]);
     expect(d.places.map(travelPlaceLabel)).toEqual(['Germany', 'Delaware']);
   });
 

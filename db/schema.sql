@@ -3024,6 +3024,14 @@ CREATE TABLE fare_search_usage (
 -- is the territory's two-letter code in upper case, place_name is NULL (trip_places_name_parent_kind deliberately does not list
 -- it, so a typed name on a territory is rejected), and the five city columns are NULL. A city's parent_kind may now be
 -- 'territory'; its list key then starts with 't'.
+--
+-- TR1u (migrations/1795400000000_trip_place_visited_on.sql has the argument): visited_on is the optional exact day of this
+-- place's visit. NULL means "no date given", never today and never a sentinel; it inherits NOTHING from the item (a NULL date
+-- on a dated item is a place with no date, not a place dated at the item's start). It is set only through the item write and
+-- applies to every place_kind, a city included. Whether a date lies inside the item's period (or, on an undated item, is not
+-- after the current day) is the STORE's rule, used both to refuse a date a request states and to clear a stored date a
+-- period edit leaves outside the range: no CHECK reads the clock, no trigger reads trips, no trigger clears. The CHECK only
+-- bounds the years a period admits. node-pg returns DATE as a JavaScript Date, so every reader selects visited_on::text.
 CREATE TABLE trip_places (
   trip_id     INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
   place_kind  TEXT NOT NULL
@@ -3035,6 +3043,7 @@ CREATE TABLE trip_places (
   lon          DOUBLE PRECISION,
   geo_source   TEXT,
   city_key     TEXT,
+  visited_on   DATE,
   CONSTRAINT trip_places_code_shape CHECK (
     CASE place_kind
       WHEN 'country'   THEN place_code ~ '^[A-Z]{2}$'
@@ -3071,7 +3080,9 @@ CREATE TABLE trip_places (
     city_key IS NULL
     OR (city_key ~ '^[cst]:[A-Z]{2}:-?[0-9]{1,5}:-?[0-9]{1,6}$'
         AND left(city_key, 1) = COALESCE(CASE parent_kind WHEN 'country' THEN 'c' WHEN 'state' THEN 's' WHEN 'territory' THEN 't' END, '?')
-        AND substring(city_key FROM 3 FOR 2) = place_code))
+        AND substring(city_key FROM 3 FOR 2) = place_code)),
+  CONSTRAINT trip_places_visited_on_range CHECK (
+    visited_on IS NULL OR visited_on BETWEEN DATE '1900-01-01' AND DATE '2100-12-31')
 );
 
 -- One place once per item ('' stands for "no name"; "Kyoto" and "kyoto" are one). parent_kind is in the key so the state IL

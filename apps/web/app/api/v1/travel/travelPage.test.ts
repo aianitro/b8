@@ -473,7 +473,7 @@ describe('TB-P10: edits through the routes the UI uses', () => {
     const pin = `data-member="${bob}" data-kind="country" data-code="NO"`;
     const d0 = await detail(t);
     const add = editItemBody(d0, { ...formValueOf(d0), places: [{ kind: 'country', code: 'NO' }], memberIds: [bob] });
-    expect(add).toEqual({ places: [{ kind: 'country', code: 'NO' }], memberIds: [bob] });
+    expect(add).toEqual({ places: [{ kind: 'country', code: 'NO', visitedOn: null }], memberIds: [bob] });
     expect((await patch(t, add)).status).toBe(200);
     expect(await travel()).toContain(`data-plan-pin="" ${pin}`);
     const d1 = await detail(t);

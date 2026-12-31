@@ -67,13 +67,33 @@
 // no call); anything else goes to `lookupUnlistedCities` (cache, gate, at most three calls). A lookup that fails or finds
 // nothing is NOT an error: the city saves `unresolved` with NULL coordinates and the request answers as usual (R11).
 // Coordinates are never read from the request: the contract refuses any such key.
+//
+// ─── PLACE DATES (TR1u, plan/tasks/TR1u-place-visit-date/SPEC.md R1 to R5) ─────────────────────────
+//
+// Each place and city row may carry `visited_on`, the optional exact day of that visit. It is read as `visited_on::text`
+// everywhere (node-pg turns a DATE into a JavaScript Date at local midnight, and `toISOString` then moves it a day in any
+// zone east of UTC) and written as the request's `YYYY-MM-DD` text.
+//
+// ABSENT KEEPS, NULL CLEARS, TEXT SETS. The lists are still replaced wholesale, so a request that resends a place without
+// `visitedOn` would erase its date if the insert wrote only what the request said. `replacePlaces` and `replaceCities`
+// therefore read the item's stored dates INSIDE the write transaction (the trip row is already locked `FOR UPDATE`, or was
+// inserted by it), before their delete, and give a resent place its stored date back when the key is absent. Identity is
+// the unique index's (kind, code, lower-cased typed name; the contract's `cityIdentity` for a city), never the date.
+//
+// ONE RULE, TWO USES. `tripPlaceDateProblem` (the contract's predicate) decides both refusing and clearing, judged on the
+// item as the request leaves it, with "today" read from Postgres (`pgToday`, the day the Upcoming / Past rule uses):
+//   - a date the request STATES (a text `visitedOn`) that fails it refuses the whole request before anything is written;
+//   - a date already STORED that a period edit (any of precision, start, end in the patch) leaves failing it is set to NULL
+//     in the same transaction, AFTER the period and both lists are written, so a date the keep rule just carried over is
+//     judged too. Dates that pass are never touched, and a patch with no period key never runs the step.
+// No trigger and no CHECK does any of this: the period lives on `trips` and "today" is a read-time fact.
 import type { PoolClient } from 'pg';
 import db from './db';
 import { createLogger } from './logger';
 import { visibleTransactions, type GiftViewer } from './giftReadPath';
 import {
   TRAVEL_CATEGORY_NAME, TRIP_CANDIDATES_CAP, TRIP_MAX_LINES, TRIP_PICKER_OPTIONS_CAP, TRIP_SUGGESTIONS_CAP,
-  tripPeriodProblem, type TripCandidate, type TripCandidatesResponse, type TripDismissalResponse, type TripSuggestionsResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
+  tripPeriodProblem, tripPlaceDateProblem, type TripCandidate, type TripCandidatesResponse, type TripDismissalResponse, type TripSuggestionsResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
   type TripLineCreateRequest, type TripLinePatchRequest, type TripLink, type TripLinkPutRequest,
   type TripLinkReadResponse, type TripListResponse, type TripPatchRequest, type TripPrecision,
   type TripRollupResponse, type TripSummary, type TripTab, type TripItemPlaceRequest,
@@ -210,7 +230,8 @@ function coreOf(r: TripRow, today: string) {
  * int array (`{}` for none). Scalar subqueries, so they add a column to the trip row and never a row;
  * their order is not relied on (`itemPlacesOf` and `itemMemberIdsOf` order them by the contract).
  */
-const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('kind', p.place_kind, 'code', p.place_code, 'name', p.place_name)), '[]'::json)
+const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('kind', p.place_kind, 'code', p.place_code, 'name', p.place_name,
+                    'visitedOn', p.visited_on::text)), '[]'::json)
              FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind <> 'city')`;
 /**
  * PL4: the city rows of trip `idExpr` as one JSON array (`[]` for none), in the database's byte order (`COLLATE "C"`),
@@ -218,7 +239,7 @@ const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_obje
  * dropped by `itemCitiesOf` before any item response.
  */
 const CITIES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('name', p.place_name, 'parentKind', p.parent_kind, 'code', p.place_code,
-                    'lat', p.lat, 'lon', p.lon, 'source', p.geo_source)
+                    'lat', p.lat, 'lon', p.lon, 'source', p.geo_source, 'visitedOn', p.visited_on::text)
                     ORDER BY p.parent_kind COLLATE "C", p.place_code COLLATE "C", p.place_name COLLATE "C"), '[]'::json)
              FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind = 'city')`;
 const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = ${idExpr})`;
@@ -316,18 +337,39 @@ const MEMBERS_MISSING_MESSAGE = 'memberIds: every member must be a member of thi
 const PERIOD_INCOMPLETE_MESSAGE = 'precision: an undated item needs precision, start and end together.';
 const CONFIRM_NEEDS_DATE_MESSAGE = 'needsConfirm: answer "Did you go?" before removing the date.';
 
+/** TR1u: a place's identity for the keep rule, as the unique index has it (kind, code, lower-cased typed name). */
+const placeIdentity = (kind: string, code: string, name: string | null | undefined) =>
+  `${kind}\u0000${code}\u0000${name == null ? '' : name.toLowerCase()}`;
+
+/**
+ * TR1u R2: the date a written row gets: a text sets it, `null` clears it, and an ABSENT key keeps what the same place had
+ * on this item before the write (none when it is new there).
+ */
+function dateToWrite(requested: string | null | undefined, stored: string | null | undefined): string | null {
+  return requested === undefined ? stored ?? null : requested;
+}
+
 /**
  * Replaces the places of `tripId` with `places` (wholesale; `[]` clears them). Inside the caller's
- * transaction, so a refused insert takes the delete back with it.
+ * transaction, so a refused insert takes the delete back with it. TR1u: the stored dates are read
+ * before the delete, so a place resent without `visitedOn` keeps its date (see the header).
  */
 async function replacePlaces(q: Queryable, tripId: number, places: readonly TripItemPlaceRequest[]): Promise<void> {
+  const stored = new Map((await q.query<{ kind: string; code: string; name: string | null; visited_on: string | null }>(
+    `SELECT place_kind AS kind, place_code AS code, place_name AS name, visited_on::text AS visited_on
+       FROM trip_places WHERE trip_id = $1 AND place_kind <> 'city' AND visited_on IS NOT NULL`, [tripId])).rows
+    .map((r) => [placeIdentity(r.kind, r.code, r.name), r.visited_on]));
   // PL4: city rows are the `cities` list's, so replacing `places` (even with `[]`) leaves them alone.
   await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND place_kind <> 'city'`, [tripId]);
   if (places.length === 0) return;
   await q.query(
-    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name)
-     SELECT $1, x.kind, x.code, x.name FROM jsonb_to_recordset($2::jsonb) AS x(kind text, code text, name text)`,
-    [tripId, JSON.stringify(places.map((p) => ({ kind: p.kind, code: p.code, name: p.name ?? null })))]);
+    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, visited_on)
+     SELECT $1, x.kind, x.code, x.name, x.visited_on::date
+       FROM jsonb_to_recordset($2::jsonb) AS x(kind text, code text, name text, visited_on text)`,
+    [tripId, JSON.stringify(places.map((p) => ({
+      kind: p.kind, code: p.code, name: p.name ?? null,
+      visited_on: dateToWrite(p.visitedOn, stored.get(placeIdentity(p.kind, p.code, p.name))),
+    })))]);
 }
 
 // ─── Cities (PL4) ────────────────────────────────────────────────────────────────────────────────
@@ -341,6 +383,8 @@ interface ResolvedCity {
   lon: number | null;
   source: CitySource;
   key: string | null;
+  /** TR1u: the request's `visitedOn` as it parsed: absent (keep the stored date), `null` (none) or a day. */
+  visitedOn?: string | null;
 }
 
 /** The stored city rows of `tripId`, positions included (to keep a resolved one as it is on a re-save). */
@@ -389,30 +433,85 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
   const unlisted = pending.flatMap((p) => ('unlisted' in p ? [p.unlisted] : []));
   const found = unlisted.length === 0 ? [] : await lookupUnlistedCities(unlisted, { cache: geocodeCache });
   let next = 0;
-  const out: ResolvedCity[] = pending.map((p) => {
-    if ('resolved' in p) return p.resolved;
+  const out: ResolvedCity[] = pending.map((p, i) => {
+    // TR1u: the request's date travels with the city it resolved to (request order is kept), absent stays absent.
+    const dated = requests[i].visitedOn === undefined ? {} : { visitedOn: requests[i].visitedOn };
+    if ('resolved' in p) return { ...p.resolved, ...dated };
     const look = found[next++];
     return look !== undefined && look.source === 'geocoded'
-      ? { ...p.unlisted, lat: look.lat, lon: look.lon, source: 'geocoded', key: null }
-      : { ...p.unlisted, lat: null, lon: null, source: 'unresolved', key: null };
+      ? { ...p.unlisted, lat: look.lat, lon: look.lon, source: 'geocoded', key: null, ...dated }
+      : { ...p.unlisted, lat: null, lon: null, source: 'unresolved', key: null, ...dated };
   });
   return { ok: true, value: out };
 }
 
 /**
  * Replaces the cities of `tripId` (wholesale; `[]` clears them), inside the caller's transaction. Only city rows are
- * deleted, so the item's places stay (R2). No money column is named here.
+ * deleted, so the item's places stay (R2). No money column is named here. TR1u: the stored city dates are read before the
+ * delete, keyed by the contract's `cityIdentity` (resolved or not), so a city resent without `visitedOn` keeps its date.
  */
 async function replaceCities(q: Queryable, tripId: number, cities: readonly ResolvedCity[]): Promise<void> {
+  const stored = new Map((await q.query<{ name: string; parentKind: CityParentKind; code: string; visited_on: string | null }>(
+    `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, visited_on::text AS visited_on
+       FROM trip_places WHERE trip_id = $1 AND place_kind = 'city' AND visited_on IS NOT NULL`, [tripId])).rows
+    .map((r) => [cityIdentity(r), r.visited_on]));
   await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId]);
   if (cities.length === 0) return;
   await q.query(
-    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, parent_kind, lat, lon, geo_source, city_key)
-     SELECT $1, 'city', x.code, x.name, x.parent_kind, x.lat, x.lon, x.source, x.key
-       FROM jsonb_to_recordset($2::jsonb) AS x(code text, name text, parent_kind text, lat double precision, lon double precision, source text, key text)`,
+    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, parent_kind, lat, lon, geo_source, city_key, visited_on)
+     SELECT $1, 'city', x.code, x.name, x.parent_kind, x.lat, x.lon, x.source, x.key, x.visited_on::date
+       FROM jsonb_to_recordset($2::jsonb) AS x(code text, name text, parent_kind text, lat double precision, lon double precision, source text, key text, visited_on text)`,
     [tripId, JSON.stringify(cities.map((c) => ({
       code: c.code, name: c.name, parent_kind: c.parentKind, lat: c.lat, lon: c.lon, source: c.source, key: c.key,
+      visited_on: dateToWrite(c.visitedOn, stored.get(cityIdentity(c))),
     })))]);
+}
+
+/** An item's period as `tripPlaceDateProblem` reads it: the stored triple, or `null` when the item is undated. */
+type DatePeriod = { precision: TripPrecision; start: string; end: string } | null;
+const datePeriodOf = (precision: TripPrecision | null, start: string | null, end: string | null): DatePeriod =>
+  precision === null || start === null || end === null ? null : { precision, start, end };
+
+/**
+ * TR1u R4: the refusal for the first TEXT `visitedOn` in the request's places or cities that `tripPlaceDateProblem` rejects
+ * on the item as the request leaves it (`period`) and on Postgres's `today`, or null when every stated date is acceptable.
+ * Absent and `null` dates are not judged (nothing is stated). The message names the list and the rule, never the date or
+ * a place. Called before anything of the request is written.
+ */
+function statedDateRefusal(
+  places: readonly { visitedOn?: string | null }[] | undefined,
+  cities: readonly { visitedOn?: string | null }[] | null | undefined,
+  period: DatePeriod,
+  today: string,
+): TripFailure | null {
+  for (const [field, list] of [['places', places], ['cities', cities]] as const) {
+    for (const entry of list ?? []) {
+      if (typeof entry.visitedOn !== 'string') continue;
+      const problem = tripPlaceDateProblem(period, entry.visitedOn, today);
+      if (problem !== null) return invalid(`${field}: a visit date ${problem}.`);
+    }
+  }
+  return null;
+}
+
+/**
+ * TR1u R5: after a period edit, every place and city date of THIS item that `tripPlaceDateProblem` now rejects (on the
+ * resulting `period` and Postgres's `today`) is set to NULL; every other date is left exactly as it is. Rows are read as
+ * text, judged in JavaScript by the one predicate, and only the failing rows are updated, picked by the unique index's own
+ * identity, so the decision is never a second comparison in SQL. Inside the patch transaction, after the writes.
+ */
+async function clearStaleDates(q: Queryable, tripId: number, period: DatePeriod, today: string): Promise<void> {
+  const rows = (await q.query<{ k: string; visited_on: string }>(
+    `SELECT json_build_array(place_kind, place_code, COALESCE(parent_kind, ''), COALESCE(lower(place_name), ''))::text AS k,
+            visited_on::text AS visited_on
+       FROM trip_places WHERE trip_id = $1 AND visited_on IS NOT NULL`, [tripId])).rows;
+  const stale = rows.filter((r) => tripPlaceDateProblem(period, r.visited_on, today) !== null).map((r) => r.k);
+  if (stale.length === 0) return;
+  await q.query(
+    `UPDATE trip_places SET visited_on = NULL
+      WHERE trip_id = $1
+        AND json_build_array(place_kind, place_code, COALESCE(parent_kind, ''), COALESCE(lower(place_name), ''))::text = ANY($2::text[])`,
+    [tripId, stale]);
 }
 
 /**
@@ -454,6 +553,11 @@ export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): P
   let id: number;
   try {
     id = await inTransaction(async (client) => {
+      // TR1u R4: the stated dates, judged on the body's own period (the contract already did, for a dated body) or, for an
+      // undated one, against Postgres's today, which only the store can read. Before the insert, so a refusal leaves nothing.
+      const refused = statedDateRefusal(body.places, cities,
+        datePeriodOf(body.precision ?? null, body.start ?? null, body.end ?? null), await pgToday(client));
+      if (refused !== null) throw new Refusal(refused);
       // An absent budget and an explicit `null` are the same on create: no budget, stored as NULL.
       const created = (await client.query<{ id: number }>(
         `INSERT INTO trips (name, note, precision, start_text, end_text, budget, went) VALUES ($1, $2, $3, $4, $5, $6::numeric, $7) RETURNING id`,
@@ -544,6 +648,12 @@ async function patchTripIn(client: PoolClient, id: number, body: TripPatchReques
   // value unconditionally would null the budget on a rename, so the merged value is computed first
   // and written whole, as the other fields are.
   const budget = body.budget === undefined ? cur.budget : budgetForColumn(body.budget);
+  // TR1u R4: a date the request states is judged on the MERGED period (a patch carrying only `end`, or only `places`, is
+  // judged against the stored rest), before anything is written, so a refusal leaves every row and date as it was.
+  const datePeriod = datePeriodOf(precision, start, end);
+  const today = await pgToday(client);
+  const refused = statedDateRefusal(body.places, cities, datePeriod, today);
+  if (refused !== null) return refused;
   // A CHECK or key violation aborts the transaction; it propagates to `patchTrip`, which answers it
   // after the rollback (`fromPgError`), so nothing of this request is stored.
   await client.query(
@@ -553,6 +663,11 @@ async function patchTripIn(client: PoolClient, id: number, body: TripPatchReques
   if (body.places !== undefined) await replacePlaces(client, id, body.places);
   if (cities !== null) await replaceCities(client, id, cities);
   if (body.memberIds !== undefined) await replaceMembers(client, id, body.memberIds);
+  // TR1u R5: a patch that carries any period key may have moved the range under stored dates (lists omitted, or a place
+  // resent without `visitedOn` whose kept date the new period no longer admits). Run after both lists are written; a patch
+  // with no period key never clears.
+  const periodEdited = body.precision !== undefined || body.start !== undefined || body.end !== undefined;
+  if (periodEdited) await clearStaleDates(client, id, datePeriod, today);
   // TV1c (SPEC-TV1c.md Q11): an edit that can change the item's fare searches — its period, its flags, its members
   // (the passenger count) or its places — closes, in this same transaction, every open fare deal of the item whose
   // search the edited item no longer makes, so a Deal mark and a bell entry never outlive their search until the next

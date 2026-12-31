@@ -113,6 +113,11 @@ export interface StoredItemPlace {
   kind: PlaceKind;
   code: string;
   name: string | null;
+  /**
+   * TR1u: the place's visit day as `visited_on::text` ('YYYY-MM-DD'), NULL for none. Optional so a reader that does not
+   * select it (and the fixtures written before TR1u) still type-check; absent reads as no date, exactly like NULL.
+   */
+  visitedOn?: string | null;
 }
 
 /**
@@ -124,7 +129,10 @@ export interface StoredItemPlace {
 export function itemPlacesOf(rows: readonly StoredItemPlace[]): TripItemPlace[] {
   return rows
     .filter((r) => isPlaceInCatalog(r.kind, r.code))
-    .map((r): TripItemPlace => (r.name === null ? { kind: r.kind, code: r.code } : { kind: r.kind, code: r.code, name: r.name }))
+    // TR1u: every entry carries `visitedOn`, the stored text or null (R3); the date takes no part in the order.
+    .map((r): TripItemPlace => (r.name === null
+      ? { kind: r.kind, code: r.code, visitedOn: r.visitedOn ?? null }
+      : { kind: r.kind, code: r.code, name: r.name, visitedOn: r.visitedOn ?? null }))
     .sort(compareTripItemPlaces);
 }
 
@@ -146,6 +154,8 @@ export interface StoredItemCity {
   lat: number | null;
   lon: number | null;
   source: CitySource;
+  /** TR1u: the city's visit day as `visited_on::text`, NULL for none; optional as on `StoredItemPlace`. */
+  visitedOn?: string | null;
 }
 
 /** Whether a parent can hold a city today: in its catalog, and never the United States as a country (a US city needs a state). */
@@ -161,17 +171,23 @@ function cityParentInCatalog(c: { parentKind: CityParentKind; code: string }): b
 export function itemCitiesOf(rows: readonly StoredItemCity[]): TripCity[] {
   return rows
     .filter(cityParentInCatalog)
-    .map((r): TripCity => ({ name: r.name, parentKind: r.parentKind, code: r.code, source: r.source }))
+    .map((r): TripCity => ({ name: r.name, parentKind: r.parentKind, code: r.code, source: r.source, visitedOn: r.visitedOn ?? null }))
     .sort(compareTripCities);
 }
 
-/** The map's view of the stored rows: parent, name and coordinates (null together when unresolved), orphans left out. */
-export function itemMapCitiesOf(rows: readonly StoredItemCity[]): { parentKind: CityParentKind; code: string; name: string; lat: number | null; lon: number | null }[] {
+/**
+ * The map's view of the stored rows: parent, name and coordinates (null together when unresolved), orphans left out. TR1u:
+ * and the city's visit day (text or null), which `deriveTravelMap` reads for the fact's tooltip label and nothing else.
+ */
+export function itemMapCitiesOf(rows: readonly StoredItemCity[]): { parentKind: CityParentKind; code: string; name: string; lat: number | null; lon: number | null; visitedOn: string | null }[] {
   return rows
     .filter(cityParentInCatalog)
     .map((r) => {
       const resolved = r.lat !== null && r.lon !== null;
-      return { parentKind: r.parentKind, code: r.code, name: r.name, lat: resolved ? Number(r.lat) : null, lon: resolved ? Number(r.lon) : null };
+      return {
+        parentKind: r.parentKind, code: r.code, name: r.name, lat: resolved ? Number(r.lat) : null, lon: resolved ? Number(r.lon) : null,
+        visitedOn: r.visitedOn ?? null,
+      };
     })
     .sort(compareTripCities);
 }

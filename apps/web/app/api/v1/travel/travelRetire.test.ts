@@ -240,7 +240,7 @@ describe('TV1d-R3 item lifecycle without the old model', () => {
       places: [{ kind: 'country', code: 'JP', name: 'Kyoto' }, { kind: 'country', code: 'IT' }], memberIds: [bob, ann],
     });
     expect([d.precision, d.start, d.end, d.tab]).toEqual(['day', '2099-07-01', '2099-07-05', 'upcoming']);
-    expect(d.places).toEqual([{ kind: 'country', code: 'IT' }, { kind: 'country', code: 'JP', name: 'Kyoto' }]);
+    expect(d.places).toEqual([{ kind: 'country', code: 'IT', visitedOn: null }, { kind: 'country', code: 'JP', name: 'Kyoto', visitedOn: null }]);
     expect(d.memberIds).toEqual([ann, bob].sort((x, y) => x - y));
     expect(detailOf(await api.detail(d.id))).toEqual(d);
   });
@@ -248,7 +248,7 @@ describe('TV1d-R3 item lifecycle without the old model', () => {
   it('a PATCH replaces places and members wholesale, and a DELETE removes the item with its places and members', async () => {
     const d = await created({ name: 'ZQTV R3 Patch', precision: 'month', start: '2099-05', end: '2099-05', places: [{ kind: 'country', code: 'JP' }], memberIds: [ann] });
     const p = detailOf(await api.patch(d.id, { places: [{ kind: 'state', code: 'CA' }], memberIds: [bob] }));
-    expect([p.places, p.memberIds]).toEqual([[{ kind: 'state', code: 'CA' }], [bob]]);
+    expect([p.places, p.memberIds]).toEqual([[{ kind: 'state', code: 'CA', visitedOn: null }], [bob]]);
     expect((await api.remove(d.id)).status).toBe(200);
     expect((await api.detail(d.id)).status).toBe(404);
     expect(Number((await one('SELECT (SELECT count(*) FROM trip_places WHERE trip_id = $1) + (SELECT count(*) FROM trip_members WHERE trip_id = $1) AS n', [d.id])).n)).toBe(0);

@@ -29,13 +29,20 @@
 //
 // NULL MEANS UNKNOWN. An UNRESOLVED city has no coordinates anywhere; none of these shapes ever holds 0 for "unknown".
 //
+// VISIT DATE (TR1u, plan/tasks/TR1u-place-visit-date/). A city may carry one optional exact day, `visitedOn` (`YYYY-MM-DD`),
+// stored beside it. In a request the key is three-state: ABSENT keeps the date the same city already has on the item (and means
+// no date for a city that is new on it), `null` clears it, a text sets it. `visitedOn` is NOT a form selector (the union below is
+// still exactly one of `{ listKey }` and the typed form) and is NOT part of a city's identity, order or duplicate rule. The
+// shape rule here is only "a real calendar day, 1900 to 2100"; whether the day lies inside the item's period is trips.ts's
+// `tripPlaceDateProblem` and the store's. In a response `visitedOn` is the text or `null` ("no date given"), never "".
+//
 // Layering: `zod`, `./places` and `./placePlans` only (the catalog lookups and the typed-name rule are shared, not copied).
 // trips.ts and travel.ts import this file, so it must not import either of them. No `next/*`, no `pg`, no `lib/**`, no clock,
 // no locale-aware comparison: every order below is by code point.
 
 import { z } from 'zod';
 import { isPlaceInCatalog } from './places';
-import { PLACE_PLAN_NAME_MAX, normalizePlanName, planPlaceLabel } from './placePlans';
+import { PLACE_PLAN_NAME_MAX, normalizePlanName, parsePlanDate, planPlaceLabel } from './placePlans';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────────────────
 
@@ -196,8 +203,21 @@ const CityNameRequestSchema = z
   .refine((s) => normalizePlanName(s) !== null, CITY_NAME_MESSAGE)
   .transform((s) => normalizePlanName(s) ?? s);
 
+/**
+ * The shape of a place or city visit date: exactly `YYYY-MM-DD`, a real calendar day (leap years honoured), year 1900 to 2100.
+ * It is `parsePlanDate`'s strict day rule, not a second parser. Shared by the place and city schemas of trips.ts and this file
+ * (it lives here because trips.ts imports this file and not the reverse). The range against a period is NOT checked here.
+ */
+export const PlaceVisitedOnSchema = z
+  .string()
+  .refine((s) => parsePlanDate(s)?.precision === 'day', 'must be a real day, YYYY-MM-DD, from 1900 to 2100');
+
 /** `{ listKey }`: a city of the bundled list. Whether the key names a bundled city is the server's check. */
-export const TripCityListRequestSchema = z.strictObject({ listKey: CityListKeySchema });
+export const TripCityListRequestSchema = z.strictObject({
+  listKey: CityListKeySchema,
+  // TR1u: absent = keep, null = no date, text = set. Not part of the identity.
+  visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+});
 
 /**
  * `{ parentKind, code, name }`: a typed town inside a catalog country or US state. The United States is not a country parent
@@ -209,6 +229,8 @@ export const TripCityTypedRequestSchema = z
     parentKind: CityParentKindSchema,
     code: z.string(),
     name: CityNameRequestSchema,
+    // TR1u: absent = keep, null = no date, text = set. Not part of the identity.
+    visitedOn: PlaceVisitedOnSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     if (v.parentKind === 'country' && v.code === 'US') {
@@ -256,6 +278,8 @@ export const TripCitySchema = z
     parentKind: CityParentKindSchema,
     code: z.string().min(1),
     source: CitySourceSchema,
+    // TR1u: the server always sends it (text, or null = no date given); optional here so older fixtures still parse.
+    visitedOn: PlaceVisitedOnSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     if (normalizePlanName(v.name) !== v.name) {

@@ -9,7 +9,7 @@
 // EVIDENCE-TV1d.md; a fact's own wording is `factDetail`'s, tested in `travelPage.test.ts`.
 import { describe, expect, it } from 'vitest';
 import { PIN_PALETTE, type PlaceMember } from '@b8/contracts/places';
-import type { TravelMapFact } from '@b8/contracts/travel';
+import { deriveTravelMap, type TravelMapFact, type TravelMapItem } from '@b8/contracts/travel';
 import { mapWorld } from './mapWorld';
 import { mapUs } from './mapUs';
 import { layoutPlanPins } from './planPins';
@@ -54,5 +54,21 @@ describe('pin tooltips', () => {
     expect(said(tips(mapUs), 'park-yose')).toEqual(['ZQ Bob: Visited 2010']);
     expect(tips(mapUs)['park-yose'].place).toBe('Yosemite NP');
     expect(said(tips(mapWorld, 9), 'country-FR')).toEqual(['ZQ Bob: Visited']);
+  });
+});
+
+// TR1u (SPEC.md R8): the label a tip prints comes from deriveTravelMap, which uses a place's own visit date when it has one.
+describe('pin tooltips with a place date (TR1u)', () => {
+  const items: TravelMapItem[] = [
+    { id: 1, periodStart: '2026-03-01', periodEnd: '2026-03-31', periodLabel: 'Mar 2026', went: false, needsConfirm: false, memberIds: [4], cities: [],
+      places: [{ kind: 'country', code: 'FR', visitedOn: '2026-03-14' }, { kind: 'country', code: 'DE', visitedOn: null }] },
+    { id: 2, periodStart: null, periodEnd: null, periodLabel: 'Date unknown', went: false, needsConfirm: false, memberIds: [9], cities: [],
+      places: [{ kind: 'country', code: 'FR', visitedOn: '2001-02-28' }, { kind: 'country', code: 'DE' }] },
+  ];
+  const facts = deriveTravelMap({ today: '2030-06-15', members: [{ id: 4, pinColor: 'blue' }, { id: 9, pinColor: 'orange' }], items }).facts;
+  const t = travelPinTips(layoutPlanPins(mapWorld, travelVisits(facts), travelHollowPins(facts, null)), MEMBERS, facts);
+  it('says the place date when set, the period label (or nothing) when not', () => {
+    expect(said(t, 'country-FR')).toEqual(['ZQ Alice: Visited 14 Mar 2026', 'ZQ Bob: Visited 28 Feb 2001']);
+    expect(said(t, 'country-DE')).toEqual(['ZQ Alice: Visited Mar 2026', 'ZQ Bob: Visited']);
   });
 });

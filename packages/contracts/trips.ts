@@ -88,13 +88,26 @@
 // item response (an entry is `{ name, parentKind, code, source }`). Every response that carries `places` carries `cities`, an
 // empty array when none.
 //
-// Layering: `zod`, `./places`, `./placePlans` and `./travelCities` only (the catalog lookups, the typed-name rule and the city
-// shapes are shared, not copied). No `next/*`, no `pg`, no `lib/**`.
+// PLACE DATES (TR1u, plan/tasks/TR1u-place-visit-date/). A place and a city of an item may each carry one optional exact day,
+// `visitedOn` (`YYYY-MM-DD`, text both ways, never through a JS Date). In a request the key is THREE-STATE, as `budget`: ABSENT
+// keeps the date the same place (same identity) already has on the item and means no date for a place new on it, `null` clears
+// the date, a text sets it. The lists are still replaced wholesale, so a place left out of a list takes its date with it. In a
+// response every `places` and `cities` entry carries `visitedOn` as the text or `null` ("no date given", never "" and never the
+// item's period). THE RANGE RULE is the one pure predicate `tripPlaceDateProblem`: the date is a real day from 1900 to 2100 and
+// either lies inside the item's period (the first day of the start unit to the last day of the end unit) or, on an undated item,
+// is not after today. A date a request STATES that fails it is refused (`400 INVALID_INPUT`, nothing written); a date already
+// STORED that a period edit (or making the item undated) leaves failing it is CLEARED to null in the same transaction and the
+// edit succeeds. The same predicate decides both, so refusing and clearing cannot disagree. Dates never change the order of
+// `places` or `cities` and are no part of a place's identity. `tripPlaceDateLabel` is the single source of the day-first display
+// text (`14 Mar 2026`) used by the item page and the map's tooltips.
+//
+// Layering: `zod`, `./places`, `./placePlans` and `./travelCities` only (the catalog lookups, the typed-name rule, the strict day
+// parser and the city shapes are shared, not copied). No `next/*`, no `pg`, no `lib/**`, no clock.
 
 import { z } from 'zod';
 import { PlaceKindSchema, isPlaceInCatalog, type PlaceKind } from './places';
 import { PLACE_PLAN_NAME_MAX, normalizePlanName } from './placePlans';
-import { TripCitiesRequestSchema, TripCitiesResponseSchema } from './travelCities';
+import { PlaceVisitedOnSchema, TripCitiesRequestSchema, TripCitiesResponseSchema } from './travelCities';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────────────────
 
@@ -200,6 +213,61 @@ export function tripPeriodProblem(
   return null;
 }
 
+const PLACE_DATE_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+/** The first day (`YYYY-MM-DD`) of a valid period unit: a month or a year is expanded to its 1st. */
+function unitFirstDay(precision: TripPrecision, start: string): string {
+  return precision === 'day' ? start : precision === 'month' ? `${start}-01` : `${start}-01-01`;
+}
+
+/** The last day (`YYYY-MM-DD`) of a valid period unit: the last day of the month, or 31 December. Leap years honoured. */
+function unitLastDay(precision: TripPrecision, end: string): string {
+  if (precision === 'day') return end;
+  if (precision === 'year') return `${end}-12-31`;
+  const last = tripDaysInMonth(Number(end.slice(0, 4)), Number(end.slice(5, 7)));
+  return `${end}-${last < 10 ? `0${last}` : String(last)}`;
+}
+
+/**
+ * Why `date` may not be a place's visit date on an item with `period`, or `null` when it may. THE one predicate for refusing a
+ * date a request states and for deciding which stored dates a period edit clears (a date is kept exactly when this returns
+ * `null`). `date` must be a real `YYYY-MM-DD` day from 1900 to 2100 (not a month, a year, a timestamp or an empty string). With
+ * a period it must satisfy `first day of the start unit <= date <= last day of the end unit` (day, month and year units; leap
+ * years honoured). With `null` (an undated item) it must not be after `today` (equal is allowed), `today` being the database's
+ * `YYYY-MM-DD` day passed in by the caller. The message never echoes the date or a place. Pure: no Date, no clock. An invalid
+ * `period` is a programming error and also returns a message (never throws).
+ */
+export function tripPlaceDateProblem(
+  period: { precision: TripPrecision; start: string; end: string } | null,
+  date: string,
+  today: string,
+): string | null {
+  if (typeof date !== 'string' || tripUnitProblem('day', date) !== null) {
+    return 'must be a real day, YYYY-MM-DD, from 1900 to 2100';
+  }
+  if (period === null) {
+    return date > today ? 'must not be after today' : null;
+  }
+  if (tripPeriodProblem(period.precision, period.start, period.end) !== null) return 'the trip period is not valid';
+  if (date < unitFirstDay(period.precision, period.start) || date > unitLastDay(period.precision, period.end)) {
+    return 'must be inside the trip period';
+  }
+  return null;
+}
+
+/**
+ * The place date as shown to a person: day-first, three-letter English month, no leading zero on the day, one space between
+ * parts, no comma, four-digit year ('2026-03-14' is '14 Mar 2026'). A string mapping of the `YYYY-MM-DD` text: no Date, no
+ * Intl, no locale. Throws `RangeError` for text that is not `YYYY-MM-DD` with a month 01 to 12 (callers pass validated days).
+ * Distinct from `dayLabel` on purpose ('Apr 12, 2027' elsewhere); the item page and the map import this one function.
+ */
+export function tripPlaceDateLabel(day: string): string {
+  const m = typeof day === 'string' ? DAY_SHAPE.exec(day) : null;
+  const month = m === null ? 0 : Number(m[2]);
+  if (m === null || month < 1 || month > 12) throw new RangeError('day must be YYYY-MM-DD');
+  return `${Number(m[3])} ${PLACE_DATE_MONTHS[month - 1]} ${m[1]}`;
+}
+
 // ─── Field schemas ───────────────────────────────────────────────────────────────────────────
 
 /** A path id: a positive decimal integer in the int4 range with no sign, no leading zero, no fraction. */
@@ -278,6 +346,11 @@ export interface TripItemPlaceKey {
   code: string;
   /** Present only on a typed place; `kind` and `code` are then the parent's. */
   name?: string | undefined;
+  /**
+   * TR1u: the place's own visit day (`YYYY-MM-DD`), when it has one. Carried for the map's tooltip text only; it is NOT part of
+   * `compareTripItemPlaces` or of `itemPlaceKey`, so it never changes an order or an identity.
+   */
+  visitedOn?: string | null | undefined;
 }
 
 /**
@@ -326,6 +399,9 @@ export const TripItemPlaceRequestSchema = z
     kind: PlaceKindSchema,
     code: z.string(),
     name: ItemPlaceNameRequestSchema.optional(),
+    // TR1u: absent = keep the stored date (none if the place is new), null = no date, text = set it. Never transformed, so the
+    // parsed value tells absent from null.
+    visitedOn: PlaceVisitedOnSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     itemPlaceProblems(v, (message, path) => ctx.addIssue({ code: 'custom', message, path: [path] }));
@@ -341,6 +417,8 @@ export const TripItemPlaceSchema = z
     kind: PlaceKindSchema,
     code: z.string().min(1),
     name: z.string().optional(),
+    // TR1u: the server always sends it (text, or null = no date given); optional here so older fixtures still parse.
+    visitedOn: PlaceVisitedOnSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     itemPlaceProblems(v, (message, path) => ctx.addIssue({ code: 'custom', message, path: [path] }));
@@ -411,6 +489,35 @@ const TripMemberIdsResponseSchema = z
 
 // ─── Requests ────────────────────────────────────────────────────────────────────────────────
 
+type DateIssueCtx = { addIssue: (issue: { code: 'custom'; message: string; path: (string | number)[] }) => void };
+
+/**
+ * TR1u: judge every TEXT `visitedOn` of a body's `places` and `cities` against the period THE SAME BODY states, with
+ * `tripPlaceDateProblem` (the one predicate; `today` is unused when a period is given). The issue path is the entry's
+ * (`places`/`cities`, its index, `visitedOn`) and the message never echoes the date or a place. `null` and absent dates are never
+ * judged. Called only with a complete, valid period; a body that does not restate the period is the store's to judge, because
+ * only the store can see the stored period and the database's day.
+ */
+function bodyDateIssues(
+  lists: {
+    places?: readonly { visitedOn?: string | null | undefined }[] | undefined;
+    cities?: readonly { visitedOn?: string | null | undefined }[] | undefined;
+  },
+  period: { precision: TripPrecision; start: string; end: string },
+  ctx: DateIssueCtx,
+): void {
+  for (const field of ['places', 'cities'] as const) {
+    const list = lists[field];
+    if (!Array.isArray(list)) continue;
+    list.forEach((entry, i) => {
+      const date = entry?.visitedOn;
+      if (typeof date !== 'string') return;
+      const problem = tripPlaceDateProblem(period, date, '');
+      if (problem !== null) ctx.addIssue({ code: 'custom', message: problem, path: [field, i, 'visitedOn'] });
+    });
+  }
+}
+
 /**
  * `POST /trips`. `note` is optional (absent means none). `start` and `end` are in `precision`'s
  * format and the end is not before the start; the issue is reported on the field at fault.
@@ -440,7 +547,13 @@ export const TripCreateRequestSchema = z
       return;
     }
     const problem = tripPeriodProblem(v.precision as TripPrecision, v.start as string, v.end as string);
-    if (problem) ctx.addIssue({ code: 'custom', message: problem.message, path: [problem.field] });
+    if (problem) {
+      ctx.addIssue({ code: 'custom', message: problem.message, path: [problem.field] });
+      return;
+    }
+    // TR1u: a complete period lets the contract judge the dates in this body. An undated body is judged on shape only (the
+    // "not after today" half needs the database's day, so it is the store's).
+    bodyDateIssues(v, { precision: v.precision as TripPrecision, start: v.start as string, end: v.end as string }, ctx);
   });
 export type TripCreateRequest = z.infer<typeof TripCreateRequestSchema>;
 
@@ -494,7 +607,15 @@ export const TripPatchRequestSchema = z
         return;
       }
       const problem = tripPeriodProblem(v.precision, v.start, v.end);
-      if (problem) ctx.addIssue({ code: 'custom', message: problem.message, path: [problem.field] });
+      if (problem) {
+        ctx.addIssue({ code: 'custom', message: problem.message, path: [problem.field] });
+        return;
+      }
+      // TR1u: the patch restates the WHOLE period, so a text date in its own lists is judged against it here. A patch that
+      // carries only `places` / `cities` (or only part of a period) cannot see the stored period or the stored dates, so the
+      // store judges it. A patch that carries a period and NO list is never refused for dates: the stored dates it leaves
+      // outside the new period are CLEARED by the store, not refused.
+      bodyDateIssues(v, { precision: v.precision, start: v.start, end: v.end }, ctx);
       return;
     }
     // No precision: start or end alone keep the stored precision (the handler checks the merged triple), but a null here
