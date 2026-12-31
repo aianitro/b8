@@ -12,6 +12,10 @@ export const dynamic = 'force-dynamic';
 //
 // TODAY IS POSTGRES'S `CURRENT_DATE`, for the form's "We already went" offer; no clock is read here.
 //
+// EXPENSES ARE OPTIONAL (owner 2026-12-30): an item with no budget, line or charge (`showsMoney` false) shows one
+// "Track expenses" row instead of the money sections (`TripExpenses`); the data is still read so the row can count
+// waiting suggestions and the sections open without a reload.
+//
 // THE FARE BLOCK (TV1c, SPEC-TV1c.md Q12) is read only for an UPCOMING item: its summary (`loadTripFareSummary`, null
 // when unwatched) and the household's fare settings (whether the server holds a key, the home airports). Its state is
 // `tripFareBlock` over the server's item, today and whether a watch exists, so the page decides nothing of its own:
@@ -31,7 +35,7 @@ import { candidates, suggestions, tripDetail } from '@/lib/tripsStore';
 import { loadTravelMemberNames, type TravelMemberName } from '@/lib/travelStore';
 import { loadFareSettings, loadTripFareSummary } from '@/lib/fareWatchStore';
 import { fareServerFacts } from '@/lib/fareWatch';
-import { tripFareBlock } from '@/lib/travel/travelPage';
+import { showsMoney, tripFareBlock } from '@/lib/travel/travelPage';
 import { TripIdSchema } from '@b8/contracts/trips';
 import type { FareSettingsResponse, FareSummary } from '@b8/contracts/fares';
 import TripItemHeader from '@/components/TripItemHeader';
@@ -41,6 +45,7 @@ import TripLines from '@/components/TripLines';
 import TripCharges from '@/components/TripCharges';
 import TripSuggestions from '@/components/TripSuggestions';
 import TripCandidates from '@/components/TripCandidates';
+import TripExpenses from '@/components/TripExpenses';
 
 /** The one fixed failed-load line: the error's class and Postgres code only. */
 function logFailure(message: string, err: unknown): void {
@@ -76,11 +81,14 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
       {fare !== undefined && fareSettings !== undefined ? (
         <FareWatchSummary tripId={id} name={trip.name} state={fareState} summary={fare} settings={fareSettings} />
       ) : null}
-      <TripFigures trip={trip} />
-      <TripLines trip={trip} />
-      <TripCharges trip={trip} />
-      <TripSuggestions trip={trip} data={near.value} />
-      <TripCandidates trip={trip} candidates={waiting.ok ? waiting.value.candidates : []} />
+      <TripExpenses startOpen={showsMoney({ budget: trip.budget, lineCount: trip.lines.length, chargeCount: trip.chargeCount })}
+        suggestionCount={near.value.windowFrom === null ? 0 : near.value.total}>
+        <TripFigures trip={trip} />
+        <TripLines trip={trip} />
+        <TripCharges trip={trip} />
+        <TripSuggestions trip={trip} data={near.value} />
+        <TripCandidates trip={trip} candidates={waiting.ok ? waiting.value.candidates : []} />
+      </TripExpenses>
     </div>
   );
 }

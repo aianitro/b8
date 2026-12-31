@@ -446,6 +446,13 @@ describe('TB-P9: the item page, edge items', () => {
     expect(typeof r.body.error?.message).toBe('string');
     expect(await detail(p)).toEqual(before);
   });
+  it('shows one Track expenses row and no money sections on an item with no budget, line or charge', async () => {
+    const e = await item('Detail No Money', { start: '2020-05-01', went: true });
+    const html = await itemPage(e);
+    expect(html).toContain('data-expenses-closed=""');
+    expect(textOf(html)).toContain('Track expenses');
+    for (const s of ['data-trip-figures=""', '>Planned</h2>', '>Charges</h2>', '>Add charges</h2>']) expect(html).not.toContain(s);
+  });
   it('marks a went item with a future period', async () => {
     const w = await item('Detail Went', { start: '2099-09-01', went: true });
     expect(await itemPage(w)).toContain('data-went=""');
