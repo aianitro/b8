@@ -60,6 +60,8 @@
 // window as Source, counting only the months from the first withdrawal). The Source "Social Security" line, the sentence
 // and the track all show that one number, so the three can never disagree. The sentence says "a year" only for a twelve-
 // month window and "over the next N months" otherwise, with the window's average month beside it (`ssaMonthlyCents`).
+// RT11a (owner 2026-12-31): the tooltip no longer carries the sentence nor the Source "next N months" note; the Source
+// line and the track still show the figure.
 // "Claims SSA" and "Runs out" are drawn from one small list, each with its own fixed position, row and label, so the
 // source keeps the three ReferenceLine elements RT1-U1 pins (that test, frozen since RT2, counts the elements written in
 // this file).
@@ -183,14 +185,13 @@ const ROW = 'flex items-baseline justify-between gap-4 whitespace-nowrap';
 
 /**
  * RT10: the tooltip's body for one point, kept apart from Recharts' hover so a test can render it statically. Sections in
- * order: the point's heading, Balances, Source (only when the point has one), then the Social Security sentence. Every line
+ * order: the point's heading, Balances, then Source (only when the point has one). Every line
  * is a ready fact from the view (`balances`, `source`); this only names and colours them, in the bands' own colours. The
  * box is capped at 300 px so it fits a 390 px phone with room to spare, and each row stays on one line: the longest (all
  * four Source lines, eight-digit amounts, 100%) is well under that cap at 12 px.
  */
 export function RetirementTipBody({ point, heading }: { point: RetirementChartPoint; heading: string }) {
   const { source } = point;
-  const ssaMonthly = ssaMonthlyCents(point);
   return (
     <div style={TIP_STYLE} className="max-w-[300px] bg-white px-3 py-2">
       <p className="mb-1 text-slate-500">{heading}</p>
@@ -204,9 +205,7 @@ export function RetirementTipBody({ point, heading }: { point: RetirementChartPo
       )}
       {source === undefined ? null : (
         <>
-          <p className={`mt-1 ${ROW} font-medium text-slate-500`}>
-            <span>Source</span><span className="font-normal text-slate-400">next {source.months} month{source.months === 1 ? '' : 's'}</span>
-          </p>
+          <p className="mt-1 font-medium text-slate-500">Source</p>
           {source.lines.map((l) => (
             <p key={l.key} className={ROW} style={{ color: SOURCE_COLOUR[l.key] }}>
               <span>{SOURCE_NAME[l.key]}</span>
@@ -214,16 +213,6 @@ export function RetirementTipBody({ point, heading }: { point: RetirementChartPo
             </p>
           ))}
         </>
-      )}
-      {point.ssa === undefined || point.ssaMonths === undefined ? null : (
-        <p className="mt-1" style={{ color: SSA }}>
-          {/* A missing monthly figure is left out, never printed as a zero amount. */}
-          {point.ssaMonths !== 12
-            ? <>Social Security: {fmt(point.ssa)} over the next {point.ssaMonths} month{point.ssaMonths === 1 ? '' : 's'}{ssaMonthly === null ? null : <> ({fmt(ssaMonthly / 100)} a month)</>}</>
-            : ssaMonthly === null
-              ? <>Social Security: {fmt(point.ssa)} a year</>
-              : <>Social Security: {fmt(point.ssa)} a year ({fmt(ssaMonthly / 100)} a month)</>}
-        </p>
       )}
     </div>
   );

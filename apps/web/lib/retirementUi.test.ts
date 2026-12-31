@@ -1436,7 +1436,7 @@ describe('RT10-U8 the tooltip body markup', () => {
       ],
     },
   };
-  it('RT10-U8 headings and order: Balances, Source, then the Social Security sentence; lines 401k, Social Security, Other investments, Uncovered', () => {
+  it('RT10-U8 headings and order: Balances, then Source (RT11a: no SSA sentence); lines 401k, Social Security, Other investments, Uncovered', () => {
     const h = html(FULL, 'Age 62 · December 2028');
     const at = (s: string, from = 0) => h.indexOf(s, from);
     expect(at('Age 62 · December 2028')).toBeGreaterThanOrEqual(0);
@@ -1448,22 +1448,21 @@ describe('RT10-U8 the tooltip body markup', () => {
     const order = ['401k', 'Social Security<', 'Other investments', 'Uncovered'].map((w) => at(w, source));
     for (const i of order) expect(i).toBeGreaterThan(source);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    const sentence = `Social Security: ${formatCents(1_800_000)} a year (${formatCents(150_000)} a month)`;
-    expect(h).toContain(sentence);
-    expect(at(sentence)).toBeGreaterThan(order[3]);
+    // RT11a: no Social Security sentence under the Source lines.
+    expect(h).not.toContain('Social Security:');
+    expect(h).not.toContain('a month');
     // Balances lines in order 401k, Other investments, before Source.
     expect(at('401k')).toBeLessThan(at('Other investments'));
     expect(at('Other investments')).toBeLessThan(source);
   });
-  it('RT10-U8 each Source row holds its amount and N% in one row; the hint counts the window', () => {
+  it('RT10-U8 each Source row holds its amount and N% in one row; no window hint (RT11a)', () => {
     const h = html(FULL);
     const rows = h.match(/<p class="[^"]*whitespace-nowrap[^"]*"[^>]*>[\s\S]*?<\/p>/g) ?? [];
     const sourceRows = rows.filter((r) => r.includes('25%'));
     expect(sourceRows).toHaveLength(4);
     for (const r of sourceRows) expect(r).toContain(formatCents(600_000));
-    expect(h).toContain('next 12 months');
-    expect(html({ ...FULL, source: { ...FULL.source!, months: 4 } })).toContain('next 4 months');
-    expect(html({ ...FULL, source: { ...FULL.source!, months: 1 } })).toContain('next 1 month<');
+    // RT11a: the Source heading carries no "next N months" hint.
+    for (const months of [12, 4, 1]) expect(html({ ...FULL, source: { ...FULL.source!, months } })).not.toContain('next ');
   });
   it('RT10-U8 NEGATIVE: a point with no Source has no "Source" word; the end point shows only Total 0; no NaN or Infinity', () => {
     const { source: _s, ssa: _ssa, ...noSource } = FULL;
@@ -1598,7 +1597,7 @@ describe('RT11-U1 additivity of the view', () => {
 });
 
 describe('RT11-U2 one figure in three places', () => {
-  it('RT11-U2 at every carrying point, Source SSA cents = point cents = the sentence\'s number; the track plots `ssa` of the same points', () => {
+  it('RT11-U2 at every carrying point, Source SSA cents = point cents (RT11a: no sentence); the track plots `ssa` of the same points', () => {
     let carrying = 0;
     for (const make of [...RT11_VIEWS, ...RT10_VIEWS]) {
       for (const p of make().points) {
@@ -1610,7 +1609,7 @@ describe('RT11-U2 one figure in three places', () => {
         }
         carrying++;
         expect(sourceSsa(p), p.label).toBe(cents);
-        expect(tip(p), p.label).toContain(`Social Security: ${formatCents(cents)} `);
+        expect(tip(p), p.label).not.toContain('Social Security:');
         expect(p.ssaMonths, p.label).toBeGreaterThanOrEqual(1);
       }
     }
@@ -1637,7 +1636,7 @@ describe('RT11-U3 A1 view', () => {
       expect(ssaCents(pointAt(v, age))).toBe(600_000);
       expect(ssaMonthlyCents(pointAt(v, age))).toBe(50_000);
     }
-    expect(tip(v.points[0])).toContain(`Social Security: ${formatCents(600_000)} a year (${formatCents(50_000)} a month)`);
+    expect(tip(v.points[0])).not.toContain('Social Security:');
     const end = pointAt(v, 65);
     expect(end.ssa).toBeUndefined();
     expect(end.source).toBeUndefined();
@@ -1664,7 +1663,7 @@ describe('RT11-U4 A2 view', () => {
     expect(bal10(pointAt(v, 63))).toEqual([['other', 1_600_000]]);
     expect(bal10(pointAt(v, 99))).toEqual([['other', 23_200_000]]);
     expect(bal10(pointAt(v, 100))).toEqual([['other', 23_800_000]]);
-    expect(tip(v.points[0])).toContain(`Social Security: ${formatCents(1_800_000)} a year (${formatCents(150_000)} a month)`);
+    expect(tip(v.points[0])).not.toContain('Social Security:');
   });
 });
 
@@ -1697,7 +1696,7 @@ describe('RT11-U6 A4 view', () => {
     expect(bal10(v.points[0])).toEqual([['k401', 10_000_000], ['other', 1_000_000], ['total', 11_000_000]]);
     expect(bal10(pointAt(v, 61))).toEqual([['k401', 10_000_000]]);
     expect(src10(pointAt(v, 61))).toEqual([['ssa', 3_600_000, 100]]);
-    expect(tip(pointAt(v, 61))).toContain(`Social Security: ${formatCents(3_600_000)} a year (${formatCents(300_000)} a month)`);
+    expect(tip(pointAt(v, 61))).not.toContain('Social Security:');
     expect(bal10(pointAt(v, 62))).toEqual([['k401', 10_000_000], ['other', 1_200_000], ['total', 11_200_000]]);
     expect(v.headlines[3].note).toBe('Uncovered from age 60 to 61');
     expect(`${v.headlines[3].title} ${v.headlines[3].value}`).toBe('Lasts past 100');
@@ -1751,29 +1750,24 @@ describe('RT11-U9 A7 view: one band, two Balances lines', () => {
   });
 });
 
-describe('RT11-U10 the sentence wording', () => {
-  it('RT11-U10 a full window reads "a year"; a 6-month first window "over the next 6 months" at the full monthly figure; 1 month singular', () => {
-    expect(tip(VA2().points[0])).toContain(`Social Security: ${formatCents(1_800_000)} a year (${formatCents(150_000)} a month)`);
+describe('RT11-U10 the window figures (RT11a: the tooltip sentence is gone)', () => {
+  it('RT11-U10 a 6-month first window keeps the full monthly figure; the tooltip states no window, full or partial', () => {
     const first = VPARTIAL().points[0];
     expect(first.ssaMonths).toBe(6);
     expect(ssaCents(first)).toBe(1_800_000);
     // The average of the six months counted, not the sum over twelve (which would read half the benefit).
     expect(ssaMonthlyCents(first)).toBe(300_000);
-    expect(tip(first)).toContain(`Social Security: ${formatCents(1_800_000)} over the next 6 months (${formatCents(300_000)} a month)`);
-    expect(tip(first)).not.toContain('a year');
-    expect(tip(first)).not.toContain(formatCents(150_000));
     const closing = projection(VCLOSING());
     expect(closing.domain[1]).toBe(61 + 1 / 12);
     const last = pointAt(closing, 61);
     expect(last.ssaMonths).toBe(1);
-    expect(tip(last)).toContain(`Social Security: ${formatCents(100_000)} over the next 1 month (${formatCents(100_000)} a month)`);
-    expect(tip(last)).not.toContain('1 months');
-    expect(tip(last)).not.toContain('a year');
-  });
-  it('RT11-U10 NEGATIVE: a partial window labelled "a year" would be a different sentence', () => {
-    const first = VPARTIAL().points[0];
-    expect(tip(first)).not.toContain(`Social Security: ${formatCents(1_800_000)} a year`);
-    expect(tip({ ...first, ssaMonths: 12 })).toContain(`Social Security: ${formatCents(1_800_000)} a year`);
+    for (const p of [VA2().points[0], first, last, { ...first, ssaMonths: 12 }]) {
+      const h = tip(p);
+      expect(h).not.toContain('Social Security:');
+      expect(h).not.toContain('a year');
+      expect(h).not.toContain('over the next');
+      expect(h).not.toMatch(/next \d+ month/);
+    }
   });
 });
 
@@ -1809,7 +1803,8 @@ describe('RT11-U12 the chart source', () => {
     expect(src).toContain('<ResponsiveContainer width="100%" height={260}>');
     expect(src).toContain('<ResponsiveContainer width="100%" height={32}>');
     expect(src).not.toContain('fetch(');
-    for (const w of ['Social Security', 'Uncovered', 'Other investments', '401k', 'Total', 'a year (', 'over the next']) expect(src).toContain(w);
+    for (const w of ['Social Security', 'Uncovered', 'Other investments', '401k', 'Total']) expect(src).toContain(w);
+    for (const w of ['a year (', 'over the next', 'Social Security:']) expect(src).not.toContain(w);
     const hexes = new Set(src.match(/#[0-9a-fA-F]{3,6}\b/g));
     expect([...hexes].sort()).toEqual(['#14b8a6', '#64748b', '#94a3b8', '#b45309', '#d97706', '#e2e8f0', '#f1f5f9', '#fff']);
     for (const f of [CHART, 'lib/retirementView.ts', 'lib/domain/retirementProjection.ts']) {
@@ -1819,7 +1814,7 @@ describe('RT11-U12 the chart source', () => {
 });
 
 describe('RT11-U13 width discipline', () => {
-  it('RT11-U13 the longest case: capped at 300 px, every Source row non-wrapping, the SSA sentence a wrapping paragraph', () => {
+  it('RT11-U13 the longest case: capped at 300 px, every Source row non-wrapping, no SSA sentence (RT11a)', () => {
     const LONGEST: RetirementChartPoint = {
       age: 62, label: 'Runs out · age 99 years 11 months · November 2066', value: 99_999_999, today: false,
       ssa: 99_999_999.99, ssaMonths: 11,
@@ -1834,26 +1829,24 @@ describe('RT11-U13 width discipline', () => {
     };
     const h = tip(LONGEST);
     expect(h).toMatch(/max-w-\[300px\]/);
-    expect(h).toContain('over the next 11 months');
+    expect(h).not.toContain('next 11 month');
     const rows = h.match(/<p class="[^"]*"[^>]*>[\s\S]*?<\/p>/g) ?? [];
     const sourceRows = rows.filter((r) => r.includes('25%'));
     expect(sourceRows).toHaveLength(4);
     for (const r of sourceRows) expect(r).toMatch(/whitespace-nowrap/);
-    const sentence = rows.find((r) => r.includes('Social Security:'))!;
-    expect(sentence).toBeDefined();
-    expect(sentence).not.toMatch(/whitespace-nowrap|truncate|overflow-hidden/);
+    expect(rows.find((r) => r.includes('Social Security:'))).toBeUndefined();
     expect(h).not.toContain('truncate');
   });
 });
 
 describe('RT11-U14 a missing monthly figure is never shown as zero (REVIEW-1 N4)', () => {
-  it('RT11-U14 with no monthly figure the sentence drops its "a month" part and the track label drops its "/mo" part', () => {
+  it('RT11-U14 with no monthly figure the tooltip shows no zero and the track label drops its "/mo" part', () => {
     const base = VA2().points[0];
     // A window count below 1 has no monthly figure (`ssaMonthlyCents` is null); the sentence still states the window sum.
     const odd: RetirementChartPoint = { ...base, ssaMonths: 0 };
     expect(ssaMonthlyCents(odd)).toBeNull();
     const h = tip(odd);
-    expect(h).toContain(`Social Security: ${formatCents(1_800_000)} over the next 0 months`);
+    expect(h).not.toContain('Social Security:');
     expect(h).not.toContain('a month');
     expect(h).not.toContain(formatCents(0));
     // The track label of a first point with no window count names the benefit alone.
@@ -1863,8 +1856,7 @@ describe('RT11-U14 a missing monthly figure is never shown as zero (REVIEW-1 N4)
     expect(c).toContain('data-ssa-track');
     expect(c).not.toContain('/mo');
     expect(c).not.toContain(`${formatCents(0)}/mo`);
-    // With the figure present both parts are back (negative control).
-    expect(tip(base)).toContain(`(${formatCents(150_000)} a month)`);
+    // With the figure present the track label is back (negative control).
     expect(chartHtml(v)).toContain(`Social Security</span> · ${formatCents(150_000)}/mo`);
   });
 });
