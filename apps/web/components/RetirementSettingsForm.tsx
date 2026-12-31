@@ -1,17 +1,17 @@
 'use client';
 
 // Retirement projection (RT1) — the settings form: birth year and month, the retirement age, the first-withdrawal age, the
-// growth rate as a percent, and which retirement accounts count. Shown inline as the page's empty state (prefilled 60 / 65 /
-// 7 with the birth blank) and inside `RetirementEditButton`'s dialog once settings exist.
+// growth rate as a percent, and which investment accounts count (RT3 D1, supersedes RT1 A0-1). Shown inline as the page's
+// empty state (prefilled 60 / 65 / 7 with the birth blank) and inside `RetirementEditButton`'s dialog once settings exist.
 //
 // THE RATE IS TYPED AS A PERCENT AND SAVED AS WHOLE BASIS POINTS by the contract's exact parser, so "7.35" is 735 and never
 // the 734 that `7.35 * 100` gives; "7.355" or "7,5" is refused here with a sentence, never rounded. The server applies its
-// own rules again (bounds, age order, birth not after this month, only retirement accounts) and its fixed sentence is shown
-// inline when it refuses.
+// own rules again (bounds, age order, birth not after this month, only non-liability investment accounts) and its fixed
+// sentence is shown inline when it refuses.
 //
-// ONLY THE OFFERED ACCOUNTS ARE SENT. A linked account whose subtype has since left the retirement list is not offered (the
-// server would refuse it), so a save from this form drops that link. That is the one way such a link ends; it is never
-// dropped without the household saving.
+// ONLY THE OFFERED ACCOUNTS ARE SENT. A linked account that is no longer an investment account, or has become a liability,
+// is not offered (the server would refuse it; RT3 D1, supersedes RT1 A0-1), so a save from this form drops that link. That
+// is the one way such a link ends; it is never dropped without the household saving.
 //
 // RT2: TWO MORE FIELDS. The yearly spend is typed in today's dollars and saved as integer cents by the contract's exact
 // parser (`dollarsToCents`: digits and one optional dot, never a float multiply, so a typed cents figure is never off by
@@ -129,7 +129,7 @@ export default function RetirementSettingsForm({
           <input required inputMode="numeric" autoComplete="off" value={values.retirementAge} onChange={set('retirementAge')} className={FIELD} />
         </label>
         <label className={LABEL}>
-          First 401k withdrawal at age
+          First withdrawal at age
           <input required inputMode="numeric" autoComplete="off" value={values.withdrawalAge} onChange={set('withdrawalAge')} className={FIELD} />
         </label>
         <label className={LABEL}>
@@ -149,9 +149,9 @@ export default function RetirementSettingsForm({
       </div>
 
       <fieldset className="grid gap-2">
-        <legend className="mb-1 text-xs text-slate-500">Retirement accounts to project</legend>
+        <legend className="mb-1 text-xs text-slate-500">Investment accounts to project</legend>
         {accounts.length === 0 ? (
-          <p className="text-sm text-slate-500">No 401k, IRA or Roth account is on the Accounts page yet.</p>
+          <p className="text-sm text-slate-500">No investment account is on the Accounts page yet.</p>
         ) : (
           accounts.map((a) => (
             <label key={a.id} className="flex min-h-11 items-center gap-2 text-sm text-slate-700 sm:min-h-0">

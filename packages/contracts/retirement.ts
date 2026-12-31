@@ -1,5 +1,5 @@
 // Retirement projection (RT1) — the household stores a birth year and month, a retirement age, a first-withdrawal age, a
-// yearly growth rate and the set of retirement accounts whose latest balance readings make the starting value. The page
+// yearly growth rate and the set of investment accounts whose latest balance readings make the starting value. The page
 // projects that value forward by age. Tables in migrations/1795100000000_retirement_projection.sql.
 // The endpoint, stated once (under /api/v1; the envelope is `apiResponseSchema(...)` from envelope.ts, and every schema
 // named "...ResponseSchema" below is the schema of its `data`):
@@ -26,9 +26,12 @@
 // NOTHING HERE READS A CLOCK. "Birth is not after today" needs the database's date, so it is the route's and the pure
 // projection function's rule (which take `today` as an argument), not a schema refinement.
 //
-// WHICH ACCOUNTS MAY BE LINKED (owner decision A0-1): an account of type `investment` that is NOT a liability and whose
-// subtype, lower-cased, is in `RETIREMENT_SUBTYPES`. The check is made at WRITE time only: a linked account whose subtype
-// later leaves the list stays linked and is still summed.
+// WHICH ACCOUNTS MAY BE LINKED (RT3 D1, supersedes RT1 A0-1): an account of type `investment` that is NOT a liability,
+// whatever its subtype (a 401k, an IRA, a brokerage, a stock plan, no subtype at all, or one added later). There is no
+// subtype list in this contract any more: the rule is enforced in SQL by the store, in both the picker query and the
+// write-time check. A liability is never linkable, because its stored value is a debt and would be summed as an asset.
+// The check is made at WRITE time only: a linked account that later stops being eligible (its type changes, or it
+// becomes a liability) stays linked and is still summed until the next save, which drops it.
 //
 // STRICT OBJECTS throughout: an extra key is exactly the key that must be refused.
 //
@@ -58,34 +61,6 @@ export const RETIREMENT_MAX_ACCOUNTS = 20;
 
 /** What the form prefills. Not column defaults: a row exists only once the household has saved. */
 export const RETIREMENT_DEFAULTS = { retirementAge: 60, withdrawalAge: 65, growthBp: 700 } as const;
-
-/**
- * The account subtypes that may be linked (an investment account that is not a liability, subtype compared lower-cased).
- * A brokerage, a stock plan or an account with no subtype is NOT retirement money and is not offered or accepted.
- */
-export const RETIREMENT_SUBTYPES = [
-  '401a',
-  '401k',
-  '403b',
-  '457b',
-  'ira',
-  'roth',
-  'roth 401k',
-  'sep ira',
-  'simple ira',
-  'sarsep',
-  'keogh',
-  'pension',
-  'profit sharing plan',
-  'retirement',
-  'thrift savings plan',
-] as const;
-
-/** True when the subtype (any case) is one of `RETIREMENT_SUBTYPES`. `null` and `undefined` are not. */
-export function isRetirementSubtype(subtype: string | null | undefined): boolean {
-  if (typeof subtype !== 'string') return false;
-  return (RETIREMENT_SUBTYPES as readonly string[]).includes(subtype.toLowerCase());
-}
 
 // ─── Field schemas ───────────────────────────────────────────────────────────────────────────
 
@@ -155,7 +130,10 @@ export const RetirementSettingsSchema = z
   .superRefine(refuseAgeOrder);
 export type RetirementSettings = z.infer<typeof RetirementSettingsSchema>;
 
-/** One account the picker may offer: an investment account, not a liability, with a retirement subtype. */
+/**
+ * One account the picker may offer: an investment account that is not a liability (RT3 D1, supersedes RT1 A0-1). The
+ * subtype is shown as stored and is `null` for an account with none, which is a normal eligible value, not a gap.
+ */
 export const RetirementAccountChoiceSchema = z.strictObject({
   id: AccountIdSchema,
   name: z.string(),

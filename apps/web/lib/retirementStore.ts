@@ -27,11 +27,16 @@
 //
 // ─── WHICH ACCOUNTS ───────────────────────────────────────────────────────────────────────────
 //
-// The picker offers, and the save accepts, an account of type `investment` that is not a liability and whose subtype is a
-// retirement subtype (`isRetirementSubtype`, owner decision A0-1: a brokerage, a stock plan or an account with no subtype
-// is not retirement money). SQL applies the type and the liability flag; the subtype list has one home, the contract, so it
-// is applied in JS. The check is made at WRITE time only (see the migration header): an account linked while eligible
-// stays linked, and its reading still counts, if its subtype changes later.
+// The picker offers, and the save accepts, an account of type `investment` that is not a liability, whatever its subtype
+// (RT3 D1, supersedes RT1 A0-1, which allowed only fifteen retirement subtypes). A brokerage, a stock plan, a 401k, an IRA,
+// an account whose subtype is NULL or empty, and any subtype that does not exist yet are all eligible; the owner decides
+// what counts as retirement money by what he links, and the page sums a brokerage exactly like a 401k. The rule is two SQL
+// predicates and nothing else, applied identically in the picker query and in the write-time check, so there is no JS
+// filter left to drift from either. `NOT is_liability` is the sign guard: a liability's valuation is a debt stored
+// positive, and letting one in would add a debt to the starting value as if it were an asset. The subtype column is never
+// compared at all, so a NULL subtype cannot fall out through `subtype = ...` or `IS NOT NULL`. The check is made at WRITE
+// time only (see the migration header): an account linked while eligible stays linked, and its reading still counts, if
+// its type changes or it becomes a liability later; the next save drops it, because the form no longer offers it.
 //
 // ─── THE SAVE IS ONE TRANSACTION ──────────────────────────────────────────────────────────────
 //
@@ -61,7 +66,6 @@ import { latestValuationByAccount } from './domain/valuation';
 import { numericToCents } from './domain/retirementProjection';
 import {
   RETIREMENT_INFLATION_DEFAULT_BP,
-  isRetirementSubtype,
   type RetirementAccountChoice,
   type RetirementReading,
   type RetirementSettings,
@@ -101,7 +105,11 @@ export async function databaseToday(q: Queryable = db): Promise<string> {
   return (await q.query<{ d: string }>(`SELECT CURRENT_DATE::text AS d`)).rows[0].d;
 }
 
-/** The accounts the picker may offer, by name. */
+/**
+ * The accounts the picker may offer, by name: every non-liability investment account, whatever its subtype (RT3 D1,
+ * supersedes RT1 A0-1). The WHERE clause is the whole rule; its two predicates must stay the same as the write-time check in
+ * `saveRetirement`, and the ORDER BY is the picker's order, because nothing re-sorts the list afterwards.
+ */
 async function eligibleAccounts(q: Queryable): Promise<RetirementAccountChoice[]> {
   const rows = (
     await q.query<{ id: string; name: string; type: string; subtype: string | null }>(
@@ -110,7 +118,7 @@ async function eligibleAccounts(q: Queryable): Promise<RetirementAccountChoice[]
         ORDER BY name, id`
     )
   ).rows;
-  return rows.filter((r) => isRetirementSubtype(r.subtype)).map((r) => ({ id: r.id, name: r.name, type: r.type, subtype: r.subtype }));
+  return rows.map((r) => ({ id: r.id, name: r.name, type: r.type, subtype: r.subtype }));
 }
 
 /** The latest reading of every linked account, null where an account has none (see the header). */
@@ -188,15 +196,19 @@ export async function saveRetirement(body: RetirementSettingsRequest): Promise<R
       if (body.birthYear * 12 + body.birthMonth > todayYear * 12 + todayMonth) throw new Refusal('BIRTH_AFTER_TODAY');
 
       if (body.accountIds.length > 0) {
-        // FOR KEY SHARE holds each account until commit, so one cannot be deleted between this check and the link insert.
+        // The same rule as `eligibleAccounts`, in SQL only (RT3 D1, supersedes RT1 A0-1): type `investment` and not a
+        // liability, subtype never consulted. The schema has already refused a repeated id, so every requested id that
+        // exists and is eligible yields exactly one row, and a count short of the request means at least one id is
+        // missing, of another type or a liability; which one is never said. FOR KEY SHARE holds each account until
+        // commit, so one cannot be deleted between this check and the link insert.
         const found = (
-          await q.query<{ id: string; subtype: string | null }>(
-            `SELECT id, subtype FROM accounts
+          await q.query<{ id: string }>(
+            `SELECT id FROM accounts
               WHERE id = ANY($1::text[]) AND type = 'investment' AND NOT is_liability
               FOR KEY SHARE`,
             [body.accountIds]
           )
-        ).rows.filter((r) => isRetirementSubtype(r.subtype));
+        ).rows;
         if (found.length !== body.accountIds.length) throw new Refusal('ACCOUNT_NOT_ELIGIBLE');
       }
 

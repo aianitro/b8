@@ -1,9 +1,10 @@
 export const dynamic = 'force-dynamic';
 
-// Retirement (RT1) — /retirement: the household's retirement accounts projected forward by age at a steady yearly growth
-// rate, from today to the first-withdrawal age (plan/tasks/RT1-retirement-projection, owner decisions D1-D4). Three headline
-// figures (today, at the retirement age, at the withdrawal age), a chart of value by age with a "Retire" and a "401k
-// withdrawals" marker, and an Edit control. Until settings are saved the page is a short form instead.
+// Retirement (RT1) — /retirement: the household's linked investment accounts (any non-liability investment account, RT3
+// D1, supersedes RT1 A0-1) projected forward by age at a steady yearly growth rate, from today to the first-withdrawal age
+// (plan/tasks/RT1-retirement-projection, owner decisions D1-D4). Three headline figures (today, at the retirement age, at
+// the withdrawal age), a chart of value by age with a "Retire" and a "Withdrawals" marker, and an Edit control. Until
+// settings are saved the page is a short form instead.
 //
 // TODAY IS THE DATABASE'S. The age, and so every milestone, is computed from CURRENT_DATE read here, never from the JS
 // clock, so the page cannot show a different age to a server in another time zone at midnight.
@@ -47,7 +48,7 @@ export default async function RetirementPage() {
         <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
           <h2 className="text-lg font-semibold text-slate-900">Set up the projection</h2>
           <p className="mt-1 mb-4 text-sm text-slate-500">
-            Pick the retirement accounts to project and when you were born. The projection grows today&apos;s balance at a
+            Pick the investment accounts to project and when you were born. The projection grows today&apos;s balance at a
             steady yearly rate with no contributions. Add a yearly spend to see how long the money lasts after you retire.
           </p>
           <RetirementSettingsForm settings={null} accounts={data.accounts} />

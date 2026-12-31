@@ -7,6 +7,10 @@
 //
 // RT2 — the drawdown on the page and in the form (RT2-U1 to RT2-U10, plan/tasks/RT2-retirement-drawdown/SPEC.md as
 // amended by GATES.md A0: the depletion age is shown in whole years, "Lasts until age 62").
+//
+// RT3 — any investment account (RT3-U1 to RT3-U3, plan/tasks/RT3-retirement-any-investment/SPEC.md as amended by GATES.md
+// A0-1): the copy names investment accounts, not retirement ones (RT3 D1, supersedes RT1 A0-1), a no-subtype account still
+// gets a picker row, and the withdrawal marker and field drop "401k". Fabricated `zqrt3_` ids.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -61,16 +65,16 @@ describe('RT1-U1 the chart', () => {
     expect(src).toMatch(/<Tooltip[\s\S]*?formatter=/);
   });
 
-  it('RT1-U1 has exactly three ReferenceLines (RT2 adds "Runs out"), labelled "Retire" and "401k withdrawals", and never fetches', () => {
+  it('RT1-U1 has exactly three ReferenceLines (RT2 adds "Runs out"), labelled "Retire" and "Withdrawals", and never fetches', () => {
     expect(src.match(/<ReferenceLine\b/g)).toHaveLength(3); // RT2 adds the third, "Runs out" (SPEC acceptance #14)
     expect(src).toMatch(/<ReferenceLine[^>]*value: 'Retire'/);
-    expect(src).toMatch(/<ReferenceLine[^>]*value: '401k withdrawals'/);
+    expect(src).toMatch(/<ReferenceLine[^>]*value: 'Withdrawals'/);
     expect(src).not.toContain('fetch(');
   });
 
   it('RT1-U1 the marker ages come from the stored settings, so other ages move the markers', () => {
     const v = projection(buildRetirementView({ settings: { ...SETTINGS, retirementAge: 58, withdrawalAge: 62 }, readings: [reading('zqrt1_a', 100_000)], today: TODAY }));
-    expect(v.markers).toEqual([{ age: 58, label: 'Retire' }, { age: 62, label: '401k withdrawals' }]);
+    expect(v.markers).toEqual([{ age: 58, label: 'Retire' }, { age: 62, label: 'Withdrawals' }]);
     expect(v.headlines.map((h) => h.title)).toEqual(['Today', 'At 58', 'At 62']);
     // The axis starts at today's fractional age and reaches the withdrawal marker.
     expect(v.domain).toEqual([46.5, 62]);
@@ -116,7 +120,7 @@ describe('RT1-U4 no starting value', () => {
 
   it('RT1-U4 the page names which of the two reasons applies, and a zero start is a figure, not "—"', () => {
     const none = projection(buildRetirementView({ settings: { ...SETTINGS, accountIds: [] }, readings: [], today: TODAY }));
-    expect(none.notices.join(' ')).toMatch(/No retirement account is linked yet/);
+    expect(none.notices.join(' ')).toMatch(/No investment account is linked yet/);
     const unread = projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', null)], today: TODAY }));
     expect(unread.notices.join(' ')).toMatch(/None of the linked accounts has a balance yet/);
     const zero = projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', 0)], today: TODAY }));
@@ -152,7 +156,7 @@ describe('RT1-U6 a passed age', () => {
     }));
     expect(v.headlines[1].value).toBe('Reached');
     expect(v.headlines[2].value).not.toBe('Reached');
-    expect(v.markers.map((m) => m.label)).toEqual(['401k withdrawals']);
+    expect(v.markers.map((m) => m.label)).toEqual(['Withdrawals']);
     const both = projection(buildRetirementView({
       settings: { ...SETTINGS, birthYear: 1960, birthMonth: 1 }, readings: [reading('zqrt1_a', 100_000)], today: TODAY,
     }));
@@ -378,10 +382,10 @@ describe('RT2-U5 chart data, E1', () => {
 });
 
 describe('RT2-U6 chart data, E2 past 100', () => {
-  it('RT2-U6 domain [60, 100]; markers Retire and "401k withdrawals", and no "Runs out"', () => {
+  it('RT2-U6 domain [60, 100]; markers Retire and "Withdrawals", and no "Runs out"', () => {
     const v = E2(48_000_001);
     expect(v.domain).toEqual([60, 100]);
-    expect(v.markers).toEqual([{ age: 60, label: 'Retire' }, { age: 65, label: '401k withdrawals' }]);
+    expect(v.markers).toEqual([{ age: 60, label: 'Retire' }, { age: 65, label: 'Withdrawals' }]);
   });
 });
 
@@ -445,7 +449,7 @@ describe('RT2-U10 source scans', () => {
     expect(src).toContain('<CartesianGrid');
     expect(src).toMatch(/fontSize: 12/);
     expect(src).toContain("value: 'Retire'");
-    expect(src).toContain("value: '401k withdrawals'");
+    expect(src).toContain("value: 'Withdrawals'");
     expect(src).toContain("value: 'Runs out'");
     expect(src).not.toContain('fetch(');
   });
@@ -458,5 +462,63 @@ describe('RT2-U10 source scans', () => {
     expect(form).not.toContain('parseFloat');
     expect(form).not.toContain('* 100');
     for (const f of [PAGE, FORM]) expect(strip(read(f)), f).not.toContain('new Date(');
+  });
+});
+
+describe('RT3-U1 the linkable set is called investment accounts (RT3 D1, supersedes RT1 A0-1)', () => {
+  it('RT3-U1 the form says "Investment accounts to project" and the investment empty text, and none of the old retirement copy', () => {
+    // The old sentences are matched with \s+ rather than written out, so acceptance #3's grep for the literal strings finds
+    // nothing in the tree, this test included, while this check still fails if either sentence comes back.
+    const src = read(FORM);
+    expect(src).toContain('Investment accounts to project');
+    expect(src).toContain('No investment account is on the Accounts page yet.');
+    expect(src).not.toMatch(/Retirement accounts\s+to project/);
+    expect(src).not.toMatch(/No 401k, IRA\s+or Roth account/);
+    const empty = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts: [] }));
+    expect(empty).toContain('No investment account is on the Accounts page yet.');
+  });
+
+  it('RT3-U1 with no linked account the notice says no investment account is linked, and never "retirement account"', () => {
+    const none = projection(buildRetirementView({ settings: { ...SETTINGS, accountIds: [] }, readings: [], today: TODAY }));
+    const text = none.notices.join(' ');
+    expect(text).toMatch(/No investment account is linked yet/);
+    expect(text).not.toMatch(/retirement account/);
+  });
+
+  it('RT3-U1 the page empty state says "Pick the investment accounts to project", not the retirement wording (S2)', () => {
+    const src = read(PAGE);
+    expect(src).toContain('Pick the investment accounts to project');
+    expect(src).not.toMatch(/Pick the retirement\s+accounts/);
+  });
+});
+
+describe('RT3-U2 a no-subtype account in the picker', () => {
+  it('RT3-U2 an account with subtype null gets a picker row with just its name; a brokerage row keeps its grey subtype', () => {
+    const accounts = [
+      { id: 'zqrt3_null', name: 'ZQRT3 Unnamed plan', type: 'investment', subtype: null },
+      { id: 'zqrt3_brok', name: 'ZQRT3 Brokerage', type: 'investment', subtype: 'brokerage' },
+    ];
+    const html = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts }));
+    const rows = html.match(/<label\b[^>]*>\s*<input type="checkbox"[\s\S]*?<\/label>/g) ?? [];
+    expect(rows).toHaveLength(2);
+    const nullRow = rows.find((r) => r.includes('ZQRT3 Unnamed plan'))!;
+    expect(nullRow).toBeDefined();
+    expect(nullRow).not.toContain('text-slate-400');
+    const brokRow = rows.find((r) => r.includes('ZQRT3 Brokerage'))!;
+    expect(brokRow).toMatch(/<span class="text-xs text-slate-400">brokerage<\/span>/);
+  });
+});
+
+describe('RT3-U3 the withdrawal wording drops "401k" (GATES A0-1)', () => {
+  it('RT3-U3 the view marker, the chart label and the form field all say "Withdrawals" / "First withdrawal at age"', () => {
+    const v = projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', 100_000)], today: TODAY }));
+    expect(v.markers).toContainEqual({ age: 65, label: 'Withdrawals' });
+    for (const m of v.markers) expect(m.label).not.toMatch(/401k/);
+    expect(strip(read(CHART))).toContain("value: 'Withdrawals'");
+    const form = read(FORM);
+    expect(form).toContain('First withdrawal at age');
+    for (const f of [CHART, FORM, PAGE, 'lib/retirementView.ts']) expect(read(f), f).not.toMatch(/401k\s+withdrawal/i);
+    const html = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts: [] }));
+    expect(html).toContain('First withdrawal at age');
   });
 });

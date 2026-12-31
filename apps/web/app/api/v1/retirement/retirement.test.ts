@@ -1,6 +1,6 @@
 // RT1 — the retirement route through the real handler, store and Postgres (RT1-I1 to RT1-I14,
-// plan/tasks/RT1-retirement-projection/SPEC.md and GATES.md A0-1): the settings round trip, the eligible accounts (only an
-// investment account that is not a liability, with a retirement subtype), each linked account's latest reading by date
+// plan/tasks/RT1-retirement-projection/SPEC.md and GATES.md A0-1): the settings round trip, the eligible accounts (an
+// investment account that is not a liability, whatever its subtype since RT3 D1, which supersedes RT1 A0-1), each linked account's latest reading by date
 // through the shared reducer, null where there is none (never a ledger running balance), refusals that echo nothing and
 // write nothing, an atomic replace, a linked account that goes away, and auth and scope.
 //
@@ -14,6 +14,11 @@
 // RT2 (RT2-I1 to RT2-I10, plan/tasks/RT2-retirement-drawdown/SPEC.md as amended by GATES.md A0-1): the yearly spend and the
 // inflation rate round-trip, a PUT that omits them stores null and the default, a spend of 0 is stored as 0 (never null),
 // refusals echo nothing and write nothing, and the CHECKs are the backstop. Fabricated `zqrt2_` accounts.
+//
+// RT3 (RT3-I1 to RT3-I6, plan/tasks/RT3-retirement-any-investment/SPEC.md, owner decision D1 superseding RT1 A0-1): any
+// investment account that is not a liability is offered and accepted whatever its subtype (brokerage, stock plan, NULL,
+// empty), it sums exactly like a 401k, a depository or a liability of any subtype is still neither offered nor accepted,
+// and eligibility is still judged at write time only. Fabricated `zqrt3_` accounts.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -79,6 +84,8 @@ const clear = async () => {
   await q(`DELETE FROM accounts WHERE id LIKE 'zqrt1\\_%'`);
   await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt2\\_%'`);
   await q(`DELETE FROM accounts WHERE id LIKE 'zqrt2\\_%'`);
+  await q(`DELETE FROM account_valuations WHERE account_id LIKE 'zqrt3\\_%'`);
+  await q(`DELETE FROM accounts WHERE id LIKE 'zqrt3\\_%'`);
 };
 
 beforeAll(async () => {
@@ -143,17 +150,14 @@ describe('retirement route (RT1-I)', () => {
     expect(startingValue(d.readings).startCents).toBe(30);
   });
 
-  it('RT1-I5 a depository, a liability investment, a brokerage, a stock plan, a no-subtype investment and a missing id are each refused, store nothing and echo nothing (negative control)', async () => {
+  it('RT1-I5 a depository, a liability investment and a missing id are each refused, store nothing and echo nothing (negative control; RT3 D1 made brokerage, stock plan and no-subtype eligible)', async () => {
     await account('zqrt1_ok');
     await account('zqrt1_dep', { type: 'depository', subtype: 'checking' });
     await account('zqrt1_liab', { liability: true });
-    await account('zqrt1_brok', { subtype: 'brokerage' });
-    await account('zqrt1_stock', { subtype: 'stock plan' });
-    await account('zqrt1_null', { subtype: null });
     await put({ ...SETTINGS, accountIds: ['zqrt1_ok'] });
     const before = await stored();
     const messages = new Set<string>();
-    for (const bad of ['zqrt1_dep', 'zqrt1_liab', 'zqrt1_brok', 'zqrt1_stock', 'zqrt1_null', 'zqrt1_missing']) {
+    for (const bad of ['zqrt1_dep', 'zqrt1_liab', 'zqrt1_missing']) {
       const r = await put({ ...SETTINGS, growthBp: 900, accountIds: ['zqrt1_ok', bad] });
       expect(r.status, bad).toBe(400);
       expect(r.body.error?.code).toBe('INVALID_INPUT');
@@ -222,7 +226,7 @@ describe('retirement route (RT1-I)', () => {
     expect(await stored()).toEqual({ settings: [], links: [] });
   });
 
-  it('RT1-I10 the account list holds only retirement investment accounts: checking, liability, brokerage, stock plan and no-subtype are absent (negative control)', async () => {
+  it('RT1-I10 the account list holds every non-liability investment account, brokerage, stock plan and no-subtype included; checking and liability are absent (negative control)', async () => {
     await account('zqrt1_k', { subtype: '401k' });
     await account('zqrt1_i', { subtype: 'IRA' });
     await account('zqrt1_chk', { type: 'depository', subtype: 'checking' });
@@ -231,7 +235,7 @@ describe('retirement route (RT1-I)', () => {
     await account('zqrt1_stock', { subtype: 'stock plan' });
     await account('zqrt1_null', { subtype: null });
     const ours = data(await get()).accounts.filter((a) => a.id.startsWith('zqrt1_'));
-    expect(ours.map((a) => a.id).sort()).toEqual(['zqrt1_i', 'zqrt1_k']);
+    expect(ours.map((a) => a.id).sort()).toEqual(['zqrt1_brok', 'zqrt1_i', 'zqrt1_k', 'zqrt1_null', 'zqrt1_stock']);
     for (const a of data(await get()).accounts) expect(a.type).toBe('investment');
   });
 
@@ -354,12 +358,12 @@ describe('retirement route, drawdown (RT2-I)', () => {
 
   it('RT2-I6 a valid spend with an ineligible account is refused with the fixed sentence; spend, inflation and links are unchanged', async () => {
     await account('zqrt2_ok');
-    await account('zqrt2_brok', { subtype: 'brokerage' });
+    await account('zqrt2_dep', { type: 'depository', subtype: 'checking' });
     await put({ ...SETTINGS, annualSpendCents: 1_200_000, inflationBp: 300, accountIds: ['zqrt2_ok'] });
     const before = await stored();
-    const r = await put({ ...SETTINGS, annualSpendCents: 4_800_000, inflationBp: 900, accountIds: ['zqrt2_ok', 'zqrt2_brok'] });
+    const r = await put({ ...SETTINGS, annualSpendCents: 4_800_000, inflationBp: 900, accountIds: ['zqrt2_ok', 'zqrt2_dep'] });
     expect(r.status).toBe(400);
-    expect(r.body.error?.message).toBe('Only a 401k, IRA, Roth or other retirement investment account can be linked.');
+    expect(r.body.error?.message).toBe('Only an investment account that is not a liability can be linked.');
     expect(await stored()).toEqual(before);
     expect(await spendRow()).toEqual([{ annual_spend_cents: 1_200_000, inflation_bp: 300, n: 1 }]);
   });
@@ -394,13 +398,127 @@ describe('retirement route, drawdown (RT2-I)', () => {
     expect((await q('UPDATE retirement_settings SET annual_spend_cents = 0')).rowCount).toBe(1);
   });
 
-  it('RT2-I10 with a spend stored, the account list is still only eligible accounts and the start is still the latest reading', async () => {
+  it('RT2-I10 with a spend stored, the account list is unchanged by the spend and the start is still the latest reading', async () => {
     await account('zqrt2_k', { subtype: '401k' });
     await account('zqrt2_brok', { subtype: 'brokerage' });
     await valuation('zqrt2_k', '2000.00', '2026-11-30T12:00:00Z');
     await valuation('zqrt2_k', '1000.00', '2026-10-01T12:00:00Z');
     const d = data(await put({ ...SETTINGS, annualSpendCents: 1_200_000, inflationBp: 300, accountIds: ['zqrt2_k'] }));
-    expect(d.accounts.filter((a) => a.id.startsWith('zqrt2_')).map((a) => a.id)).toEqual(['zqrt2_k']);
+    expect(d.accounts.filter((a) => a.id.startsWith('zqrt2_')).map((a) => a.id)).toEqual(['zqrt2_brok', 'zqrt2_k']);
     expect(d.readings).toEqual([{ accountId: 'zqrt2_k', valueCents: 200_000, valuedAt: '2026-11-30' }]);
+  });
+});
+
+describe('retirement route, any investment account (RT3-I)', () => {
+  // Explicit names, so the picker's `ORDER BY name, id` is visible: name order differs from id order, and zqrt3_k and
+  // zqrt3_null share a name so the id tie-break shows too. Single upper-case letters after a common prefix sort the same
+  // under every collation.
+  const named = async (id: string, name: string, over: Parameters<typeof account>[1]) => {
+    await account(id, over);
+    await q('UPDATE accounts SET name = $2 WHERE id = $1', [id, name]);
+  };
+  const eligibleSix = async () => {
+    await named('zqrt3_brok', 'ZQRT3 F', { subtype: 'brokerage' });
+    await named('zqrt3_stock', 'ZQRT3 A', { subtype: 'stock plan' });
+    await named('zqrt3_null', 'ZQRT3 C', { subtype: null });
+    await named('zqrt3_k', 'ZQRT3 C', { subtype: '401k' });
+    await named('zqrt3_ira', 'ZQRT3 E', { subtype: 'IRA' });
+    await named('zqrt3_empty', 'ZQRT3 B', { subtype: '' });
+  };
+  // Every field set explicitly: a type, a subtype and a liability flag, so no default decides what the control proves.
+  const ineligibleFive = async () => {
+    await account('zqrt3_dep', { type: 'depository', subtype: '401k', liability: false });
+    await account('zqrt3_depnull', { type: 'depository', subtype: null, liability: false });
+    await account('zqrt3_lib_k', { type: 'investment', subtype: '401k', liability: true });
+    await account('zqrt3_lib_null', { type: 'investment', subtype: null, liability: true });
+    await account('zqrt3_lib_brok', { type: 'investment', subtype: 'brokerage', liability: true });
+  };
+  const ours = (d: RetirementSettingsResponse) => d.accounts.filter((a) => a.id.startsWith('zqrt3_'));
+
+  it('RT3-I1 the picker offers every non-liability investment account, whatever its subtype, in name then id order', async () => {
+    await eligibleSix();
+    const r = await get();
+    expect(r.status).toBe(200);
+    expect(ours(data(r)).map((a) => [a.id, a.subtype])).toEqual([
+      ['zqrt3_stock', 'stock plan'],
+      ['zqrt3_empty', ''],
+      ['zqrt3_k', '401k'],
+      ['zqrt3_null', null],
+      ['zqrt3_ira', 'IRA'],
+      ['zqrt3_brok', 'brokerage'],
+    ]);
+  });
+
+  it('RT3-I2 a brokerage, a stock plan and a no-subtype account are accepted and stored', async () => {
+    await eligibleSix();
+    const r = await put({ ...SETTINGS, accountIds: ['zqrt3_stock', 'zqrt3_null', 'zqrt3_brok'] });
+    expect(r.status).toBe(200);
+    expect(data(r).settings?.accountIds).toEqual(['zqrt3_brok', 'zqrt3_null', 'zqrt3_stock']);
+    expect((await stored()).links).toEqual(['zqrt3_brok', 'zqrt3_null', 'zqrt3_stock']);
+  });
+
+  it('RT3-I3 the newly eligible accounts sum like a 401k: latest reading wins, cents are exact, no reading is null', async () => {
+    await eligibleSix();
+    // The newer date inserted FIRST, the older one SECOND, so last-inserted-wins would pick the wrong one.
+    await valuation('zqrt3_brok', '2000.00', '2026-11-30T12:00:00Z');
+    await valuation('zqrt3_brok', '1000.00', '2026-10-01T12:00:00Z');
+    await valuation('zqrt3_stock', '500.50', '2026-12-01T12:00:00Z');
+    const d = data(await put({ ...SETTINGS, accountIds: ['zqrt3_brok', 'zqrt3_stock', 'zqrt3_null'] }));
+    expect(d.readings).toEqual([
+      { accountId: 'zqrt3_brok', valueCents: 200_000, valuedAt: '2026-11-30' },
+      { accountId: 'zqrt3_null', valueCents: null, valuedAt: null },
+      { accountId: 'zqrt3_stock', valueCents: 50_050, valuedAt: '2026-12-01' },
+    ]);
+    expect(startingValue(d.readings).startCents).toBe(250_050);
+    expect(data(await get()).readings).toEqual(d.readings);
+  });
+
+  it('RT3-I4 a depository of any subtype and a liability of any subtype are never offered (negative control)', async () => {
+    await eligibleSix();
+    await ineligibleFive();
+    const d = data(await get());
+    const ids = ours(d).map((a) => a.id);
+    for (const bad of ['zqrt3_dep', 'zqrt3_depnull', 'zqrt3_lib_k', 'zqrt3_lib_null', 'zqrt3_lib_brok']) expect(ids, bad).not.toContain(bad);
+    expect(ids).toHaveLength(6);
+    for (const a of d.accounts) expect(a.type).toBe('investment');
+  });
+
+  it('RT3-I5 a depository, a liability of any subtype and a missing id are each refused with the one sentence, write nothing and echo nothing (negative control)', async () => {
+    await eligibleSix();
+    await ineligibleFive();
+    expect((await put({ ...SETTINGS, accountIds: ['zqrt3_brok'] })).status).toBe(200);
+    const before = await stored();
+    const messages = new Set<string>();
+    for (const bad of ['zqrt3_dep', 'zqrt3_depnull', 'zqrt3_lib_k', 'zqrt3_lib_null', 'zqrt3_lib_brok', 'zqrt3_missing']) {
+      const r = await put({ ...SETTINGS, growthBp: 900, accountIds: ['zqrt3_brok', bad] });
+      expect(r.status, bad).toBe(400);
+      expect(r.body.error?.code, bad).toBe('INVALID_INPUT');
+      expect(r.body.error?.message, bad).toBe('Only an investment account that is not a liability can be linked.');
+      expect(r.text, bad).not.toContain(bad);
+      messages.add(r.body.error!.message);
+      expect(await stored(), bad).toEqual(before);
+    }
+    expect(messages.size).toBe(1);
+  });
+
+  it('RT3-I6 a stored link survives a later change to a liability until the next save, which cannot keep it', async () => {
+    await eligibleSix();
+    await valuation('zqrt3_brok', '300.00', '2026-12-01T12:00:00Z');
+    expect((await put({ ...SETTINGS, accountIds: ['zqrt3_brok', 'zqrt3_k'] })).status).toBe(200);
+    await q(`UPDATE accounts SET is_liability = true WHERE id = 'zqrt3_brok'`);
+    // Write-time only: the link and its reading still count, but the picker no longer offers the account.
+    const d = data(await get());
+    expect(d.settings?.accountIds).toEqual(['zqrt3_brok', 'zqrt3_k']);
+    expect(d.readings).toContainEqual({ accountId: 'zqrt3_brok', valueCents: 30_000, valuedAt: '2026-12-01' });
+    expect(ours(d).map((a) => a.id)).not.toContain('zqrt3_brok');
+    // Echoing the old link is refused and changes nothing; a save without it drops the link.
+    const before = await stored();
+    const echoed = await put({ ...SETTINGS, accountIds: ['zqrt3_brok', 'zqrt3_k'] });
+    expect(echoed.status).toBe(400);
+    expect(echoed.body.error?.message).toBe('Only an investment account that is not a liability can be linked.');
+    expect(await stored()).toEqual(before);
+    const dropped = await put({ ...SETTINGS, accountIds: ['zqrt3_k'] });
+    expect(dropped.status).toBe(200);
+    expect((await stored()).links).toEqual(['zqrt3_k']);
   });
 });

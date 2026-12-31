@@ -4,9 +4,9 @@ import { RetirementSettingsRequestSchema } from '@b8/contracts/retirement';
 import { callerOf, invalid, ok } from '../places/placesResponses';
 
 // Retirement projection (RT1) — the household's projection inputs: birth year and month, the two ages, the growth rate
-// and the linked retirement accounts, answered with the accounts the picker may offer and each linked account's latest
-// reading. RT2 adds the optional yearly spend (integer cents, today's dollars; null is "no drawdown") and the inflation rate
-// in basis points; a PUT that omits them stores null and the default (the store's rule). The projection itself is not in the answer: it is a pure function of these and of the database's date, run
+// and the linked investment accounts (any non-liability investment account, whatever its subtype: RT3 D1, supersedes RT1
+// A0-1), answered with the accounts the picker may offer and each linked account's latest reading. RT2 adds the optional
+// yearly spend (integer cents, today's dollars; null is "no drawdown") and the inflation rate in basis points; a PUT that omits them stores null and the default (the store's rule). The projection itself is not in the answer: it is a pure function of these and of the database's date, run
 // by the page (`lib/domain/retirementProjection.ts`).
 //
 // THE PLACES RESPONSES, REUSED, as `fares/settings` does: the caller check, the envelope and the refusal body. The caller
@@ -21,7 +21,7 @@ const INVALID_BODY =
 
 const REFUSAL: Record<RetirementSaveRefusal, string> = {
   BIRTH_AFTER_TODAY: 'The birth month cannot be after this month.',
-  ACCOUNT_NOT_ELIGIBLE: 'Only a 401k, IRA, Roth or other retirement investment account can be linked.',
+  ACCOUNT_NOT_ELIGIBLE: 'Only an investment account that is not a liability can be linked.',
 };
 
 /** `GET /api/v1/retirement` — the settings (null when none are saved), the eligible accounts and the linked readings. */

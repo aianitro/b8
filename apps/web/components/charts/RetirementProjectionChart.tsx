@@ -11,13 +11,13 @@
 //
 // Retirement money is capital, so the series is the capital violet. The two markers are neutral slate: they are dates,
 // not a judgement. Today's point is drawn as a dot of its own so "where you are now" reads at a glance. "Retire" sits above
-// the plot and "401k withdrawals" inside its bottom edge: five years apart is under a hundred pixels on a phone, and two
+// the plot and "Withdrawals" inside its bottom edge: five years apart is under a hundred pixels on a phone, and two
 // labels at the same height overlapped there.
 //
 // RT2: with a yearly spend the axis runs to the depletion instant (or age 100) and a third marker, "Runs out", stands at
 // the depletion instant. That instant is the axis's right end, so its label sits inside the plot to the left of the line,
 // near the top: a centred label there would be clipped by the right margin, and the top-inside position keeps it off both
-// "Retire" (above the plot) and "401k withdrawals" (bottom edge). The value axis starts at 0 explicitly: a drawdown ends
+// "Retire" (above the plot) and "Withdrawals" (bottom edge). The value axis starts at 0 explicitly: a drawdown ends
 // at exactly 0 and is never drawn below it.
 
 import { Area, CartesianGrid, ComposedChart, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -45,7 +45,7 @@ export default function RetirementProjectionChart({
   const ticks: number[] = [];
   for (let a = Math.ceil(domain[0]); a <= domain[1]; a++) ticks.push(a);
   const retire = markers.find((m) => m.label === 'Retire');
-  const withdraw = markers.find((m) => m.label === '401k withdrawals');
+  const withdraw = markers.find((m) => m.label === 'Withdrawals');
   const runsOut = markers.find((m) => m.label === 'Runs out');
   const labelOf = (age: unknown) => points.find((p) => p.age === Number(age))?.label ?? `Age ${String(age)}`;
 
@@ -71,7 +71,7 @@ export default function RetirementProjectionChart({
           <ReferenceLine x={retire.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: 'Retire', position: 'top', fontSize: 12, fill: '#64748b' }} />
         )}
         {withdraw && (
-          <ReferenceLine x={withdraw.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: '401k withdrawals', position: 'insideBottomRight', fontSize: 12, fill: '#64748b' }} />
+          <ReferenceLine x={withdraw.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: 'Withdrawals', position: 'insideBottomRight', fontSize: 12, fill: '#64748b' }} />
         )}
         {runsOut && (
           <ReferenceLine x={runsOut.age} stroke={MARKER} strokeDasharray="4 3" label={{ value: 'Runs out', position: 'insideTopRight', fontSize: 12, fill: '#64748b' }} />

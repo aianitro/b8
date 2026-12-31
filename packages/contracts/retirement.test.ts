@@ -1,20 +1,20 @@
-// RT1 contract tests, cases RT1-C1 to RT1-C10 (plan/tasks/RT1-retirement-projection/SPEC.md and GATES.md A0-1). Pure: no
-// database, no network, no clock. Every value below is fabricated.
+// RT1 contract tests, cases RT1-C1 to RT1-C9 (plan/tasks/RT1-retirement-projection/SPEC.md; RT1-C10, the subtype list,
+// went with RT3 D1). Pure: no database, no network, no clock. Every value below is fabricated.
 
 import { describe, expect, it } from 'vitest';
+import * as contract from './retirement';
 import {
   RETIREMENT_DEFAULTS,
   RETIREMENT_INFLATION_DEFAULT_BP,
   RETIREMENT_MAX_ANNUAL_SPEND_CENTS,
   RETIREMENT_MAX_GROWTH_BP,
   RETIREMENT_MAX_INFLATION_BP,
-  RETIREMENT_SUBTYPES,
+  RetirementAccountChoiceSchema,
   RetirementReadingSchema,
   RetirementSettingsRequestSchema,
   RetirementSettingsResponseSchema,
   centsToDollarsText,
   dollarsToCents,
-  isRetirementSubtype,
   percentToBasisPoints,
 } from './retirement';
 
@@ -162,29 +162,19 @@ describe('RT1-C9 percent text refusals (negative control)', () => {
   });
 });
 
-describe('RT1-C10 retirement subtypes', () => {
-  it('RT1-C10 the list holds 401k, ira and roth, and not brokerage or stock plan', () => {
-    const list = RETIREMENT_SUBTYPES as readonly string[];
-    expect(list).toContain('401k');
-    expect(list).toContain('ira');
-    expect(list).toContain('roth');
-    expect(list).not.toContain('brokerage');
-    expect(list).not.toContain('stock plan');
+describe('RT3-C1 no subtype rule in the contract (RT3 D1, supersedes RT1 A0-1)', () => {
+  it('RT3-C1 the module exports neither the subtype list nor its test', () => {
+    expect('RETIREMENT_SUBTYPES' in contract).toBe(false);
+    expect('isRetirementSubtype' in contract).toBe(false);
   });
-  it('RT1-C10 the list is the closed set of fifteen, all lower-case and distinct', () => {
-    const list = RETIREMENT_SUBTYPES as readonly string[];
-    expect(list).toHaveLength(15);
-    expect(new Set(list).size).toBe(15);
-    expect(list.every((s) => s === s.toLowerCase())).toBe(true);
-  });
-  it('RT1-C10 the subtype test is case-insensitive and refuses brokerage, stock plan, null and undefined', () => {
-    expect(isRetirementSubtype('401K')).toBe(true);
-    expect(isRetirementSubtype('Roth 401k')).toBe(true);
-    expect(isRetirementSubtype('brokerage')).toBe(false);
-    expect(isRetirementSubtype('stock plan')).toBe(false);
-    expect(isRetirementSubtype('')).toBe(false);
-    expect(isRetirementSubtype(null)).toBe(false);
-    expect(isRetirementSubtype(undefined)).toBe(false);
+  it('RT3-C1 the picker choice parses a null subtype and a brokerage subtype', () => {
+    expect(
+      RetirementAccountChoiceSchema.safeParse({ id: 'zqrt3_a', name: 'Fabricated', type: 'investment', subtype: null }).success,
+    ).toBe(true);
+    expect(
+      RetirementAccountChoiceSchema.safeParse({ id: 'zqrt3_b', name: 'Fabricated', type: 'investment', subtype: 'brokerage' })
+        .success,
+    ).toBe(true);
   });
 });
 

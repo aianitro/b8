@@ -66,7 +66,7 @@ export interface RetirementChartPoint {
 
 export interface RetirementChartMarker {
   age: number;
-  label: 'Retire' | '401k withdrawals' | 'Runs out';
+  label: 'Retire' | 'Withdrawals' | 'Runs out';
 }
 
 export interface RetirementHeadline {
@@ -125,7 +125,7 @@ export function buildRetirementView(input: {
   const spend = settings.annualSpendCents;
   const drawdown = projection.drawdown;
   const notices: string[] = [];
-  if (start.linked === 0) notices.push('No retirement account is linked yet, so there is nothing to project. Edit the settings to link one.');
+  if (start.linked === 0) notices.push('No investment account is linked yet, so there is nothing to project. Edit the settings to link one.');
   else if (start.startCents === null) notices.push('None of the linked accounts has a balance yet, so there is nothing to project.');
   else if (start.withoutReading > 0) {
     notices.push(`Today's value is not counting ${start.withoutReading} account${start.withoutReading === 1 ? '' : 's'} with no balance yet.`);
@@ -180,13 +180,13 @@ export function buildRetirementView(input: {
 
   // A marker only for an age that is not behind today, and only when there is a series to mark. An age reached this month
   // ('now') is exactly today's x (12 × age = ageMonths), so its marker sits on today's point. Without a spend the domain
-  // always holds both ages, so the inside-the-axis test changes nothing there; with one, a "401k withdrawals" line at 65
+  // always holds both ages, so the inside-the-axis test changes nothing there; with one, a "Withdrawals" line at 65
   // on a chart that ends at 62.5 would be drawn off the plot, so it is left out.
   const inside = (age: number) => age >= domain[0] && age <= domain[1];
   const markers: RetirementChartMarker[] = [];
   if (points.length > 0) {
     if (retirement.status !== 'passed' && inside(retirement.age)) markers.push({ age: retirement.age, label: 'Retire' });
-    if (withdrawal.status !== 'passed' && inside(withdrawal.age)) markers.push({ age: withdrawal.age, label: '401k withdrawals' });
+    if (withdrawal.status !== 'passed' && inside(withdrawal.age)) markers.push({ age: withdrawal.age, label: 'Withdrawals' });
     if (lasts?.kind === 'until') markers.push({ age: (projection.ageMonths + lasts.monthsAhead) / 12, label: 'Runs out' });
   }
 

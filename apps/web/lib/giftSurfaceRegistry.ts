@@ -173,7 +173,7 @@ export const ROUTES: Surface[] = [
   // Travel cities (PL4). The city search reads the generated bundled-city list only, no database row at all, and answers
   // a key, a name, a parent and a label per city: nothing here can carry a gift or a figure.
   { file: 'app/api/v1/travel/cities/search/route.ts', classes: ['no-transaction-data'] },
-  // Retirement projection (RT1). The household's projection inputs, the retirement accounts the picker offers and each
+  // Retirement projection (RT1). The household's projection inputs, the investment accounts the picker offers (RT3) and each
   // linked account's latest balance reading: accounts and their valuations, never a ledger row, so the figures are the
   // same for every viewer and nothing here can carry a gift.
   { file: 'app/api/v1/retirement/route.ts', classes: ['numeric-only'] },
