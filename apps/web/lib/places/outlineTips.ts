@@ -3,8 +3,8 @@
 // `outline-<code>`, so a key never collides with a pin row's `<kind>-<code>`.
 //
 // Every outline of the view gets a tip, visited or not, so the name alone answers "what is this?". The lines come from
-// every shown visit of the view's region kind, not only the pinned ones: in focus view a filled region draws no pin
-// (PL1j) and a region supported only by a city draws none either (PL4), yet both were visited. Each line keeps its
+// every shown visit of the view's region kind, not only the pinned ones: a region supported only by a city draws
+// no pin (PL4), yet it was visited. Each line keeps its
 // fact's `itemId`, so the tip links it to `/travel/<id>` as a pin's tip does (owner 2026-12-29).
 // An outline with no line at all (nobody went or plans to) carries `plan`, so its tip offers "Plan a trip" there.
 

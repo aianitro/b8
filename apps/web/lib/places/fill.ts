@@ -182,34 +182,23 @@ export interface MapFill {
   /** The visits this view shows (the far-parks note reads them). */
   shown: readonly PlaceVisit[];
   /**
-   * The visits that get a filled pin. Everyone view: `shown` itself. Focus view (owner 2026-12-26):
-   * parks only, since the member's countries and states are already filled in their colour; and
-   * (PL5) a territory with no outline, which nothing else would mark.
+   * The visits that get a filled pin: `shown` itself in every view. PL1j (2026-12-26) dropped filled
+   * country/state pins in focus view; the owner restored them 2026-12-30, since a small country's fill
+   * alone cannot be seen.
    */
   pinned: readonly PlaceVisit[];
   label: string;
 }
 
-/**
- * The fills, legend, pin visits and accessible name of a view, from the server's payload. `outlines`
- * is the view's outline map (the component hands in its geometry's, this module imports none): a
- * territory without an entry is pin-only and keeps its filled pin in focus view (PL5 R7). Left out,
- * every territory counts as pin-only, so a territory can never vanish for want of the argument.
- */
+/** The fills, legend, pin visits and accessible name of a view, from the server's payload. */
 export function mapFill(
   view: PlaceMapView, members: readonly PlaceMember[], visits: readonly PlaceVisit[], who: number | null,
-  outlines?: Readonly<Record<string, string>>,
 ): MapFill {
   const regions = regionFills(visits, members.map((m) => m.id), view, who);
   const shown = visitsShown(visits, who);
-  let pinned: readonly PlaceVisit[] = shown;
-  if (who !== null) {
-    const out: PlaceVisit[] = [];
-    for (const v of shown) {
-      if (v.kind === 'park' || (v.kind === 'territory' && !(outlines && Object.hasOwn(outlines, v.code)))) out.push(v);
-    }
-    pinned = out;
-  }
+  // Owner 2026-12-30 (supersedes PL1j): a focused map keeps every pin of the member, so a small country or
+  // territory (French Polynesia, Maldives) whose fill is too small to see is still marked.
+  const pinned = shown;
   return {
     regions,
     legend: who === null && regions.size > 0 ? legendFor(members.length) : [],

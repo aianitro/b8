@@ -23,8 +23,8 @@
 // counting. In Everyone view a visited region takes its ramp step's slate class and has no `fill`
 // attribute, so the class alone decides its colour (a `fill` left beside it would be overruled by the
 // CSS anyway and only hide a missing class). In focus view the focused member's regions take their
-// palette hex and everything else stays land grey; only that member's park and planned pins are drawn
-// (their filled countries and states need no pin, owner 2026-12-26), and the far
+// palette hex and everything else stays land grey; only that member's pins are drawn (every
+// one of them, owner 2026-12-30: a small country's fill alone cannot be seen), and the far
 // parks note lists only their parks. Every outline keeps the white stroke, so a filled region is
 // still separated from its neighbours. The legend sits under the map, inside the figure, and only in
 // Everyone view when something on this map is filled.
@@ -87,8 +87,8 @@
 // outline per territory that survives the generator's step filter, keyed by the territory's code, which is never a
 // country's. Each is drawn, filled and tipped by exactly the code above: `mapFill` fills countries and territories alike,
 // the pins draw a territory's row as `territory-<code>`, and the outline tip names it. A territory with no outline is
-// pin-only, and in focus view it keeps its filled pin (the geometry's outlines are handed to `mapFill` for that), because
-// nothing else would mark it. For the same reason a pin-only territory known only through a city (a pinless fact) keeps
+// pin-only, and keeps its filled pin in every view, because nothing else
+// would mark it. For the same reason a pin-only territory known only through a city (a pinless fact) keeps
 // its pin row, filled or hollow, at every zoom: the outlines also go to `pinnedVisits` and `travelHollowPins` (G3 B1).
 // The US view draws no territory at all.
 
@@ -192,7 +192,7 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
   cityFacts?: readonly TravelMapCityFact[];
 }) {
   const geo = view === 'us' ? mapUs : mapWorld;
-  const fill = mapFill(view, members, visits, who, geo.outlines);
+  const fill = mapFill(view, members, visits, who);
   const rows = layoutPlanPins(geo, pinnedVisits(fill.pinned, facts, geo.outlines), travelHollowPins(facts, who, geo.outlines));
   const cityRows = layoutCityPins(geo, cityFacts, who);
   const planned = drawsHollowPin(rows);

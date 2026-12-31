@@ -61,7 +61,8 @@ const HEAD_NORMALISED: Record<string, string> = {
   // World null and 9 re-pinned 2026-12-30 for PL6 (T10): measured with the PL6 viewBox and pin-top masks on the tree before
   // PL6's generator change, and unchanged by it. The US literals are untouched.
   'world null': '9f710f66cdd93616240487130e92bc99174bcf4d6704054e75ecbad316e2f513',
-  'world 9': '6d4da8037d96097326b70c43e85be4f143ec2254c63ef79e07a6513a8044f7c4',
+  // Re-pinned 2026-12-30: a focused map draws its member's country pins again (supersedes PL1j).
+  'world 9': '37635ba99d911181a545c9572511f13a339d653db1a3692d5e52416c00abd3b0',
   'us null': 'bfca1c13b601db047849bf4ee86fd69d8265b9d74dbaee05af2c283b1281c3d7',
   'us 9': 'c515ad4b1bd0c2446c08812a4698e814c3af26507ce0146a22e45a3bb9c48cd6',
 };
@@ -282,9 +283,9 @@ describe('the city layer (PL3-W1 to W6)', () => {
 
   it('PL3-W4: only drawn rows suppress: focus view, hollow pins, and a park on the US map', () => {
     const bobFrance: PlaceVisit[] = [{ memberId: 9, kind: 'country', code: 'FR', year: null }];
-    // Focused on Bob, his France is a fill, not a pin, so Paris shows; in Everyone view it is a pin.
-    expect(render({ view: 'world', visits: bobFrance, who: 9 })).not.toContain('data-pin-row="country-FR"');
-    expect(shown(render({ view: 'world', visits: bobFrance, who: 9 }), 'Paris')).toBe(true);
+    // Focused on Bob, his France keeps its pin (owner 2026-12-30), so Paris yields to it in both views.
+    expect(render({ view: 'world', visits: bobFrance, who: 9 })).toContain('data-pin-row="country-FR"');
+    expect(shown(render({ view: 'world', visits: bobFrance, who: 9 }), 'Paris')).toBe(false);
     expect(shown(render({ view: 'world', visits: bobFrance }), 'Paris')).toBe(false);
     // A hollow (planned) pin is a drawn row too.
     const hollow = render({ view: 'world', facts: [planned('FR', 9)] });

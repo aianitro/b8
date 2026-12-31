@@ -304,10 +304,10 @@ describe('PL6-M6: fills', () => {
     expect(focus).toMatch(new RegExp(`<path data-outline="AQ" d="[^"]*" fill="${PIN_PALETTE[1].hex}"`));
     expect(render({ view: 'world' })).toMatch(/<path data-outline="AQ" d="[^"]*" fill="#e5e7eb"/);
   });
-  it('focus view draws no filled AQ pin (its fill marks it) but keeps the hollow planned pin', () => {
+  it('focus view keeps the filled AQ pin (owner 2026-12-30) and the hollow planned pin', () => {
     const focus = render({ view: 'world', visits: [visit(9, 'territory', 'AQ')], who: 9, facts: [fact(9, 'territory', 'AQ', 'visited')] });
-    expect(focus).not.toContain('data-pin-row="territory-AQ"');
-    expect(mapFill('world', THREE, [visit(9, 'territory', 'AQ')], 9, mapWorld.outlines).pinned).toEqual([]);
+    expect(focus).toContain('data-pin-row="territory-AQ"');
+    expect(mapFill('world', THREE, [visit(9, 'territory', 'AQ')], 9).pinned.map((v) => v.code)).toEqual(['AQ']);
     const planned = render({ view: 'world', who: 9, facts: [fact(9, 'territory', 'AQ', 'planned', 7, 'Jan 2099')] });
     expect(planned).toContain('data-pin-row="territory-AQ"');
     expect(planned).toContain('data-plan-pin="" data-member="9" data-kind="territory" data-code="AQ"');
@@ -395,7 +395,8 @@ const w1Normalise = (html: string) => html.replace(/<svg data-city-layer=""[^>]*
 /** T10: measured on the tree before PL6's generator change (EVIDENCE.md). */
 const T10: Record<string, string> = {
   'world null': '9f710f66cdd93616240487130e92bc99174bcf4d6704054e75ecbad316e2f513',
-  'world 9': '6d4da8037d96097326b70c43e85be4f143ec2254c63ef79e07a6513a8044f7c4',
+  // Re-pinned 2026-12-30: a focused map draws its member's country pins again (supersedes PL1j).
+  'world 9': '37635ba99d911181a545c9572511f13a339d653db1a3692d5e52416c00abd3b0',
 };
 
 describe('PL6-M10: the masked World render equals the T10 literals', () => {

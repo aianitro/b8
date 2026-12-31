@@ -147,6 +147,7 @@ the item that justified it.
 | RT2-retirement-drawdown | outside §5 ([ITEM.md](tasks/RT2-retirement-drawdown/ITEM.md)) | **G4** 2026-12-30 (G0 ✅ A0 G1 ✅ G2 ✅ A1 G3 ACCEPT_WITH_NITS A2 G4 ✅; nits N2–N4, N7 open) — Full tier; optional annual spend (today's dollars, configurable inflation) from the retirement age, chart to depletion or 100, "Lasts until age N" | RT1 (merged) | migration + contracts |
 | RT3-retirement-any-investment | outside §5 ([ITEM.md](tasks/RT3-retirement-any-investment/ITEM.md)) | **MERGED** 2026-12-30 `c5b153a` (G0 ✅ A0 G1 ✅ G2 ✅ A1 G3 ACCEPT_WITH_NITS A2 G4 ✅; N2 + H-RT3-a open) — Full tier; /retirement may link any non-liability investment account (brokerage, stock plan, …), supersedes RT1 A0-1 | RT1 (merged), RT2 (local) | contracts |
 | TR1r-trip-expenses-optional | outside §5 (owner 2026-12-30, tweak lane) | **MERGED** 2026-12-30 — /travel/[id] item with no budget, planned line or charge shows one Track expenses row instead of the money sections | none | UI only |
+| PL1v-focus-keeps-pins | outside §5 (owner 2026-12-30, tweak lane; supersedes PL1j) | **MERGED** 2026-12-30 — /travel map with a person filter keeps that member's country/state/territory pins, so small places (Maldives, French Polynesia) stay visible | none | UI only |
 
 Status: `QUEUED` → `SPEC` → `G0` → `G1` → `IMPL` → `G2` → `REVIEW` → `G3` → `G4` → `MERGED`,
 or `ESCALATED` when the cycle counter hits 3.

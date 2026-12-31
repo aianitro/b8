@@ -334,15 +334,13 @@ describe('PL5-M8: a pin-only territory is never invisible; an outlined one has n
       expect(html).toContain(`<span data-pin="" data-member="9" data-kind="territory" data-code="${code}"`);
     });
   }
-  it('Greenland (outlined) in focus view: filled outline, no filled pin', () => {
+  it('Greenland (outlined) in focus view: filled outline and its filled pin (owner 2026-12-30)', () => {
     const html = render({ view: 'world', visits: [visit(9, 'territory', 'GL')], who: 9, facts: [fact(9, 'territory', 'GL', 'visited')] });
-    expect(html).not.toContain('data-pin-row="territory-GL"');
+    expect(html).toContain('data-pin-row="territory-GL"');
     expect(html).toMatch(new RegExp(`<path data-outline="GL" d="[^"]*" fill="${PIN_PALETTE[1].hex}"`));
   });
-  it('mapFill without the outlines argument counts every territory as pin-only (never invisible)', () => {
-    const fill = mapFill('world', THREE, [visit(9, 'territory', 'GL')], 9);
-    expect(fill.pinned.map((v) => v.code)).toEqual(['GL']);
-    expect(mapFill('world', THREE, [visit(9, 'territory', 'GL')], 9, mapWorld.outlines).pinned).toEqual([]);
+  it('mapFill keeps the focused member\'s territory pin, outlined or not', () => {
+    expect(mapFill('world', THREE, [visit(9, 'territory', 'GL')], 9).pinned.map((v) => v.code)).toEqual(['GL']);
   });
 });
 
@@ -568,7 +566,8 @@ describe('PL5-M16: a World map with no territory visit differs from before PL5 o
   it('PL3-W1 strips exactly the territory outline elements and the territory count, and keeps its hashes from before PL5', () => {
     const src = read('lib/places/mapCitiesUi.test.ts');
     expect(src).toContain("'world null': '9f710f66cdd93616240487130e92bc99174bcf4d6704054e75ecbad316e2f513'");
-    expect(src).toContain("'world 9': '6d4da8037d96097326b70c43e85be4f143ec2254c63ef79e07a6513a8044f7c4'");
+    // Re-pinned 2026-12-30: the focused World render keeps its country pins again (supersedes PL1j).
+    expect(src).toContain("'world 9': '37635ba99d911181a545c9572511f13a339d653db1a3692d5e52416c00abd3b0'");
     expect(src).toContain(`'${[...OUTLINED].sort().slice(0, 4).join("', '")}'`);
   });
   it('the rendered outline elements are the countries with an outline plus exactly the territory outlines', () => {
