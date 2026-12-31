@@ -19,7 +19,7 @@
 // markers and domain, so an existing row's page is RT1's exactly. The page's own copy (the subtitle and the footnote) is
 // chosen by `drawdown` being null or not.
 
-import type { RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
+import type { RetirementAccountChoice, RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
 import { RETIREMENT_DEFAULTS, RETIREMENT_INFLATION_DEFAULT_BP, centsToDollarsText } from '@b8/contracts/retirement';
 import { projectRetirement, startingValue, type RetirementLasts, type RetirementMilestone } from './domain/retirementProjection';
 
@@ -91,9 +91,40 @@ export type RetirementView =
       /** Sentences shown above the chart: why there is no figure, how many accounts are not counted, both ages reached. */
       notices: string[];
       points: RetirementChartPoint[];
+      /** 401k vs other investments, as the 401k share of today's balance; null when only one kind has a balance. */
+      split: RetirementChartSplit | null;
       markers: RetirementChartMarker[];
       domain: [number, number];
     };
+
+/**
+ * The chart draws 401k accounts and every other investment account as two stacked bands (owner 2026-12-30). Every account
+ * grows at the one rate and a drawdown is taken in proportion, so each kind's share of the total never changes along the
+ * projection: a band is the point's value times its share, and no second projection is run.
+ */
+export interface RetirementChartSplit {
+  /** The 401k accounts' fraction of today's balance, strictly between 0 and 1. */
+  k401Share: number;
+}
+
+/** A 401k by its stored subtype ("401k", "401(k)"); anything else is "other investments". */
+export function isFourOhOneK(subtype: string | null): boolean {
+  return subtype !== null && /^401\s*\(?k\)?$/i.test(subtype.trim());
+}
+
+/** The split of today's balance, or null when the 401k side or the other side holds nothing (one band is the old chart). */
+export function retirementSplit(readings: readonly RetirementReading[], accounts: readonly RetirementAccountChoice[]): RetirementChartSplit | null {
+  const subtype = new Map(accounts.map((a) => [a.id, a.subtype]));
+  let k401 = 0;
+  let total = 0;
+  for (const r of readings) {
+    if (r.valueCents === null) continue;
+    total += r.valueCents;
+    if (isFourOhOneK(subtype.get(r.accountId) ?? null)) k401 += r.valueCents;
+  }
+  if (total <= 0 || k401 <= 0 || k401 >= total) return null;
+  return { k401Share: k401 / total };
+}
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const monthYear = (year: number, month: number) => `${MONTHS[month - 1]} ${year}`;
@@ -106,8 +137,10 @@ export function buildRetirementView(input: {
   settings: RetirementSettings | null;
   readings: readonly RetirementReading[];
   today: string;
+  /** The account choices, for the 401k / other split; omitted means one band. */
+  accounts?: readonly RetirementAccountChoice[];
 }): RetirementView {
-  const { settings, readings, today } = input;
+  const { settings, readings, today, accounts = [] } = input;
   if (settings === null) return { kind: 'empty' };
 
   const start = startingValue(readings);
@@ -196,6 +229,7 @@ export function buildRetirementView(input: {
     drawdown: spend === null ? null : { spendText: spendText(spend, settings.inflationBp, retirement) },
     notices,
     points,
+    split: retirementSplit(readings, accounts),
     markers,
     domain,
   };

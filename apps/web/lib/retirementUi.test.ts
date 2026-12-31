@@ -21,6 +21,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RetirementReading, RetirementSettings } from '@b8/contracts/retirement';
 import {
   buildRetirementView,
+  isFourOhOneK,
+  retirementSplit,
   formatCents,
   formatRate,
   milestoneText,
@@ -522,5 +524,42 @@ describe('RT3-U3 the withdrawal wording drops "401k" (GATES A0-1)', () => {
     for (const f of [CHART, FORM, PAGE, 'lib/retirementView.ts']) expect(read(f), f).not.toMatch(/401k\s+withdrawal/i);
     const html = renderToStaticMarkup(createElement(RetirementSettingsForm, { settings: null, accounts: [] }));
     expect(html).toContain('First withdrawal at age');
+  });
+});
+
+describe('RT-split — 401k and other investments drawn as two bands (owner 2026-12-30)', () => {
+  const acct = (id: string, subtype: string | null) => ({ id, name: id, type: 'investment', subtype });
+  const ACCOUNTS = [acct('zqrt1_a', '401k'), acct('zqrt1_b', 'brokerage'), acct('zqrt1_c', null)];
+
+  it('recognises a 401k by subtype only', () => {
+    for (const s of ['401k', '401K', '401(k)', ' 401 k ']) expect(isFourOhOneK(s), s).toBe(true);
+    for (const s of [null, 'brokerage', 'ira', '403b', 'stock plan']) expect(isFourOhOneK(s), String(s)).toBe(false);
+  });
+
+  it("splits today's balance by kind and skips accounts with no reading", () => {
+    const s = retirementSplit([reading('zqrt1_a', 300_000), reading('zqrt1_b', 500_000), reading('zqrt1_c', 200_000)], ACCOUNTS);
+    expect(s).toEqual({ k401Share: 0.3 });
+    expect(retirementSplit([reading('zqrt1_a', 100_000), reading('zqrt1_b', null), reading('zqrt1_c', 100_000)], ACCOUNTS)).toEqual({ k401Share: 0.5 });
+  });
+
+  it('is null when only one kind holds a balance, or no accounts are given', () => {
+    expect(retirementSplit([reading('zqrt1_a', 100_000)], ACCOUNTS)).toBeNull();
+    expect(retirementSplit([reading('zqrt1_a', 100_000), reading('zqrt1_b', 0)], ACCOUNTS)).toBeNull();
+    expect(retirementSplit([reading('zqrt1_b', 100_000)], ACCOUNTS)).toBeNull();
+    expect(retirementSplit([reading('zqrt1_a', 100_000), reading('zqrt1_b', 100_000)], [])).toBeNull();
+  });
+
+  it('the view carries the split and the page passes the accounts and the split to the chart', () => {
+    const v = projection(buildRetirementView({
+      settings: SETTINGS, readings: [reading('zqrt1_a', 100_000), reading('zqrt1_b', 300_000)], today: TODAY, accounts: ACCOUNTS,
+    }));
+    expect(v.split).toEqual({ k401Share: 0.25 });
+    expect(projection(buildRetirementView({ settings: SETTINGS, readings: [reading('zqrt1_a', 100_000)], today: TODAY })).split).toBeNull();
+    const page = strip(read(PAGE));
+    expect(page).toMatch(/accounts: data\.accounts/);
+    expect(page).toMatch(/split=\{view\.split\}/);
+    const chart = strip(read(CHART));
+    expect(chart).toMatch(/stackId="split"/);
+    expect(chart).toContain('Other investments');
   });
 });

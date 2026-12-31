@@ -30,7 +30,7 @@ import RetirementProjectionChart from '@/components/charts/RetirementProjectionC
 
 export default async function RetirementPage() {
   const [data, today] = await Promise.all([loadRetirement(), databaseToday()]);
-  const view = buildRetirementView({ settings: data.settings, readings: data.readings, today });
+  const view = buildRetirementView({ settings: data.settings, readings: data.readings, today, accounts: data.accounts });
 
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
@@ -79,7 +79,7 @@ export default async function RetirementPage() {
 
           {view.points.length > 0 ? (
             <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
-              <RetirementProjectionChart points={view.points} markers={view.markers} domain={view.domain} />
+              <RetirementProjectionChart points={view.points} split={view.split} markers={view.markers} domain={view.domain} />
             </section>
           ) : null}
 
