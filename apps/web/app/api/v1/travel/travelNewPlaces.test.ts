@@ -92,10 +92,10 @@ const rowOf = (html: string, id: number) => {
   const at = html.indexOf(`data-trip-id="${id}"`);
   return at < 0 ? '' : html.slice(at, html.indexOf('</li>', at));
 };
-/** A row's summary text, or null when it has none. */
-const summaryOf = (html: string, id: number): string | null => rowOf(html, id).match(/<p data-new-summary=""[^>]*>([^<]*)<\/p>/)?.[1] ?? null;
 /** Every mark as `identity | text`, in document order. */
 const marks = (html: string) => [...html.matchAll(/<span data-new-place="([^"]*)"[^>]*>([^<]*)<\/span>/g)].map((m) => `${m[1]} | ${m[2]}`);
+/** A list row's chips (owner 2027-01-01: chips replace the summary line), sorted so the place order does not matter. */
+const chipsOf = (html: string, id: number): string[] => marks(rowOf(html, id)).sort();
 
 /** An item named `ZQNP <name>` with its places, one city and members, seeded raw. */
 async function item(name: string, o: {
@@ -143,8 +143,12 @@ afterAll(async () => {
   vi.restoreAllMocks();
 });
 
-const NP_P1 = (): [number, string | null][] => [
-  [A, 'New: 1 country'], [B, 'New: 1 country, 1 state'], [C, null], [D, 'New: 3 countries, 1 state'], [E, 'New: 1 country'],
+const NP_P1 = (): [number, string[]][] => [
+  [A, ['country:NZ | New']],
+  [B, ['country:NZ | New for ZQNP Bob', 'state:WY | New']],
+  [C, []],
+  [D, ['country:IS | New for ZQNP Ann, ZQNP Bob', 'country:NZ | New for ZQNP Cy', 'state:VT | New state', 'territory:PF | New']],
+  [E, ['territory:PF | New']],
 ];
 
 describe('the seed', () => {
@@ -159,16 +163,15 @@ describe('the seed', () => {
 
 // ─── NP-P1 ───────────────────────────────────────────────────────────────────────────────────
 
-describe('NP-P1: the /travel summaries (All years, All tab)', () => {
+describe('NP-P1: the /travel row chips (All years, All tab)', () => {
   it('equal the hand-derived ones row by row', async () => {
     const html = await travel({ tab: 'all' });
     expect(rowIds(html).sort((a, b) => a - b)).toEqual([A, B, C, D, E].sort((a, b) => a - b));
-    for (const [id, want] of NP_P1()) expect(summaryOf(html, id), `item ${id}`).toBe(want);
+    for (const [id, want] of NP_P1()) expect(chipsOf(html, id), `item ${id}`).toEqual(want);
   });
-  it('names no member on a row and draws no mark on the list page', async () => {
+  it('draws no summary line, and nothing new on the undated row', async () => {
     const html = await travel({ tab: 'all' });
-    for (const [id] of NP_P1()) expect(summaryOf(html, id) ?? '', `item ${id}`).not.toMatch(/ZQNP|for /);
-    expect(html).not.toContain('data-new-place');
+    expect(html).not.toContain('data-new-summary');
     expect(textOf(rowOf(html, C))).not.toContain('New');
   });
   it('hands the Add control the slim history of all five items', async () => {
@@ -183,16 +186,16 @@ describe('NP-P1: the /travel summaries (All years, All tab)', () => {
 // ─── NP-P2 ───────────────────────────────────────────────────────────────────────────────────
 
 describe('NP-P2: the history is not the view', () => {
-  it('year=2087 lists only D, and D keeps its summary (A and B still count)', async () => {
+  it('year=2087 lists only D, and D keeps its chips (A and B still count)', async () => {
     const html = await travel({ year: '2087' });
     expect(rowIds(html)).toEqual([D]);
-    expect(summaryOf(html, D)).toBe('New: 3 countries, 1 state');
+    expect(chipsOf(html, D)).toEqual(new Map(NP_P1()).get(D));
   });
-  it("who=Bob lists B, D and E with the household's summaries", async () => {
+  it("who=Bob lists B, D and E with the household's chips", async () => {
     const html = await travel({ who: String(bob), tab: 'all' });
     expect(rowIds(html).sort((a, b) => a - b)).toEqual([B, D, E].sort((a, b) => a - b));
     const want = new Map(NP_P1());
-    for (const id of [B, D, E]) expect(summaryOf(html, id), `item ${id}`).toBe(want.get(id));
+    for (const id of [B, D, E]) expect(chipsOf(html, id), `item ${id}`).toEqual(want.get(id));
   });
   it('an item whose only place was cleared by a 2086 visit stays unmarked under year=2087 (the filter would drop that visit)', async () => {
     // A sixth item, seeded for this check alone and removed after it, so the shared seed above is unchanged: F is Upcoming
@@ -202,8 +205,8 @@ describe('NP-P2: the history is not the view', () => {
     try {
       const html = await travel({ year: '2087' });
       expect(rowIds(html).sort((a, b) => a - b)).toEqual([D, F].sort((a, b) => a - b));
-      expect(summaryOf(html, F)).toBeNull();
-      expect(summaryOf(html, D)).toBe('New: 3 countries, 1 state');
+      expect(chipsOf(html, F)).toEqual([]);
+      expect(chipsOf(html, D)).toEqual(new Map(NP_P1()).get(D));
     } finally {
       await q('DELETE FROM trips WHERE id = $1', [F]);
     }
@@ -211,7 +214,7 @@ describe('NP-P2: the history is not the view', () => {
   it('tab=past gives A, B and C the same strings', async () => {
     const html = await travel({ tab: 'past' });
     const want = new Map(NP_P1());
-    for (const id of [A, B, C]) expect(summaryOf(html, id), `item ${id}`).toBe(want.get(id));
+    for (const id of [A, B, C]) expect(chipsOf(html, id), `item ${id}`).toEqual(want.get(id));
   });
 });
 

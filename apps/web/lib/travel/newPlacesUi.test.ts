@@ -121,18 +121,26 @@ const keep = (html: string) => { rendered.push(html); return html; };
 
 // ─── NP-W1 ───────────────────────────────────────────────────────────────────────────────────
 
-describe('NP-W1: the list row summary', () => {
+describe('NP-W1: the list row chips (owner 2027-01-01, supersedes the summary line)', () => {
   const items = [
     SUMMARY(1, { memberIds: [1], places: [{ kind: 'country', code: 'NZ' }, { kind: 'territory', code: 'PF' }, { kind: 'state', code: 'WY' }] }),
     SUMMARY(2, { memberIds: [1], places: [{ kind: 'country', code: 'IS' }], tab: 'past', went: true, periodStart: '2080-01-01', start: '2080-01', end: '2080-01' }),
     SUMMARY(4, { memberIds: [1], periodStart: '2088-01-01', start: '2088-01', end: '2088-01', places: [{ kind: 'country', code: 'IS' }] }),
   ];
   const marked = firstTimePlaces(items);
-  it('draws exactly one data-new-summary with the words, on the row with new places', () => {
+  it('draws a New chip after each new place on the row, and no summary line', () => {
     const html = keep(list(items, marked));
     const row = rowOf(html, 1);
-    expect(row.split('data-new-summary').length - 1).toBe(1);
-    expect(row).toContain('<p data-new-summary="" class="mt-1 min-w-0 break-words text-xs font-medium text-emerald-700">New: 2 countries, 1 state</p>');
+    expect(marks(row)).toEqual(['country:NZ | New', 'territory:PF | New', 'state:WY | New']);
+    expect(html).not.toContain('data-new-summary');
+  });
+  it('names the member when the place is not new for everyone, and a city line names the category', () => {
+    const two = [
+      SUMMARY(5, { memberIds: [1], tab: 'past', went: true, periodStart: '2080-01-01', start: '2080-01', end: '2080-01', places: [{ kind: 'state', code: 'VT' }] }),
+      SUMMARY(6, { memberIds: [1, 2], places: [{ kind: 'country', code: 'NZ' }], cities: [{ name: 'Zqtown', parentKind: 'state', code: 'VT', source: 'unresolved', visitedOn: null, onList: true }] }),
+    ];
+    const row = rowOf(keep(list(two, firstTimePlaces(two))), 6);
+    expect(marks(row)).toEqual([`country:NZ | New`, `state:VT | New state for ${NAMES.get(2)}`]);
   });
   it('a row with nothing new has no summary and is byte-identical to the render with no marks at all', () => {
     const withMarks = keep(list(items, marked));

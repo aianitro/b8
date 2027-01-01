@@ -29,11 +29,12 @@
 // flex column with `gap` (not `space-y`, whose margins follow source order). The "Date unknown" group has no date and
 // never moves.
 //
-// FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R8). A row whose item holds a country, state or
-// park that is someone's first visit carries one small line, "New: 1 country, 2 states, 1 park" (`newPlaceSummary`: distinct
-// places, a territory counted as a country, no member named, no zero count). The page computes the marks over the WHOLE
-// household list, never the filtered rows drawn here, so a year or person filter never changes a row's line. A row with
-// nothing new, and every row when no marks are passed, renders exactly as before.
+// FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R8; owner 2027-01-01 supersedes the row's
+// "New: 1 country, 2 states" line). A place that is someone's first visit carries the same "New" chip as on the item page,
+// right after its name: placed by `markLines` (the catalog line, else the first city or typed place holding it, which then
+// names the category, "New state"), worded by `newMarkText` ("New for Ann" when not new for everyone), coloured by
+// `newPlaceChipStyle`. The page computes the marks over the WHOLE household list, never the filtered rows drawn here, so a
+// year or person filter never changes a row's chips. A group with no chip renders exactly as before.
 //
 // NO COVER THUMBNAIL (owner 2027-01-01, supersedes TR1ag D2 / TR1aj D2): the cover photo shows only as the hero on
 // /travel/[id]; list rows draw no image whatever `coverVersion` is.
@@ -48,7 +49,8 @@ import { cityFlag, comparePastItems, shortTownLabel, showsMoney, yearEmptySenten
 import type { TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
-import { newPlaceSummary, type NewPlaceMark } from '@/lib/travel/newPlaces';
+import { markLines, newMarkText, type NewPlaceLine, type NewPlaceMark } from '@/lib/travel/newPlaces';
+import { newPlaceChipStyle } from '@/lib/travel/newPlaceChip';
 import { stateShape } from '@/lib/places/stateShape';
 
 export interface ListMember {
@@ -73,12 +75,17 @@ export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly
  * A park reads "<name> NP" (owner 2026-12-31), as on the map tooltip. A city hidden from the list on its item page (TR1am)
  * is not named; a group left empty by that is dropped like any empty group.
  */
-export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): { kind: 'countries' | 'states' | 'cities' | 'parks'; items: string[]; codes?: string[] }[] {
+export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): { kind: 'countries' | 'states' | 'cities' | 'parks'; items: string[]; codes?: string[]; holds: NewPlaceLine[] }[] {
   const countries: string[] = [];
   const states: string[] = [];
   const stateCodes: string[] = [];
   const cities: string[] = [];
   const parks: string[] = [];
+  // What each item of a group holds, parallel to its `items`, for the first-time chips (`markLines`).
+  const countryHolds: NewPlaceLine[] = [];
+  const stateHolds: NewPlaceLine[] = [];
+  const cityHolds: NewPlaceLine[] = [];
+  const parkHolds: NewPlaceLine[] = [];
   for (const p of t.places) {
     const label = travelPlaceLabel(p);
     if (label === null) continue;
@@ -86,22 +93,24 @@ export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonl
     const text = flag === null ? label : `${flag} ${label}`;
     if ('name' in p && p.name !== undefined) {
       if (p.kind === 'state') { const town = shortTownLabel({ name: p.name, parentKind: 'state', code: p.code }); cities.push(flag === null ? town : `${flag} ${town}`); } else cities.push(text);
+      cityHolds.push({ type: 'place', place: { kind: p.kind, code: p.code, name: p.name } });
     }
-    else if (p.kind === 'state') { states.push(text); stateCodes.push(p.code); }
-    else if (p.kind === 'park') parks.push(`${text} NP`);
-    else countries.push(text);
+    else if (p.kind === 'state') { states.push(text); stateCodes.push(p.code); stateHolds.push({ type: 'place', place: { kind: p.kind, code: p.code } }); }
+    else if (p.kind === 'park') { parks.push(`${text} NP`); parkHolds.push({ type: 'place', place: { kind: p.kind, code: p.code } }); }
+    else { countries.push(text); countryHolds.push({ type: 'place', place: { kind: p.kind, code: p.code } }); }
   }
   // TR1am R5: a city the owner hid from the list (`onList === false`, exactly: an absent key is shown) is left out of this
   // text and nothing else. An older typed place above is never a city row, so it is never left out.
   for (const c of t.cities ?? []) {
     if (c.onList === false) continue;
     const f = cityFlag(c); const town = shortTownLabel(c); cities.push(f === null ? town : `${f} ${town}`);
+    cityHolds.push({ type: 'city', city: { parentKind: c.parentKind, code: c.code } });
   }
   const groups = [
-    { kind: 'countries' as const, items: countries },
-    { kind: 'states' as const, items: states, codes: stateCodes },
-    { kind: 'cities' as const, items: cities },
-    { kind: 'parks' as const, items: parks },
+    { kind: 'countries' as const, items: countries, holds: countryHolds },
+    { kind: 'states' as const, items: states, codes: stateCodes, holds: stateHolds },
+    { kind: 'cities' as const, items: cities, holds: cityHolds },
+    { kind: 'parks' as const, items: parks, holds: parkHolds },
   ];
   return groups.filter((g) => g.items.length > 0);
 }
@@ -134,8 +143,23 @@ function initialOf(name: string): string {
   return (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase();
 }
 
-function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number; newSummary?: string }) {
+/** The first-time chip after a place's name: the item page's `NewPlaceTag` markup, drawn here on the server. */
+function NewChip({ identity, text, memberIds, colors }: { identity: string; text: string; memberIds: readonly number[]; colors: ReadonlyMap<number, PinColor> }) {
+  return <span data-new-place={identity} style={newPlaceChipStyle(memberIds, colors)}
+    className="ml-1 min-w-0 break-words rounded-full px-1.5 text-[11px] font-medium leading-4 tracking-wide box-decoration-clone">{text}</span>;
+}
+
+function Row({ t, members, flipRank, marks = [] }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number; marks?: readonly NewPlaceMark[] }) {
   const places = placesGroups(t);
+  // The chips, per group and item: `markLines` over every line in the order drawn, folded back onto the groups.
+  const placed = marks.length === 0 ? [] : markLines(places.flatMap((g) => g.holds), marks);
+  const names = new Map([...members].map(([id, m]) => [id, m.displayName]));
+  const colors = new Map([...members].map(([id, m]) => [id, m.pinColor]));
+  let at = 0;
+  const chips = places.map((g) => g.items.map(() => {
+    const p = placed[at++] ?? null;
+    return p === null ? null : <NewChip identity={`${p.mark.kind}:${p.mark.code}`} text={newMarkText(p.mark, t.memberIds, names, { category: p.category })} memberIds={p.mark.memberIds} colors={colors} />;
+  }));
   const body = (
     <>
       <div className="flex min-w-0 items-start gap-3">
@@ -148,13 +172,13 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
             <Link href={`/travel/${t.id}`} data-item-link={t.id} className="min-w-0 break-words font-medium text-gray-900 hover:text-blue-600">{t.name}</Link>
             {places.length > 0 ? (
               <div data-item-places="" className="min-w-0 break-words mt-1 text-sm text-gray-600">
-                {places.map((g) => (
+                {places.map((g, gi) => (
                   <p key={g.kind} data-item-places-line="">
                     {g.kind === 'parks'
                       ? g.items.map((name, i) => (
                         <span key={i}>
                           {i > 0 ? ', ' : null}
-                          <span className="whitespace-nowrap"><svg data-park-tree="" aria-hidden="true" width={9} height={12} viewBox="0 0 24 33" className="mr-1 inline-block align-[-1px] text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>{name}</span>
+                          <span className="whitespace-nowrap"><svg data-park-tree="" aria-hidden="true" width={9} height={12} viewBox="0 0 24 33" className="mr-1 inline-block align-[-1px] text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>{name}</span>{chips[gi]?.[i]}
                         </span>
                       ))
                       : g.kind === 'states'
@@ -163,11 +187,13 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
                           return (
                             <span key={i}>
                               {i > 0 ? ', ' : null}
-                              <span className="whitespace-nowrap">{shape === null ? null : <svg data-state-shape="" aria-hidden="true" width={16} height={12} viewBox={shape.viewBox} className="mr-1 inline-block align-[-1px] text-slate-500"><path d={shape.d} fill="currentColor" /></svg>}{name}</span>
+                              <span className="whitespace-nowrap">{shape === null ? null : <svg data-state-shape="" aria-hidden="true" width={16} height={12} viewBox={shape.viewBox} className="mr-1 inline-block align-[-1px] text-slate-500"><path d={shape.d} fill="currentColor" /></svg>}{name}</span>{chips[gi]?.[i]}
                             </span>
                           );
                         })
-                        : g.items.join(', ')}
+                        : chips[gi]?.some((c) => c !== null)
+                          ? g.items.map((name, i) => <span key={i}>{i > 0 ? ', ' : null}{name}{chips[gi]?.[i]}</span>)
+                          : g.items.join(', ')}
                   </p>
                 ))}
               </div>
@@ -187,7 +213,6 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
           </span>
         ) : null}
       </div>
-      {newSummary !== '' ? <p data-new-summary="" className="mt-1 min-w-0 break-words text-xs font-medium text-emerald-700">{newSummary}</p> : null}
       {t.needsConfirm ? <TripItemAnswer id={t.id} /> : null}
       {showsMoney(t) ? <div data-item-money="" className="hidden group-data-[money=shown]/money:block"><TripMoneyBlock t={t} /></div> : null}
     </>
@@ -207,11 +232,11 @@ export default function TripItemsList({ groups, tab, members, year = null, newPl
   members: readonly ListMember[];
   /** The year the groups were filtered to, or `null` (and omitted) for All years. Only the empty sentence reads it. */
   year?: number | null;
-  /** TR1ae: each item's first-time places by id, computed over the whole household list; absent draws no summary. */
+  /** TR1ae: each item's first-time places by id, computed over the whole household list; absent draws no chip. */
   newPlaces?: ReadonlyMap<number, readonly NewPlaceMark[]>;
 }) {
   const byId = new Map(members.map((m) => [m.id, m]));
-  const summaryOf = (id: number) => newPlaceSummary(newPlaces?.get(id) ?? []);
+  const marksOf = (id: number) => newPlaces?.get(id) ?? [];
   const flips = flippedRanks(tab, groups.dated);
   if (groups.dated.length === 0 && groups.undated.length === 0) {
     if (year !== null) return <p className="text-sm text-gray-400">{yearEmptySentence(tab, year)}</p>;
@@ -221,14 +246,14 @@ export default function TripItemsList({ groups, tab, members, year = null, newPl
     <div data-items={tab}>
       {groups.dated.length > 0 ? (
         <ul className="flex flex-col gap-3">
-          {groups.dated.map((t) => <Row key={t.id} t={t} members={byId} flipRank={flips.get(t.id)} newSummary={summaryOf(t.id)} />)}
+          {groups.dated.map((t) => <Row key={t.id} t={t} members={byId} flipRank={flips.get(t.id)} marks={marksOf(t.id)} />)}
         </ul>
       ) : null}
       {groups.undated.length > 0 ? (
         <section data-undated="" aria-labelledby="undated-heading" className="mt-6">
           <h2 id="undated-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400">Date unknown</h2>
           <ul className="space-y-3">
-            {groups.undated.map((t) => <Row key={t.id} t={t} members={byId} newSummary={summaryOf(t.id)} />)}
+            {groups.undated.map((t) => <Row key={t.id} t={t} members={byId} marks={marksOf(t.id)} />)}
           </ul>
         </section>
       ) : null}

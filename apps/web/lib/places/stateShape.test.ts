@@ -22,6 +22,6 @@ describe('state icon shapes (TR1al)', () => {
   });
   it('tags the states line with its codes, in order', () => {
     const g = placesGroups({ places: [{ kind: 'state', code: 'CA' }, { kind: 'state', code: 'NV' }] } as never);
-    expect(g).toEqual([{ kind: 'states', items: ['California', 'Nevada'], codes: ['CA', 'NV'] }]);
+    expect(g.map(({ kind, items, codes }) => ({ kind, items, codes }))).toEqual([{ kind: 'states', items: ['California', 'Nevada'], codes: ['CA', 'NV'] }]);
   });
 });
