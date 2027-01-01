@@ -172,6 +172,6 @@ describe('places UI', () => {
     for (const d of ['app', 'components', 'lib']) scan(join(WEB, d));
     const importers = files.filter((f) => /from '[^']*\/map(World|Us)(Cities)?'/.test(read(f)));
     // TR1al: the state icon builder reads the US outlines too, on the server only (TripItemsList is a server component).
-    expect(importers).toEqual(['components/PlacesMap.tsx', 'lib/places/stateShape.ts']);
+    expect(importers).toEqual(['components/PlacesMap.tsx', 'lib/places/routeMap.ts', 'lib/places/stateShape.ts']);
   });
 });

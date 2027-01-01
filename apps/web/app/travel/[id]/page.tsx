@@ -32,6 +32,14 @@ export const dynamic = 'force-dynamic';
 // note or money). Each read failing is one fixed log line and a `null` history: the head then draws no mark and no badge and
 // says nothing about it, because an unknown history read as an empty one would call every place new.
 //
+// THE ROUTE (TR1as, plan/tasks/TR1as-trip-route-map/SPEC.md C1, C2, E1). After the head, before the fare block, the item's
+// places and cities in visit order on the bundled outline map (`TripRouteMap`), drawn only with two or more stops. The
+// detail carries no city coordinates, so the points of this item's resolved cities are one extra read of `trip_places`
+// (`loadTripRoutePoints`, no ledger table); the stops and the geometry are derived here on the server (`routeStops`,
+// `routeMap`), and an inline edit's refresh re-derives them. `undefined` is a failed read: one fixed log line and no Route at
+// all, never a route drawn from the catalog places while the towns are silently missing. An empty map is a read that found
+// no resolved city, which is a real answer.
+//
 // TEXT-BEARING for the gift surface check: charges and candidates carry ledger labels, read through `visibleTransactions`
 // for this viewer (`pageViewer`), so a charge masked from the viewer is neither listed nor counted. H26 of
 // `scripts/gifts-surface-check.mjs` proves it over real HTTP.
@@ -48,6 +56,10 @@ import { TripIdSchema } from '@b8/contracts/trips';
 import type { FareSettingsResponse, FareSummary } from '@b8/contracts/fares';
 import type { TripListResponse } from '@b8/contracts/trips';
 import { newPlaceHistory } from '@/lib/travel/newPlaces';
+import { loadTripRoutePoints } from '@/lib/travel/routePoints';
+import { routeStops, type RoutePoints } from '@/lib/travel/routeStops';
+import { routeMap } from '@/lib/places/routeMap';
+import TripRouteMap from '@/components/TripRouteMap';
 import TripItemHeader from '@/components/TripItemHeader';
 import FareWatchSummary from '@/components/FareWatchSummary';
 import TripFigures from '@/components/TripFigures';
@@ -76,7 +88,7 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
   ]);
   if (!trip || !near.ok) notFound();
   // `undefined` is a failed read (no fare block at all), `null` an item with no watch; the two are never confused.
-  const [members, fare, fareSettings, upcoming, past] = await Promise.all([
+  const [members, fare, fareSettings, upcoming, past, routePoints] = await Promise.all([
     loadTravelMemberNames().catch((err: unknown): TravelMemberName[] => { logFailure('travel members load failed', err); return []; }),
     trip.tab === 'upcoming'
       ? loadTripFareSummary(id).catch((err: unknown): FareSummary | null | undefined => { logFailure('trip fare load failed', err); return undefined; })
@@ -86,12 +98,16 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
       : Promise.resolve(undefined),
     listTrips(viewer, 'upcoming').catch((err: unknown): TripListResponse | null => { logFailure('travel history load failed', err); return null; }),
     listTrips(viewer, 'past').catch((err: unknown): TripListResponse | null => { logFailure('travel history load failed', err); return null; }),
+    loadTripRoutePoints(id).catch((err: unknown): RoutePoints | undefined => { logFailure('travel route load failed', err); return undefined; }),
   ]);
+  const stops = routePoints === undefined ? [] : routeStops(trip, routePoints);
+  const route = routePoints === undefined ? null : routeMap(stops);
   const history = upcoming === null || past === null ? null : newPlaceHistory([...upcoming.trips, ...past.trips]);
   const fareState = fare === undefined || fareSettings === undefined ? 'none' : tripFareBlock(trip, today, fare !== null);
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
       <TripItemHeader trip={trip} members={members} today={today} history={history} />
+      <TripRouteMap stops={stops} map={route} />
       {fare !== undefined && fareSettings !== undefined ? (
         <FareWatchSummary tripId={id} name={trip.name} state={fareState} summary={fare} settings={fareSettings} />
       ) : null}
