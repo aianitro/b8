@@ -57,7 +57,7 @@ export interface ListMember {
 
 /**
  * The item's places as up to four lines, each comma-joined and in this order: countries (territories count as countries,
- * TR1q), states, cities (PL4 cities, plus any older typed place "Name, Parent"), national parks. An empty line is left out,
+ * TR1q), states by their two-letter code ("CA, NV", owner 2026-12-31), cities (PL4 cities, plus any older typed place "Name, Parent"), national parks. An empty line is left out,
  * and so is an orphan (no label). A summary always carries `cities`; the key is optional so a caller holding places alone
  * still reads the same.
  */
@@ -72,7 +72,7 @@ export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly
     const flag = placeFlag(p);
     const text = flag === null ? label : `${flag} ${label}`;
     if ('name' in p && p.name !== undefined) cities.push(text);
-    else if (p.kind === 'state') states.push(text);
+    else if (p.kind === 'state') states.push(p.code);
     else if (p.kind === 'park') parks.push(text);
     else countries.push(text);
   }

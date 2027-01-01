@@ -20,13 +20,13 @@ describe('TR1ah: places on a list row as four lines', () => {
     });
     expect(lines).toHaveLength(4);
     expect(lines[0]).toBe(`${flag('US')} United States, ${flag('CW')} Curaçao`);
-    expect(lines[1]).toBe('California, Nevada');
+    expect(lines[1]).toBe('CA, NV');
     expect(lines[2]).toBe(`${flag('US')} Zqtown, California`);
     expect(lines[3]).toMatch(/^Yosemite/);
   });
 
   it('leaves empty lines out', () => {
-    expect(placesLines({ places: [{ kind: 'state', code: 'CA' }] })).toEqual(['California']);
+    expect(placesLines({ places: [{ kind: 'state', code: 'CA' }] })).toEqual(['CA']);
     expect(placesLines({ places: [], cities: [] })).toEqual([]);
   });
 });
