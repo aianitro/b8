@@ -136,11 +136,12 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
         </>
       )}
       <TravelMoneyScope>
-      <TripItemAddControl members={listMembers} today={today} moneyToggle={forYear !== null && forYear.some(showsMoney)}
+      <TripItemAddControl members={listMembers} today={today} moneyToggle={roll !== null || (forYear !== null && forYear.some(showsMoney))}
         sortToggle={listGroups !== null && listGroups.dated.length >= 2 ? { newestFirst: servedNewestFirst(listView.tab) } : null}>
         <TripsTabs tab={listView.tabs === null ? view.tab : listView.tab} tabs={listView.tabs} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />
       </TripItemAddControl>
-      {roll !== null ? <TripRollup r={roll} tab={view.tab} map={view.map} who={who} /> : null}
+      {/* The year's roll-up follows the same budgets icon as the rows (owner 2026-12-31): hidden until it is pressed. */}
+      {roll !== null ? <div data-rollup-money="" className="hidden group-data-[money=shown]/money:block"><TripRollup r={roll} tab={view.tab} map={view.map} who={who} /></div> : null}
       {forYear === null ? (
         <p data-list-error="" className="mb-4 text-red-500 text-sm">The list could not be loaded. Reload the page to try again.</p>
       ) : (
