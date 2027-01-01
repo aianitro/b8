@@ -59,6 +59,7 @@ import PlacesMembers from '@/components/PlacesMembers';
 import { PlacesMapSwitch } from '@/components/PlacesTabs';
 import { cookies } from 'next/headers';
 import { MAP_PREF_COOKIE, mapPref } from '@/lib/places/mapPref';
+import { SORT_PREF_COOKIE, YEAR_PREF_COOKIE, sortPref, yearPref } from '@/lib/travel/listPrefs';
 import TripsTabs from '@/components/TripsTabs';
 import TripRollup from '@/components/TripRollup';
 import TripItemsList, { servedNewestFirst } from '@/components/TripItemsList';
@@ -79,8 +80,16 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   const legacy = legacyMilesTarget(asked);
   if (legacy !== null) redirect(legacy);
   // The map last picked in this browser (owner 2026-12-31) stands in for an absent `map`; the URL's own value wins.
-  const remembered = asked.map === undefined ? mapPref((await cookies()).get(MAP_PREF_COOKIE)?.value) : undefined;
-  const params = remembered === undefined ? asked : { ...asked, map: remembered };
+  // So do the Year select's year and the date order (owner 2026-12-31, `lib/travel/listPrefs.ts`); a URL `year` wins.
+  const jar = await cookies();
+  const remembered = asked.map === undefined ? mapPref(jar.get(MAP_PREF_COOKIE)?.value) : undefined;
+  const rememberedYear = asked.year === undefined ? yearPref(jar.get(YEAR_PREF_COOKIE)?.value) : undefined;
+  const params = {
+    ...asked,
+    ...(remembered === undefined ? {} : { map: remembered }),
+    ...(typeof rememberedYear === 'string' ? { year: rememberedYear } : {}),
+  };
+  const rememberedOrder = sortPref(jar.get(SORT_PREF_COOKIE)?.value) ?? null;
   const [viewer, today] = await Promise.all([
     pageViewer('/travel'),
     db.query<{ d: string }>('SELECT CURRENT_DATE::text AS d').then((r) => r.rows[0].d),
@@ -135,7 +144,7 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
           <PlacesMembers members={members} map={view.map} who={who} tab={view.tab} year={view.year} />
         </>
       )}
-      <TravelMoneyScope>
+      <TravelMoneyScope newestFirst={servedNewestFirst(listView.tab)} initialOrder={rememberedOrder}>
       <TripItemAddControl members={listMembers} today={today} moneyToggle={roll !== null || (forYear !== null && forYear.some(showsMoney))}
         sortToggle={listGroups !== null && listGroups.dated.length >= 2 ? { newestFirst: servedNewestFirst(listView.tab) } : null}>
         <TripsTabs tab={listView.tabs === null ? view.tab : listView.tab} tabs={listView.tabs} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />

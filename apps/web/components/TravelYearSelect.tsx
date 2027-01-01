@@ -15,7 +15,11 @@
 // 16 px below `sm` (`text-base sm:text-sm`, the form-field rule, or iOS zooms on focus) and at least 44 px tall below
 // `sm` (`min-h-11`), as the tabs beside it are.
 
+// Owner 2026-12-31: the choice is also remembered in this browser (`lib/travel/listPrefs.ts`), written before the
+// navigation so a destination with no `year` (All years) is served as All years, not as an older remembered year.
+
 import { useRouter } from 'next/navigation';
+import { rememberYear } from '@/lib/travel/listPrefs';
 
 export interface TravelYearOption {
   /** The year, or `null` for "All years". */
@@ -30,7 +34,10 @@ export default function TravelYearSelect({ year, options }: { year: number | nul
     <select aria-label="Year" data-year-filter="" defaultValue={year === null ? '' : String(year)}
       onChange={(e) => {
         const href = e.currentTarget.selectedOptions[0]?.dataset.href;
-        if (href !== undefined && href.startsWith('/travel?')) router.push(href, { scroll: false });
+        if (href === undefined || !href.startsWith('/travel?')) return;
+        const picked = e.currentTarget.value;
+        rememberYear(picked === '' ? null : Number(picked));
+        router.push(href, { scroll: false });
       }}
       className="min-h-11 sm:min-h-8 shrink-0 rounded-lg border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10">
       {options.map((o) => (
