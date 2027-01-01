@@ -3249,3 +3249,49 @@ CREATE TABLE trip_covers (
 );
 
 ALTER SEQUENCE trip_cover_version_seq OWNED BY trip_covers.version;
+
+-- Flights of a travel item (TR1at, migration 1795900000000; its header has the argument). Two kinds in one table, told apart by
+-- segment_id alone (no kind column): TYPED (segment_id NULL) holds the flight's own date, airports and optional airline + number;
+-- LINKED (segment_id set) holds ONLY the attachment of a loyalty_segments leg and NULL in every other column, because the leg is
+-- the truth and is read live through a join (a copy would go stale when a later mail rewrites the leg). segment_id is UNIQUE, so a
+-- leg sits on at most one item table-wide, decided here and race-safe; it has no ON DELETE action, so deleting an item never
+-- deletes a leg and an attached leg cannot be deleted. trip_id cascades: deleting the item removes its typed flights and its
+-- attachments. id is one sequence for both kinds. NULL carrier/number = "no airline given", both or neither. The typed identity
+-- (DQ7) treats NULL as equal to NULL through COALESCE in the index (PostgreSQL 14 compatible; NULLS NOT DISTINCT needs 15). A date
+-- window around the item's period and the cap of 40 are the store's rules; nothing here reads the item or the clock. A flight is a
+-- date only. No member, money, confirmation code or derived value is stored. Readers select flight_date::text.
+CREATE TABLE trip_flights (
+  id            SERIAL PRIMARY KEY,
+  trip_id       INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  segment_id    INTEGER
+                  CONSTRAINT trip_flights_segment_id_key UNIQUE
+                  REFERENCES loyalty_segments(id),
+  flight_date   DATE,
+  origin        TEXT
+                  CONSTRAINT trip_flights_origin_shape CHECK (origin ~ '^[A-Z]{3}$'),
+  destination   TEXT
+                  CONSTRAINT trip_flights_destination_shape CHECK (destination ~ '^[A-Z]{3}$'),
+  carrier       TEXT
+                  CONSTRAINT trip_flights_carrier_shape CHECK (carrier ~ '^[A-Z0-9]{2}$'),
+  flight_number TEXT
+                  CONSTRAINT trip_flights_flight_number_shape CHECK (flight_number ~ '^[0-9]{1,4}[A-Z]?$'),
+  CONSTRAINT trip_flights_flight_date_range
+    CHECK (flight_date BETWEEN DATE '1900-01-01' AND DATE '2100-12-31'),
+  CONSTRAINT trip_flights_airports_differ CHECK (origin <> destination),
+  CONSTRAINT trip_flights_carrier_number_pair CHECK ((carrier IS NULL) = (flight_number IS NULL)),
+  -- The only statement of the two kinds; every term is IS NULL / IS NOT NULL, so it is never NULL.
+  CONSTRAINT trip_flights_kind_shape CHECK (
+    (segment_id IS NOT NULL
+       AND flight_date IS NULL AND origin IS NULL AND destination IS NULL AND carrier IS NULL AND flight_number IS NULL)
+    OR
+    (segment_id IS NULL
+       AND flight_date IS NOT NULL AND origin IS NOT NULL AND destination IS NOT NULL))
+);
+
+CREATE INDEX trip_flights_trip_idx ON trip_flights (trip_id, id);
+
+-- One typed flight once per (item, date, from, to, carrier, number), NULL = NULL. Expression index: a duplicate is SQLSTATE 23505
+-- and ON CONFLICT cannot name it as a constraint.
+CREATE UNIQUE INDEX trip_flights_typed_identity_key
+  ON trip_flights (trip_id, flight_date, origin, destination, (COALESCE(carrier, '')), (COALESCE(flight_number, '')))
+  WHERE segment_id IS NULL;

@@ -40,6 +40,15 @@ export const dynamic = 'force-dynamic';
 // all, never a route drawn from the catalog places while the towns are silently missing. An empty map is a read that found
 // no resolved city, which is a real answer.
 //
+// FLIGHTS (TR1at, plan/tasks/TR1at-trip-flights/SPEC.md DQ15, DQ17, S4 as amended). Between the head and the Route, the
+// item's flights (`TripFlights`): typed ones and attached Nights & Miles legs, read by `listFlights` only after `tripDetail`
+// returned the item, so a flight is visible exactly when its item is. Their airports also become Route stops: each code is
+// looked up in the server-only airport table here (`routeFlightsOf` with `airportByCode`) and the resolved points join the
+// stops. A failed flights read is one fixed log line and `undefined`, and then NEITHER the Flights section NOR the Route is
+// drawn (a Route without the flights would be a partial one drawn as if whole); an empty list is a real answer. The TR1as
+// lines that derive the Route are kept as they were: `routePoints` is `undefined` when either read failed, and the page's
+// local `routeStops` passes this item's resolved flights to the shared derivation.
+//
 // TEXT-BEARING for the gift surface check: charges and candidates carry ledger labels, read through `visibleTransactions`
 // for this viewer (`pageViewer`), so a charge masked from the viewer is neither listed nor counted. H26 of
 // `scripts/gifts-surface-check.mjs` proves it over real HTTP.
@@ -57,9 +66,14 @@ import type { FareSettingsResponse, FareSummary } from '@b8/contracts/fares';
 import type { TripListResponse } from '@b8/contracts/trips';
 import { newPlaceHistory } from '@/lib/travel/newPlaces';
 import { loadTripRoutePoints } from '@/lib/travel/routePoints';
-import { routeStops, type RoutePoints } from '@/lib/travel/routeStops';
+import { routeFlightsOf, routeStops as deriveRouteStops, type RoutePoints } from '@/lib/travel/routeStops';
 import { routeMap } from '@/lib/places/routeMap';
+import { airportByCode } from '@/lib/travel/airportLookup';
+import { listFlights } from '@/lib/tripFlightsStore';
+import type { TripFlight } from '@b8/contracts/tripFlights';
 import TripRouteMap from '@/components/TripRouteMap';
+import TripFlights from '@/components/TripFlights';
+import { flightPeriodOf } from '@/lib/travel/flightEdit';
 import TripItemHeader from '@/components/TripItemHeader';
 import FareWatchSummary from '@/components/FareWatchSummary';
 import TripFigures from '@/components/TripFigures';
@@ -88,7 +102,7 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
   ]);
   if (!trip || !near.ok) notFound();
   // `undefined` is a failed read (no fare block at all), `null` an item with no watch; the two are never confused.
-  const [members, fare, fareSettings, upcoming, past, routePoints] = await Promise.all([
+  const [members, fare, fareSettings, upcoming, past, cityPoints, flights] = await Promise.all([
     loadTravelMemberNames().catch((err: unknown): TravelMemberName[] => { logFailure('travel members load failed', err); return []; }),
     trip.tab === 'upcoming'
       ? loadTripFareSummary(id).catch((err: unknown): FareSummary | null | undefined => { logFailure('trip fare load failed', err); return undefined; })
@@ -99,7 +113,12 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
     listTrips(viewer, 'upcoming').catch((err: unknown): TripListResponse | null => { logFailure('travel history load failed', err); return null; }),
     listTrips(viewer, 'past').catch((err: unknown): TripListResponse | null => { logFailure('travel history load failed', err); return null; }),
     loadTripRoutePoints(id).catch((err: unknown): RoutePoints | undefined => { logFailure('travel route load failed', err); return undefined; }),
+    listFlights(id).catch((err: unknown): TripFlight[] | undefined => { logFailure('travel flights load failed', err); return undefined; }),
   ]);
+  // TR1at DQ17: no Route when either read failed; the flights' airports resolved on the server, an unknown code to null.
+  const routePoints = flights === undefined ? undefined : cityPoints;
+  const routeFlights = flights === undefined ? [] : routeFlightsOf(flights, airportByCode);
+  const routeStops = (t: typeof trip, p: RoutePoints) => deriveRouteStops(t, p, routeFlights);
   const stops = routePoints === undefined ? [] : routeStops(trip, routePoints);
   const route = routePoints === undefined ? null : routeMap(stops);
   const history = upcoming === null || past === null ? null : newPlaceHistory([...upcoming.trips, ...past.trips]);
@@ -107,6 +126,7 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
       <TripItemHeader trip={trip} members={members} today={today} history={history} />
+      <TripFlights tripId={id} flights={flights} period={flightPeriodOf(trip)} />
       <TripRouteMap stops={stops} map={route} />
       {fare !== undefined && fareSettings !== undefined ? (
         <FareWatchSummary tripId={id} name={trip.name} state={fareState} summary={fare} settings={fareSettings} />

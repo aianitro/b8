@@ -17,6 +17,12 @@
 //
 // ONE NEUTRAL COLOUR. The route is slate-700 over the map's neutral land fill: no member colours, no visited shading. The
 // section's own text follows the trip page's grays.
+//
+// FLIGHTS (TR1at, plan/tasks/TR1at-trip-flights/SPEC.md D5, D7, S7 as amended). A flight arc is the same path with
+// `data-route-flight` and the model's dash; its mark is a plane (`data-route-plane`, with `data-heading`) in its own group
+// after the arcs, never a chevron, so `[data-route-arc]` counts n - 1 = `[data-route-dir]` + `[data-route-plane]`. An airport
+// stop's legend row is `CODE · City` with its country's flag, already prepared by `routeStops`. With no flight the model has
+// no `flights`, no arc gains an attribute and no plane group is drawn: the markup is byte for byte TR1as's.
 
 import { PLACE_MAP_LAND_FILL } from '@b8/contracts/places';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
@@ -37,9 +43,19 @@ export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop
           {map.land.map((l, i) => <path key={i} d={l.d} />)}
         </g>
         <g fill="none" stroke={ROUTE_HEX} strokeOpacity={0.8} strokeWidth={map.strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-          {map.arcs.map((d, i) => <path key={`a${i}`} data-route-arc="" d={d} />)}
+          {map.arcs.map((d, i) => {
+            const flight = map.flights?.find((f) => f.arc === i);
+            return flight === undefined
+              ? <path key={`a${i}`} data-route-arc="" d={d} />
+              : <path key={`a${i}`} data-route-arc="" data-route-flight="" d={d} strokeDasharray={flight.dash} />;
+          })}
           {map.chevrons.map((d, i) => <path key={`c${i}`} data-route-dir="" d={d} />)}
         </g>
+        {map.flights !== undefined ? (
+          <g aria-hidden="true" fill={ROUTE_HEX} stroke="#ffffff" strokeWidth={1}>
+            {map.flights.map((f) => <path key={`p${f.arc}`} data-route-plane="" data-heading={f.plane.heading} transform={f.plane.transform} d={f.plane.d} />)}
+          </g>
+        ) : null}
         <g aria-hidden="true">
           {map.dots.map((d) => (
             <g key={d.text} data-route-dot="" data-stops={d.stops ?? undefined}>

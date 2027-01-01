@@ -265,3 +265,4 @@ registered as `subagent_type`s, so a dispatch by role name fails outright. P0.5-
 produced by dispatching a general-purpose agent instructed to read and adopt `spec-writer.md`,
 which preserves the role's mandate but not its `tools:` restriction — the spec-writer is defined
 read-only (Read/Grep/Glob) and ran with a full tool grant. Same root cause as H2.
+| TR1at-trip-flights | outside §5 ([ITEM.md](tasks/TR1at-trip-flights/ITEM.md)) | **G4** 2027-01-01 (G0 ✅ G1 ✅ G2 ✅ G3 ACCEPT_WITH_NITS A1 G4 ✅) — Full tier; flights on a travel item (typed or linked Nights & Miles legs), bundled airport points, airports as Route stops with dashed flight arcs | TR1as (merged) | `1795900000000_trip_flights` |

@@ -85,6 +85,9 @@ export * from './travel';
 // PL4. Cities on a travel item: request and response shapes plus the pure list-key, identity, order and label functions, like
 // travel: not in CONTRACT_SCHEMAS.
 export * from './travelCities';
+// TR1at. Flights on a travel item: per-route request/response surface plus the window rule and the flight order, like
+// travelCities: not in CONTRACT_SCHEMAS.
+export * from './tripFlights';
 
 /**
  * Every non-envelope export of shared/types.ts, keyed by the exact name that file exports.

@@ -24,11 +24,32 @@
 // TWO STOPS IN A ROW AT ONE POINT ARE ONE (S5): the latitude and longitude are compared after rounding a copy to 4 decimals,
 // the first stop's label and date are kept, and the numbers are assigned after the collapse. A later return to an earlier
 // point is a stop of its own, drawn on the same dot (`routeDots`).
+//
+// FLIGHTS (TR1at, plan/tasks/TR1at-trip-flights/SPEC.md S1 to S7 as amended, DQ9 to DQ13). An item's flights add their
+// airports as stops. The airports arrive RESOLVED (`RouteFlight`: the page looks each code up in the server-only airport
+// table and hands in its point, name, city and country, or null for a code the table does not hold), so this file imports
+// no airport data and stays a pure function of what it is given. With no flight the derivation is exactly TR1as's, line for
+// line, so a flightless item's stops are what they always were.
+// - A flight is ONE event of two consecutive stops, origin then destination, keyed (date, id); the dated places and cities
+//   are events keyed by their own date in the Places box's order. The two streams are merged by date, a flight BEFORE a
+//   place on the same day (DQ9: a place's date is the day it was reached, so the outbound flight precedes it), flights on
+//   one day by id. The undated places and cities follow every dated event. A flight's two stops are never split by a place.
+// - An airport neither suppresses nor is suppressed by a place (DQ10 and the S2/S3 amendment): CDG beside a France place is
+//   its own stop, and an airport one kilometre from a city is a stop of its own; only the S5 collapse (the same point to 4
+//   decimals, adjacent) merges stops, of any kinds.
+// - A code the table does not hold has no point and contributes no stop (DQ12). A flight with one known endpoint gives that
+//   one ordinary airport stop and carries no flight role, so its arcs are drawn as place arcs; with neither it gives nothing.
+// - Each stop of a flight carries its role: `flightOut` on the origin, `flightIn` on the destination. A collapsed stop keeps
+//   `flightIn` of the FIRST stop merged into it and `flightOut` of the LAST, so A to B then B to C leaves B with both and
+//   both arcs stay flight arcs (routeMap D2 reads the roles; an arc is a flight arc only where they meet).
+// - The legend calls an airport `CODE · City` (the name when the table has no city) with its country's flag and the
+//   flight's date; the svg's accessible name reads the bare code, since its commas separate stops.
 
 import { placeLookup, type PlaceKind } from '@b8/contracts/places';
 import { cityIdentity, type CityParentKind, type TripCity } from '@b8/contracts/travelCities';
 import { tripPlaceDateLabel, type TripDetail, type TripItemPlace } from '@b8/contracts/trips';
-import { placeFlag } from '@/lib/places/flag';
+import { compareTripFlights } from '@b8/contracts/tripFlights';
+import { countryFlag, placeFlag } from '@/lib/places/flag';
 import { cityFlag, itemPlaceLines, shortTownLabel } from './travelPage';
 
 /** A resolved city's point, as `loadTripRoutePoints` reads it. */
@@ -43,12 +64,31 @@ export type RoutePoints = ReadonlyMap<string, RoutePoint>;
 /** What the legend draws in a stop's icon slot: a flag, the park tree, or nothing (a US state). */
 export type RouteIcon = { type: 'flag'; flag: string } | { type: 'tree' } | { type: 'none' };
 
+/** An airport as the page resolves it from the server-only table (TR1at): the shape `airportByCode` answers. */
+export interface RouteAirport {
+  code: string;
+  name: string;
+  city: string | null;
+  /** ISO 3166-1 alpha-2; `US` makes the stop US-kind for the frame rule (F1 as amended). */
+  country: string;
+  lat: number;
+  lon: number;
+}
+
+/** One flight for the Route (TR1at): its one-order key and its two airports, each resolved or null (not in the table). */
+export interface RouteFlight {
+  id: number;
+  date: string;
+  origin: RouteAirport | null;
+  destination: RouteAirport | null;
+}
+
 export interface RouteStop {
   /** 1 to n, in route order, assigned after the collapse. */
   n: number;
-  /** The catalog kind, or 'city'. */
-  kind: PlaceKind | 'city';
-  /** The place's catalog code, or the city's parent code. */
+  /** The catalog kind, 'city', or 'airport' (TR1at). */
+  kind: PlaceKind | 'city' | 'airport';
+  /** The place's catalog code, the city's parent code, or the airport's IATA code. */
   code: string;
   /** A city's parent kind; null for a catalog place. */
   parentKind: CityParentKind | null;
@@ -66,8 +106,15 @@ export interface RouteStop {
   dateLabel: string | null;
   lat: number;
   lon: number;
-  /** Whether the stop is US-kind for the frame rule (routeMap F1): a state, a park, a city in a state, or the country US. */
+  /**
+   * Whether the stop is US-kind for the frame rule (routeMap F1): a state, a park, a city in a state, the country US, or
+   * (TR1at) an airport whose ISO country is `US` (a Puerto Rico or Guam airport is not, so it forces the World frame).
+   */
   usKind: boolean;
+  /** TR1at: the id of the flight whose DESTINATION this stop is; absent on every stop that is not. */
+  flightIn?: number;
+  /** TR1at: the id of the flight whose ORIGIN this stop is; absent on every stop that is not. */
+  flightOut?: number;
 }
 
 /** One dot of the map: a distinct point and every stop number drawn on it, ascending. */
@@ -133,11 +180,51 @@ function cityCandidate(c: TripCity, points: RoutePoints): Candidate | null {
   };
 }
 
+/** TR1at: one endpoint of a flight as a stop (S1 (c)), or null when its code has no point in the table (DQ12). */
+function airportCandidate(a: RouteAirport | null, date: string): Candidate | null {
+  if (a === null || !validPoint(a.lat, a.lon)) return null;
+  const flag = countryFlag(a.country);
+  return {
+    kind: 'airport',
+    code: a.code,
+    parentKind: null,
+    label: `${a.code} · ${a.city ?? a.name}`,
+    short: a.code,
+    icon: flag === null ? { type: 'none' } : { type: 'flag', flag },
+    ...dateOf(date),
+    lat: a.lat,
+    lon: a.lon,
+    usKind: a.country === 'US',
+  };
+}
+
 /**
- * The item's route stops (S1 to S5), numbered 1..n. Fewer than two means no Route is drawn (`routeShown`). The input is not
- * mutated, and the same input always gives the same output.
+ * TR1at: a flight's stops, origin then destination. Both known: each carries its role. One known: that one, with no role,
+ * so no arc next to it is a flight arc. Neither: nothing.
  */
-export function routeStops(trip: Pick<TripDetail, 'places' | 'cities'>, points: RoutePoints): RouteStop[] {
+function flightCandidates(f: RouteFlight): Candidate[] {
+  const from = airportCandidate(f.origin, f.date);
+  const to = airportCandidate(f.destination, f.date);
+  if (from !== null && to !== null) return [{ ...from, flightOut: f.id }, { ...to, flightIn: f.id }];
+  return from !== null ? [from] : to !== null ? [to] : [];
+}
+
+/**
+ * TR1at: resolves a flight list (as the store answers it) for the Route with the given airport lookup; the page passes the
+ * server-only `airportByCode`, a test a fabricated table. An unknown code becomes null, never a point.
+ */
+export function routeFlightsOf(
+  flights: readonly { id: number; date: string; origin: string; destination: string }[],
+  lookup: (code: string) => RouteAirport | null,
+): RouteFlight[] {
+  return flights.map((f) => ({ id: f.id, date: f.date, origin: lookup(f.origin), destination: lookup(f.destination) }));
+}
+
+/**
+ * The item's route stops (S1 to S5, amended by TR1at for flights), numbered 1..n. Fewer than two means no Route is drawn
+ * (`routeShown`). The input is not mutated, and the same input always gives the same output.
+ */
+export function routeStops(trip: Pick<TripDetail, 'places' | 'cities'>, points: RoutePoints, flights: readonly RouteFlight[] = []): RouteStop[] {
   const byLine = new Map<object, Candidate>();
   // The places a resolved city lies inside, as `kind:code` (S3).
   const inside = new Set<string>();
@@ -154,17 +241,48 @@ export function routeStops(trip: Pick<TripDetail, 'places' | 'cities'>, points: 
     if (p.kind !== 'park' && inside.has(`${p.kind}:${p.code}`)) continue;
     byLine.set(p, cand);
   }
-  const stops: RouteStop[] = [];
-  let lastKey: string | null = null;
+  const placed: Candidate[] = [];
   for (const line of itemPlaceLines(trip)) {
     const cand = byLine.get(line.type === 'place' ? line.place : line.city);
-    if (cand === undefined) continue;
+    if (cand !== undefined) placed.push(cand);
+  }
+  // With no flight the order is the Places box's, exactly as before TR1at.
+  const ordered = flights.length === 0 ? placed : mergeFlights(placed, flights);
+  const stops: RouteStop[] = [];
+  let lastKey: string | null = null;
+  for (const cand of ordered) {
     const key = pointKey(cand.lat, cand.lon);
-    if (key === lastKey) continue;
+    if (key === lastKey) {
+      // S5 across kinds (TR1at): the first stop's label and date stay; `flightOut` becomes the merged stop's own, or none.
+      const last = stops[stops.length - 1];
+      if (cand.flightOut !== undefined) last.flightOut = cand.flightOut;
+      else delete last.flightOut;
+      continue;
+    }
     lastKey = key;
     stops.push({ n: stops.length + 1, ...cand });
   }
   return stops;
+}
+
+/**
+ * TR1at S4 as amended: the place candidates (already in the Places box's order, dated first by their own date) merged with
+ * the flights by date, a flight first on an equal date (DQ9), flights among themselves by (date, id); then the undated
+ * places. A flight's two stops enter together, so no place can fall between them.
+ */
+function mergeFlights(placed: readonly Candidate[], flights: readonly RouteFlight[]): Candidate[] {
+  const dated = placed.filter((c) => c.visitedOn !== null);
+  const undated = placed.filter((c) => c.visitedOn === null);
+  const sorted = [...flights].sort(compareTripFlights);
+  const out: Candidate[] = [];
+  let p = 0;
+  for (const f of sorted) {
+    while (p < dated.length && (dated[p].visitedOn as string) < f.date) out.push(dated[p++]);
+    out.push(...flightCandidates(f));
+  }
+  while (p < dated.length) out.push(dated[p++]);
+  out.push(...undated);
+  return out;
 }
 
 /** Whether the Route section is drawn (S6): two or more stops after the collapse. */

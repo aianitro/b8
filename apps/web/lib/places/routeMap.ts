@@ -30,6 +30,16 @@
 //
 // ROUNDED ONCE (D4). Projection, crop and arc arithmetic run on unrounded numbers; a number is rounded to 2 decimals only
 // when it is written as text (`num`). The outline text is the generator's, already in hundredths.
+//
+// FLIGHT ARCS (TR1at, plan/tasks/TR1at-trip-flights/SPEC.md D2, D3, D5, D7 as amended). The stops may carry flight roles
+// (`routeStops`); the arc between stop i and i + 1 is a FLIGHT arc exactly when stop i's `flightOut` is set and equals stop
+// i + 1's `flightIn`, and every other arc (place to airport, airport to place, two different flights' airports, either side
+// of an airport whose partner had no point) is a PLACE arc, drawn as before. A flight arc keeps the same quadratic (no great
+// circle, no real path) but is dashed `6u 5u` and carries, instead of the chevron, one small plane at the same curve
+// midpoint, about 14u wide, nose along the chord; a westward chord (|heading| > 90 degrees) mirrors the plane about its own
+// long axis so it never flies upside-down. The model states the heading (degrees, rounded once to 2 decimals) and the flip.
+// With no flight arc the model has no `flights` key at all and every other field is what it was, so a flightless section is
+// byte for byte what TR1as drew (TRF-M1). This module reads no airport data: the stops arrive with their points.
 
 import { mapUs } from './mapUs';
 import { mapWorld } from './mapWorld';
@@ -62,6 +72,29 @@ export interface RouteDotMark {
   stops: string | null;
 }
 
+/** TR1at: the plane of one flight arc, as the component draws it (a fixed glyph placed by one transform). */
+export interface RoutePlaneMark {
+  /** The curve midpoint, rounded once. */
+  x: string;
+  y: string;
+  /** The chord's direction in degrees, screen axes (0 = east, 90 = south), rounded once to 2 decimals. */
+  heading: string;
+  /** Whether the glyph is mirrored about its long axis (a westward chord), so it is never upside-down. */
+  flip: boolean;
+  /** `translate(x y) rotate(heading) scale(u ±u)`: every number in it rounded once. */
+  transform: string;
+  /** The glyph's path in its own 14-unit frame (`ROUTE_PLANE_PATH`). */
+  d: string;
+}
+
+/** TR1at: one flight arc: which arc (index into `arcs`), its dash pattern and its plane. */
+export interface RouteFlightMark {
+  arc: number;
+  /** `stroke-dasharray`: `6u 5u`, each number rounded once. */
+  dash: string;
+  plane: RoutePlaneMark;
+}
+
 export interface RouteMapModel {
   frame: 'world' | 'us';
   viewBox: string;
@@ -70,7 +103,10 @@ export interface RouteMapModel {
   /** The outline rings in view, one entry per outline that has any: the key (`otherLand` for the world's unkeyed land). */
   land: { key: string; d: string }[];
   arcs: string[];
+  /** One per PLACE arc, in arc order (with no flight, one per arc). */
   chevrons: string[];
+  /** TR1at: the flight arcs, in arc order; the key is absent when there is none, so a flightless model is TR1as's. */
+  flights?: RouteFlightMark[];
   dots: RouteDotMark[];
   /** The route's stroke width in viewBox units (2u). */
   strokeWidth: string;
@@ -350,6 +386,33 @@ export function chevronPoints(p0: Pt, c: Pt, p1: Pt, u: number): { tip: Pt; a: P
 const pt = (p: Pt) => `${num(p[0])} ${num(p[1])}`;
 
 /**
+ * TR1at: the plane glyph, nose toward +x, centred on its own origin, 14 units from tail (-7) to nose (7) and 12 across the
+ * wings, drawn at `scale(u)`. Whole and half numbers only, so the path text itself carries no rounding; written with relative
+ * steps because every flight repeats it and F5 counts its bytes.
+ */
+export const ROUTE_PLANE_PATH = 'M7 0l-4-1-4-5h-1.5l2 5h-4l-1.5-1.5h-1l1 2.5-1 2.5h1l1.5-1.5h4l-2 5h1.5l4-5z';
+
+/**
+ * TR1at D3: the plane of a flight arc: at the curve midpoint (the chevron's `mid`), turned to the chord's heading, mirrored
+ * for a westward chord. The heading is decided on the unrounded angle and written once.
+ */
+export function planeMark(p0: Pt, c: Pt, p1: Pt, u: number): RoutePlaneMark {
+  const { mid } = chevronPoints(p0, c, p1, u);
+  const deg = (Math.atan2(p1[1] - p0[1], p1[0] - p0[0]) * 180) / Math.PI;
+  const flip = Math.abs(deg) > 90;
+  const x = num(mid[0]);
+  const y = num(mid[1]);
+  const heading = num(deg);
+  const s = num(u);
+  return { x, y, heading, flip, transform: `translate(${x} ${y}) rotate(${heading}) scale(${s} ${flip ? num(-u) : s})`, d: ROUTE_PLANE_PATH };
+}
+
+/** TR1at D2: whether the arc from `a` to `b` is one flight: `a` is that flight's origin and `b` its destination. */
+export function isFlightArc(a: Pick<RouteStop, 'flightOut'>, b: Pick<RouteStop, 'flightIn'>): boolean {
+  return a.flightOut !== undefined && a.flightOut === b.flightIn;
+}
+
+/**
  * The Route map of a set of numbered stops, or null when fewer than two (the section is not drawn). Deterministic: the same
  * stops give the same model, byte for byte.
  */
@@ -373,11 +436,17 @@ export function routeMap(stops: readonly RouteStop[]): RouteMapModel | null {
 
   const arcs: string[] = [];
   const chevrons: string[] = [];
+  const flights: RouteFlightMark[] = [];
   for (let i = 0; i + 1 < points.length; i++) {
     const p0 = points[i];
     const p1 = points[i + 1];
     const c = arcControl(p0, p1);
     arcs.push(`M${pt(p0)}Q${pt(c)} ${pt(p1)}`);
+    // TR1at D3: a flight arc has its plane instead of the chevron; a place arc keeps its chevron.
+    if (isFlightArc(stops[i], stops[i + 1])) {
+      flights.push({ arc: i, dash: `${num(6 * u)} ${num(5 * u)}`, plane: planeMark(p0, c, p1, u) });
+      continue;
+    }
     const { tip, a, b } = chevronPoints(p0, c, p1, u);
     chevrons.push(`M${pt(a)}L${pt(tip)}L${pt(b)}`);
   }
@@ -397,6 +466,8 @@ export function routeMap(stops: readonly RouteStop[]): RouteMapModel | null {
     land,
     arcs,
     chevrons,
+    // Spread only when there is one, so a flightless model has no `flights` key (TRF-M1 compares it whole).
+    ...(flights.length > 0 ? { flights } : {}),
     dots,
     strokeWidth: num(2 * u),
     landStrokeWidth: num(0.5 * u),
