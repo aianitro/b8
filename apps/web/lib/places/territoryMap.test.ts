@@ -565,7 +565,7 @@ describe('PL5-M16: a World map with no territory visit differs from before PL5 o
   // downward), so its World literals were re-measured once on the tree before PL6's generator change (T10) and pinned here.
   it('PL3-W1 strips exactly the territory outline elements and the territory count, and keeps its hashes from before PL5', () => {
     const src = read('lib/places/mapCitiesUi.test.ts');
-    expect(src).toContain("'world null': '9f710f66cdd93616240487130e92bc99174bcf4d6704054e75ecbad316e2f513'");
+    expect(src).toContain("'world null': '8b7c847770d4e0fd24b56e4ba979730532ddf05e5743aa529fc57359467a9705'");
     // Re-pinned 2026-12-30: the focused World render keeps its country pins again (supersedes PL1j).
     expect(src).toContain("'world 9': '37635ba99d911181a545c9572511f13a339d653db1a3692d5e52416c00abd3b0'");
     expect(src).toContain(`'${[...OUTLINED].sort().slice(0, 4).join("', '")}'`);

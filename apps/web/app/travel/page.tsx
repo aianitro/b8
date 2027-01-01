@@ -117,6 +117,7 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
   // is under way; any other year has no switch and lists all of it. `view.tab` stays in every link so the tab comes back.
   const listView = listViewFor(view.tab, view.year, forYear ?? [], today);
   const listGroups = forYear === null ? null : groupForTab(listView.tab, itemsForTab(listView.tab, forYear, today));
+  const memberChips = <PlacesMembers className="" members={members} map={view.map} who={who} tab={view.tab} year={view.year} />;
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
       {/* The header, laid out as /transactions' (owner 2026-12-27): the title on the left, and on its line, in the
@@ -144,10 +145,8 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
       {mapData === null ? (
         <p data-map-error="" className="mb-4 text-red-500 text-sm">Travel could not be loaded. Reload the page to try again.</p>
       ) : (
-        <>
-          <PlacesMap view={view.map} members={members} visits={travelVisits(mapData.map.facts)} who={who} facts={mapData.map.facts} cityFacts={mapData.map.cityFacts} />
-          <PlacesMembers members={members} map={view.map} who={who} tab={view.tab} year={view.year} />
-        </>
+        // The member chips share the legend row under the map: chips left, legends right (owner 2026-12-31).
+        <PlacesMap beside={memberChips} view={view.map} members={members} visits={travelVisits(mapData.map.facts)} who={who} facts={mapData.map.facts} cityFacts={mapData.map.cityFacts} />
       )}
       <TravelMoneyScope newestFirst={servedNewestFirst(listView.tab)} initialOrder={rememberedOrder}>
       <TripItemAddControl members={listMembers} today={today} moneyToggle={roll !== null || (forYear !== null && forYear.some(showsMoney))}

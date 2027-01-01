@@ -115,13 +115,13 @@ const BEFORE: Record<string, string> = {
   // World null and 9 re-pinned 2026-12-30 for PL6: the Antarctica outline element and its path data, the taller viewBox,
   // every pin's vertical percentage and the territory count's 47 in the accessible name. PL3-W1 masks exactly those and
   // still matches the literals it measured on the tree before PL6's generator change.
-  'world null': '785318b1b63647d6fb09768b7ff46e7d7d02aefc4bdb3a24f67744622a49a90e',
+  'world null': 'c517bb6748acdbba8f0f077d9768310e14c1634f86ab98edf7db91981831d11b',
   // World null and 9 re-pinned 2026-12-28: French Guiana left France's outline for otherLand (EXTENT_EXCLUDE).
   // Re-pinned 2026-12-26: a focused map draws no filled country/state pin (its fill marks them).
   // Re-pinned 2026-12-30: a focused map draws its member's country pins again (supersedes PL1j).
   'world 9': '089c3089482104820aa490611f4e94de282bf5b424e21ac581515cf47fc1e88c',
-  'us null': '3e56b27de05d66e2d6f64ab0f281b7c88e30f3b103eeadd7c7ca06568c5f8cb0',
-  'us 9': 'd85bca28c15a08bb6819a0437e25e1c6629185714eb7bbfc67fffdcca03e2383',
+  'us null': '7bda941dc70421450f0649c294b43ef5c942203bcf6fc53c4528c8b0104bbc1e',
+  'us 9': '3e2bb2167d5be88ba36a28596e4a6489a3b4a077827596074e15dad9adc07a7d',
 };
 
 const PL2_MEMBERS: PlaceMember[] = [

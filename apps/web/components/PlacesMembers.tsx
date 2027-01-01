@@ -111,15 +111,15 @@ function MemberChip({ member, members, view, onError }: { member: PlaceMember; m
   );
 }
 
-export default function PlacesMembers({ members, map = 'world', bucket = 'countries', who = null, tab, year }: {
-  members: PlaceMember[]; map?: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'ongoing' | 'past' | 'all'; year?: number | null;
+export default function PlacesMembers({ members, map = 'world', bucket = 'countries', who = null, tab, year, className = 'mb-4' }: {
+  className?: string; members: PlaceMember[]; map?: PlaceMapView; bucket?: PlaceBucketKey; who?: number | null; tab?: 'upcoming' | 'ongoing' | 'past' | 'all'; year?: number | null;
 }) {
   const [error, setError] = useState<string | null>(null);
   if (members.length === 0) {
-    return <p className="mb-4 text-sm text-gray-400">No household members yet. Add a member on Nights &amp; Miles, then come back to mark places.</p>;
+    return <p className={`${className} text-sm text-gray-400`}>No household members yet. Add a member on Nights &amp; Miles, then come back to mark places.</p>;
   }
   return (
-    <div className="mb-4">
+    <div className={className}>
       <ul aria-label="Household members, with countries, states and parks visited" className="flex flex-wrap gap-2">
         {members.map((m) => <MemberChip key={m.id} member={m} members={members} view={{ map, bucket, who, tab, year }} onError={setError} />)}
       </ul>

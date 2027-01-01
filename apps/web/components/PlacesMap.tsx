@@ -92,7 +92,7 @@
 // its pin row, filled or hollow, at every zoom: the outlines also go to `pinnedVisits` and `travelHollowPins` (G3 B1).
 // The US view draws no territory at all.
 
-import { Fragment, type CSSProperties } from 'react';
+import { Fragment, type CSSProperties, type ReactNode } from 'react';
 import { PIN_PALETTE, PLACE_MAP_LAND_FILL, PLACE_MAP_PAGE_BACKGROUND, type PlaceMember, type PlaceVisit } from '@b8/contracts/places';
 import type { PlaceMapView } from '@b8/contracts/places';
 import { mapWorld } from '@/lib/places/mapWorld';
@@ -183,8 +183,10 @@ const CITY_LABELS_STYLE: CSSProperties = {
 /** A city's map position as a share of the box, the one rounding of it at render (to a thousandth of a percent). */
 const pct = (v: number, of: number) => `${Number(((v / of) * 100).toFixed(3))}%`;
 
-export default function PlacesMap({ view, members, visits, who = null, facts = [], cityFacts = [] }: {
+export default function PlacesMap({ view, members, visits, who = null, facts = [], cityFacts = [], beside = null }: {
   view: PlaceMapView; members: PlaceMember[]; visits: PlaceVisit[]; who?: number | null;
+  /** Drawn on the left of the legend row under the map (owner 2026-12-31: the member chips), legends on the right. */
+  beside?: ReactNode;
   /** TV1b: the travel map's facts; they decide the hollow pins and the tooltips (the only path since TV1d). */
   facts?: readonly TravelMapFact[];
   /** PL4: the travel map's resolved cities; each draws its own pin row at its own point. */
@@ -290,31 +292,38 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
         </div>
       </div>
       </PlacesMapZoom>
-      {fill.legend.length ? (
-        <p data-legend="" className="mt-2 text-xs text-gray-500">
-          {LEGEND_PREFIX}{' '}
-          {fill.legend.map((s, i) => (
-            <Fragment key={s.step}>
-              {i > 0 ? ' · ' : null}
-              <span data-legend-step={s.step} className="inline-flex items-center gap-1 whitespace-nowrap align-middle">
-                <span aria-hidden="true" className={`inline-block h-2.5 w-2.5 rounded-sm ${s.swatchClass}`} />
-                {s.label}
-              </span>
-            </Fragment>
-          ))}
-        </p>
-      ) : null}
-      {planned ? (
-        <p data-plan-legend="" className="mt-2 inline-flex items-center gap-1 text-xs text-gray-500">
-          <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full border-2 border-gray-500" />
-          Planned
-        </p>
-      ) : null}
-      {open.length ? (
-        <p data-open-park-legend="" className={`${planned ? 'ml-3 ' : ''}mt-2 inline-flex items-center gap-1 text-xs text-gray-500`}>
-          <svg width={9} height={12} viewBox="0 0 24 33" aria-hidden="true"><path d={PIN_TREE_PATH} fill={OPEN_PARK_FILL} /></svg>
-          Not visited yet
-        </p>
+      {beside !== null || fill.legend.length > 0 || planned || open.length > 0 ? (
+        <div data-legend-row="" className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          {beside !== null ? <div className="min-w-0">{beside}</div> : null}
+          <div data-legends="" className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1 sm:pt-1">
+            {fill.legend.length ? (
+              <p data-legend="" className="text-xs text-gray-500">
+                {LEGEND_PREFIX}{' '}
+                {fill.legend.map((s, i) => (
+                  <Fragment key={s.step}>
+                    {i > 0 ? ' · ' : null}
+                    <span data-legend-step={s.step} className="inline-flex items-center gap-1 whitespace-nowrap align-middle">
+                      <span aria-hidden="true" className={`inline-block h-2.5 w-2.5 rounded-sm ${s.swatchClass}`} />
+                      {s.label}
+                    </span>
+                  </Fragment>
+                ))}
+              </p>
+            ) : null}
+            {planned ? (
+              <p data-plan-legend="" className="inline-flex items-center gap-1 text-xs text-gray-500">
+                <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full border-2 border-gray-500" />
+                Planned
+              </p>
+            ) : null}
+            {open.length ? (
+              <p data-open-park-legend="" className="inline-flex items-center gap-1 text-xs text-gray-500">
+                <svg width={9} height={12} viewBox="0 0 24 33" aria-hidden="true"><path d={PIN_TREE_PATH} fill={OPEN_PARK_FILL} /></svg>
+                Not visited yet
+              </p>
+            ) : null}
+          </div>
+        </div>
       ) : null}
       {far.length ? <figcaption data-far-parks="" className="mt-2 text-xs text-gray-400">Not on this map: {far.join(', ')}</figcaption> : null}
     </figure>

@@ -60,11 +60,11 @@ const HEAD_NORMALISED: Record<string, string> = {
   // (pin markup only; the outlines and the city layer are untouched by that change).
   // World null and 9 re-pinned 2026-12-30 for PL6 (T10): measured with the PL6 viewBox and pin-top masks on the tree before
   // PL6's generator change, and unchanged by it. The US literals are untouched.
-  'world null': '9f710f66cdd93616240487130e92bc99174bcf4d6704054e75ecbad316e2f513',
+  'world null': '8b7c847770d4e0fd24b56e4ba979730532ddf05e5743aa529fc57359467a9705',
   // Re-pinned 2026-12-30: a focused map draws its member's country pins again (supersedes PL1j).
   'world 9': '37635ba99d911181a545c9572511f13a339d653db1a3692d5e52416c00abd3b0',
-  'us null': 'bfca1c13b601db047849bf4ee86fd69d8265b9d74dbaee05af2c283b1281c3d7',
-  'us 9': 'c515ad4b1bd0c2446c08812a4698e814c3af26507ce0146a22e45a3bb9c48cd6',
+  'us null': '44e53a4a98c6c0e568ec3086477f05ef07a5b91ccbef92744e928db3367b27e4',
+  'us 9': 'd7641caa90e216796c839ac63bf01b9a47fb8577b605ec72c4f600aa71ba8fad',
 };
 
 const render = (props: { view: 'world' | 'us'; members?: PlaceMember[]; visits?: PlaceVisit[]; who?: number | null; facts?: TravelMapFact[] }) =>

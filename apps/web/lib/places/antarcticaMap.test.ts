@@ -394,7 +394,7 @@ const w1Normalise = (html: string) => html.replace(/<svg data-city-layer=""[^>]*
   .replace(/(<svg viewBox="[^"]*" aria-hidden="true" class="[^"]*"><path d=")[^"]*"/, '$1"');
 /** T10: measured on the tree before PL6's generator change (EVIDENCE.md). */
 const T10: Record<string, string> = {
-  'world null': '9f710f66cdd93616240487130e92bc99174bcf4d6704054e75ecbad316e2f513',
+  'world null': '8b7c847770d4e0fd24b56e4ba979730532ddf05e5743aa529fc57359467a9705',
   // Re-pinned 2026-12-30: a focused map draws its member's country pins again (supersedes PL1j).
   'world 9': '37635ba99d911181a545c9572511f13a339d653db1a3692d5e52416c00abd3b0',
 };
