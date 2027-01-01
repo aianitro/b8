@@ -128,7 +128,7 @@ export default function TripItemHeader({ trip, members, today, history = null }:
   };
   const newPlaces = history === null ? undefined : {
     marks: newPlacesForDraft(history, draft),
-    context: { history, draft, names: new Map(members.map((m) => [m.id, m.displayName])) },
+    context: { history, draft, names: new Map(members.map((m) => [m.id, m.displayName])), colors: new Map(members.map((m) => [m.id, m.pinColor])) },
   };
 
   useEffect(() => {

@@ -55,6 +55,7 @@ import {
   removeFormCity, removeFormPlace, samePlaces, setCityDate, setPlaceDate, type TravelItemFormValue,
 } from '@/lib/travel/travelPage';
 import TripPeriodFields from './TripPeriodFields';
+import type { PinColor } from '@b8/contracts/places';
 import TripPlaceAdder, { NewPlaceTag } from './TripPlaceAdder';
 import { markLines, newMarkText, newPlacesForDraft, type NewPlaceDraft, type NewPlaceItem, type NewPlaceLine } from '@/lib/travel/newPlaces';
 import { placeFlag } from '@/lib/places/flag';
@@ -70,6 +71,8 @@ const LABEL = 'text-xs font-medium text-gray-500';
 export interface FormMember {
   id: number;
   displayName: string;
+  /** The member's pin colour, worn by the first-time chips; absent draws the fallback colour. */
+  pinColor?: PinColor;
 }
 
 /**
@@ -133,10 +136,11 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   const chipLines: NewPlaceLine[] = [...v.places.map((place): NewPlaceLine => ({ type: 'place', place })), ...v.cities.map((city): NewPlaceLine => ({ type: 'city', city }))];
   const placed = history === null ? null : markLines(chipLines, newPlacesForDraft(history, draft));
   const names = new Map(members.map((m) => [m.id, m.displayName]));
+  const colors = new Map(members.flatMap((m) => (m.pinColor === undefined ? [] : [[m.id, m.pinColor] as const])));
   const markAt = (i: number) => {
     const at = placed?.[i] ?? null;
     if (at === null) return null;
-    return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, v.memberIds, names, { category: at.category })} />;
+    return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, v.memberIds, names, { category: at.category })} memberIds={at.mark.memberIds} colors={colors} />;
   };
 
   // The adder (`TripPlaceAdder`) refuses a blank typed town name itself; the form refuses a place or city already on it.
@@ -239,7 +243,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
             ))}
           </ul>
         ) : null}
-        <TripPlaceAdder busy={busy} onAddPlace={addPlace} onAddCity={addCity} newPlaces={history === null ? null : { history, draft, names }} />
+        <TripPlaceAdder busy={busy} onAddPlace={addPlace} onAddCity={addCity} newPlaces={history === null ? null : { history, draft, names, colors }} />
       </fieldset>
 
       <fieldset className="min-w-0">

@@ -84,7 +84,7 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   const markAt = (i: number) => {
     const at = placed?.[i] ?? null;
     if (at === null || newPlaces === undefined) return null;
-    return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, trip.memberIds, newPlaces.context.names, { category: at.category })} />;
+    return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, trip.memberIds, newPlaces.context.names, { category: at.category })} memberIds={at.mark.memberIds} colors={newPlaces.context.colors} />;
   };
   return (
     <>

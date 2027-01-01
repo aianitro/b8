@@ -47,6 +47,8 @@ import { countryFlag } from '@/lib/places/flag';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import { mergePlaceResults, nextActive, type PlaceSearchRow } from '@/lib/places/placeSearch';
 import { cityFlag, type FormCity } from '@/lib/travel/travelPage';
+export type { NewPlaceColors } from '@/lib/travel/newPlaceChip';
+import { newPlaceChipStyle, type NewPlaceColors } from '@/lib/travel/newPlaceChip';
 import { newMarkText, wouldBeNew, type NewPlaceDraft, type NewPlaceItem, type NewPlaceNames } from '@/lib/travel/newPlaces';
 import { CityTypedFields, typedCity } from './CityPlacePicker';
 
@@ -74,11 +76,16 @@ export interface NewPlaceContext {
   history: readonly NewPlaceItem[];
   draft: NewPlaceDraft;
   names: NewPlaceNames;
+  /** Pin colours of the members; absent falls back to one emerald chip. */
+  colors?: NewPlaceColors;
 }
 
-/** One first-time mark (TR1ae R7): muted green small text in the flow, named by its identity in `data-new-place`. */
-export function NewPlaceTag({ identity, text, className = '' }: { identity: string; text: string; className?: string }) {
-  return <span data-new-place={identity} className={`min-w-0 break-words text-xs font-medium leading-5 text-emerald-700${className === '' ? '' : ` ${className}`}`}>{text}</span>;
+/** One first-time mark (TR1ae R7): a small chip in the flow in the members' pin colours, named by its identity in `data-new-place`. */
+export function NewPlaceTag({ identity, text, memberIds, colors, className = '' }: {
+  identity: string; text: string; memberIds?: readonly number[]; colors?: NewPlaceColors; className?: string;
+}) {
+  return <span data-new-place={identity} style={newPlaceChipStyle(memberIds, colors)}
+    className={`min-w-0 break-words rounded-full px-1.5 py-px text-xs font-medium leading-5 box-decoration-clone${className === '' ? '' : ` ${className}`}`}>{text}</span>;
 }
 
 export default function TripPlaceAdder({ busy, onAddPlace, onAddCity, newPlaces }: {
@@ -203,7 +210,7 @@ export default function TripPlaceAdder({ busy, onAddPlace, onAddCity, newPlaces 
           {rows.map((r, i) => (
             <PlaceSearchOption key={r.key} row={r} id={optionId(r.key)} active={i === activeIndex} busy={busy} onPick={pick}
               {...(badges !== null && r.type === 'catalog'
-                ? { newFor: wouldBeNew(badges.history, badges.draft, { kind: r.kind, code: r.code }), newOf: { memberIds: badges.draft.memberIds, names: badges.names } }
+                ? { newFor: wouldBeNew(badges.history, badges.draft, { kind: r.kind, code: r.code }), newOf: { memberIds: badges.draft.memberIds, names: badges.names, colors: badges.colors } }
                 : {})} />
           ))}
         </PlaceSearchResults>
@@ -236,12 +243,12 @@ export function PlaceSearchResults({ id, children }: { id?: string; children?: R
  */
 export function PlaceSearchOption({ row, id, active, busy, onPick, newFor, newOf }: {
   row: PlaceOptionRow; id: string; active: boolean; busy: boolean; onPick: (row: PlaceOptionRow) => void;
-  newFor?: readonly number[]; newOf?: { memberIds: readonly number[]; names: NewPlaceNames };
+  newFor?: readonly number[]; newOf?: { memberIds: readonly number[]; names: NewPlaceNames; colors?: NewPlaceColors | undefined };
 }) {
   const kind = rowKind(row);
   const name = row.type === 'catalog' ? row.name : row.type === 'city' ? row.city.label : `+ Add “${row.text}” as a new place…`;
   const badge = row.type === 'catalog' && newFor !== undefined && newFor.length > 0 && newOf !== undefined
-    ? <NewPlaceTag identity={`${row.kind}:${row.code}`} text={newMarkText({ category: row.kind === 'territory' ? 'country' : row.kind, memberIds: [...newFor] }, newOf.memberIds, newOf.names)} className="ml-2" />
+    ? <NewPlaceTag identity={`${row.kind}:${row.code}`} text={newMarkText({ category: row.kind === 'territory' ? 'country' : row.kind, memberIds: [...newFor] }, newOf.memberIds, newOf.names)} memberIds={newFor} colors={newOf.colors} className="ml-2" />
     : null;
   return (
     <li role="presentation" className="min-w-0">
