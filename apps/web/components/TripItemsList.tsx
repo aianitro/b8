@@ -52,6 +52,7 @@ import TripItemAnswer from './TripItemAnswer';
 import { newPlaceSummary, type NewPlaceMark } from '@/lib/travel/newPlaces';
 import { coverUrl } from '@/lib/travel/coverPhoto';
 import { DEFAULT_FOCUS, focusPosition } from '@/lib/travel/coverFocus';
+import { stateShape } from '@/lib/places/stateShape';
 
 export interface ListMember {
   id: number;
@@ -74,9 +75,10 @@ export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly
  * The lines of `placesLines` before joining, each tagged with its kind so a row can draw a fir tree before every park.
  * A park reads "<name> NP" (owner 2026-12-31), as on the map tooltip.
  */
-export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): { kind: 'countries' | 'states' | 'cities' | 'parks'; items: string[] }[] {
+export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): { kind: 'countries' | 'states' | 'cities' | 'parks'; items: string[]; codes?: string[] }[] {
   const countries: string[] = [];
   const states: string[] = [];
+  const stateCodes: string[] = [];
   const cities: string[] = [];
   const parks: string[] = [];
   for (const p of t.places) {
@@ -87,14 +89,14 @@ export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonl
     if ('name' in p && p.name !== undefined) {
       if (p.kind === 'state') { const town = shortTownLabel({ name: p.name, parentKind: 'state', code: p.code }); cities.push(flag === null ? town : `${flag} ${town}`); } else cities.push(text);
     }
-    else if (p.kind === 'state') states.push(text);
+    else if (p.kind === 'state') { states.push(text); stateCodes.push(p.code); }
     else if (p.kind === 'park') parks.push(`${text} NP`);
     else countries.push(text);
   }
   for (const c of t.cities ?? []) { const f = cityFlag(c); const town = shortTownLabel(c); cities.push(f === null ? town : `${f} ${town}`); }
   const groups = [
     { kind: 'countries' as const, items: countries },
-    { kind: 'states' as const, items: states },
+    { kind: 'states' as const, items: states, codes: stateCodes },
     { kind: 'cities' as const, items: cities },
     { kind: 'parks' as const, items: parks },
   ];
@@ -148,7 +150,17 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
                         <span className="whitespace-nowrap"><svg data-park-tree="" aria-hidden="true" width={9} height={12} viewBox="0 0 24 33" className="mr-1 inline-block align-[-1px] text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>{name}</span>
                       </span>
                     ))
-                    : g.items.join(', ')}
+                    : g.kind === 'states'
+                      ? g.items.map((name, i) => {
+                        const shape = stateShape(g.codes?.[i] ?? '');
+                        return (
+                          <span key={i}>
+                            {i > 0 ? ', ' : null}
+                            <span className="whitespace-nowrap">{shape === null ? null : <svg data-state-shape="" aria-hidden="true" width={16} height={12} viewBox={shape.viewBox} className="mr-1 inline-block align-[-1px] text-slate-500"><path d={shape.d} fill="currentColor" /></svg>}{name}</span>
+                          </span>
+                        );
+                      })
+                      : g.items.join(', ')}
                 </p>
               ))}
             </div>
