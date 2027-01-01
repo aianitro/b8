@@ -56,19 +56,33 @@ export interface ListMember {
 }
 
 /**
- * The item's places, then its cities (PL4), as one comma-joined line of labels; an orphan (no label) is left out. A
- * summary always carries `cities`; the key is optional here only so a caller holding places alone still reads the same.
+ * The item's places as up to four lines, each comma-joined and in this order: countries (territories count as countries,
+ * TR1q), states, cities (PL4 cities, plus any older typed place "Name, Parent"), national parks. An empty line is left out,
+ * and so is an orphan (no label). A summary always carries `cities`; the key is optional so a caller holding places alone
+ * still reads the same.
  */
-export function placesLine(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): string {
-  const out: string[] = [];
+export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): string[] {
+  const countries: string[] = [];
+  const states: string[] = [];
+  const cities: string[] = [];
+  const parks: string[] = [];
   for (const p of t.places) {
     const label = travelPlaceLabel(p);
     if (label === null) continue;
     const flag = placeFlag(p);
-    out.push(flag === null ? label : `${flag} ${label}`);
+    const text = flag === null ? label : `${flag} ${label}`;
+    if ('name' in p && p.name !== undefined) cities.push(text);
+    else if (p.kind === 'state') states.push(text);
+    else if (p.kind === 'park') parks.push(text);
+    else countries.push(text);
   }
-  for (const c of t.cities ?? []) out.push(cityText(c));
-  return out.join(', ');
+  for (const c of t.cities ?? []) cities.push(cityText(c));
+  return [countries, states, cities, parks].filter((l) => l.length > 0).map((l) => l.join(', '));
+}
+
+/** The same places as one comma-joined line, in the order of `placesLines`. */
+export function placesLine(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): string {
+  return placesLines(t).join(', ');
 }
 
 /**
@@ -90,7 +104,7 @@ export function flippedRanks(tab: TravelTab, dated: readonly TripSummary[]): Map
 }
 
 function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number; newSummary?: string }) {
-  const places = placesLine(t);
+  const places = placesLines(t);
   const body = (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -100,9 +114,13 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
           {t.spansTwoYears && <span className="ml-2 text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600">spans two years</span>}
         </span>
       </div>
-      {places !== '' || t.memberIds.length > 0 ? (
-        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {places !== '' ? <p data-item-places="" className="min-w-0 break-words text-sm text-gray-600">{places}</p> : null}
+      {places.length > 0 || t.memberIds.length > 0 ? (
+        <div className="mt-1 flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
+          {places.length > 0 ? (
+            <div data-item-places="" className="min-w-0 break-words text-sm text-gray-600">
+              {places.map((line, i) => <p key={i} data-item-places-line="">{line}</p>)}
+            </div>
+          ) : null}
           {t.memberIds.length > 0 ? (
             <span data-item-members="" className="flex min-w-0 flex-wrap items-center gap-1">
               {t.memberIds.map((id) => {
