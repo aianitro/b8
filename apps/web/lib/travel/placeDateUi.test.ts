@@ -114,7 +114,10 @@ describe('TR1U-U1: an item with no dates renders as before, byte for byte', () =
     const add = html.match(/<button type="button" data-cover-add=""[\s\S]*?<\/button>/g) ?? [];
     const file = html.match(/<input type="file"[^>]*\/>/g) ?? [];
     expect([add.length, file.length]).toEqual([1, 1]);
-    const rest = html.replace(add[0] ?? '', '').replace(file[0] ?? '', '');
+    // TR1ai2 (owner 2026-12-31): a town in a US state reads "Zqhamlet, CA" on the trip page. Put the old label back before
+    // hashing, so the SAME pinned hash proves that label is the only change.
+    expect(html).toContain('Zqhamlet, CA');
+    const rest = html.replace(add[0] ?? '', '').replace(file[0] ?? '', '').replaceAll('Zqhamlet, CA', 'Zqhamlet, California');
     expect(createHash('sha256').update(rest).digest('hex')).toBe(T6_SHA);
   });
   it('has no date span and no placeholder', () => {
@@ -139,7 +142,7 @@ describe('TR1U-U2: the Places list order (R7)', () => {
       '🇯🇵 Zqville, Japan | 12 Mar 2026',
       'California | 12 Mar 2026',
       '🇫🇷 France | 14 Mar 2026',
-      '🇺🇸 Zqhamlet, California (No pin of its own) | 14 Mar 2026',
+      '🇺🇸 Zqhamlet, CA (No pin of its own) | 14 Mar 2026',
       '🇦🇸 American Samoa | 20 Mar 2026',
       '🇯🇵 Japan | ',
       'Yosemite | ',

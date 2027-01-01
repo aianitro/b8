@@ -27,11 +27,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { CalendarPlus, Plus, X } from 'lucide-react';
 import { travelPlaceLabel } from '@b8/contracts/travel';
-import { cityLabel, type TripCity } from '@b8/contracts/travelCities';
+import type { TripCity } from '@b8/contracts/travelCities';
 import { tripPlaceDateLabel, type TripDetail, type TripItemPlace, type TripItemPlaceKey } from '@b8/contracts/trips';
 import { placeFlag } from '@/lib/places/flag';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
-import { CITY_UNRESOLVED_TEXT, cityFlag, itemPlaceLines, type FormCity } from '@/lib/travel/travelPage';
+import { CITY_UNRESOLVED_TEXT, cityFlag, itemPlaceLines, shortTownLabel, type FormCity } from '@/lib/travel/travelPage';
 import { storedDateBounds } from '@/lib/travel/inlineEdit';
 import type { SaveResult } from '@/lib/travel/useTripSaves';
 import { markLines, newMarkText, type NewPlaceMark } from '@/lib/travel/newPlaces';
@@ -93,7 +93,11 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
           {lines.map((line, i) => {
             const entry: PlaceEntry = line;
             const key = line.type === 'place' ? `${line.place.kind}-${line.place.code}-${line.place.name ?? ''}` : `city-${line.city.parentKind}-${line.city.code}-${line.city.name}`;
-            const label = line.type === 'place' ? travelPlaceLabel(line.place) ?? line.place.code : cityLabel(line.city) ?? line.city.name;
+            const label = line.type === 'place'
+              ? (line.place.kind === 'state' && 'name' in line.place && line.place.name !== undefined
+                ? shortTownLabel({ name: line.place.name, parentKind: 'state', code: line.place.code })
+                : travelPlaceLabel(line.place) ?? line.place.code)
+              : shortTownLabel(line.city);
             const day = line.type === 'place' ? line.place.visitedOn : line.city.visitedOn;
             // Phone: the date and the controls form a right-hand column so they line up across lines; from sm they follow
             // the label as the read-only list always did.

@@ -397,6 +397,16 @@ export function cityFlag(c: { parentKind: CityParentKind; code: string }): strin
   return countryFlag(c.parentKind === 'state' ? 'US' : c.code);
 }
 
+/**
+ * How the /travel list row and the trip page name a town (owner 2026-12-31, TR1ai2): a US state parent reads as its
+ * two-letter code, "Atlanta, GA"; a country parent keeps the country's name. The bare name when the parent is unknown.
+ * Serves PL4 cities and older typed places ("Name" inside a state) alike; a catalog place without a name is not a town.
+ */
+export function shortTownLabel(c: { name: string; parentKind: CityParentKind; code: string }): string {
+  if (c.parentKind === 'state') return `${c.name}, ${c.code}`;
+  return cityLabel(c) ?? c.name;
+}
+
 /** 'Zqtown, Illinois' with the parent's flag before it, as one line of text; the bare name when the parent is unknown. */
 export function cityText(c: { name: string; parentKind: CityParentKind; code: string }): string {
   const label = cityLabel(c) ?? c.name;

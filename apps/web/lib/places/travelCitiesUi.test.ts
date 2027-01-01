@@ -135,7 +135,7 @@ describe('PL4-U6: the item page says an unresolved city has no pin of its own', 
     const html = renderToStaticMarkup(createElement(TripItemHeader, { trip: DETAIL, members: [], today: '2050-01-01' }));
     expect(CITY_UNRESOLVED_TEXT).toBe('No pin of its own');
     expect(html.match(/data-city-unresolved/g)).toHaveLength(1);
-    expect(html).toContain('Zqtown, Illinois<span data-city-unresolved="" class="ml-1 text-xs text-gray-400">(No pin of its own)</span>');
+    expect(html).toContain('Zqtown, IL<span data-city-unresolved="" class="ml-1 text-xs text-gray-400">(No pin of its own)</span>');
     expect(html).toContain(`${FRANCE}</span><span class="min-w-0 break-words">Zqville, France</span>`);
   });
 });

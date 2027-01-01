@@ -44,7 +44,7 @@ import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
 import type { TripSummary } from '@b8/contracts/trips';
-import { cityFlag, cityText, comparePastItems, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
+import { cityFlag, comparePastItems, shortTownLabel, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
 import type { TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
@@ -75,12 +75,14 @@ export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly
     if (label === null) continue;
     const flag = placeFlag(p);
     const text = flag === null ? label : `${flag} ${label}`;
-    if ('name' in p && p.name !== undefined) cities.push(p.kind === 'state' ? `${flag ?? ''} ${p.name}, ${p.code}`.trim() : text);
+    if ('name' in p && p.name !== undefined) {
+      if (p.kind === 'state') { const town = shortTownLabel({ name: p.name, parentKind: 'state', code: p.code }); cities.push(flag === null ? town : `${flag} ${town}`); } else cities.push(text);
+    }
     else if (p.kind === 'state') states.push(text);
     else if (p.kind === 'park') parks.push(text);
     else countries.push(text);
   }
-  for (const c of t.cities ?? []) cities.push(c.parentKind === 'state' ? `${cityFlag(c) ?? ''} ${c.name}, ${c.code}`.trim() : cityText(c));
+  for (const c of t.cities ?? []) { const f = cityFlag(c); const town = shortTownLabel(c); cities.push(f === null ? town : `${f} ${town}`); }
   return [countries, states, cities, parks].filter((l) => l.length > 0).map((l) => l.join(', '));
 }
 
