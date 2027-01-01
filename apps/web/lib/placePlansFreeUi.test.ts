@@ -9,6 +9,13 @@
 // source assertions about the picker, and UI5's rules over every plan component left. Removed: UI2,
 // UI3 and UI6 (the plan rows and the Planned section) and UI4's lines about the plan form, each listed
 // in EVIDENCE-TV1d.md.
+//
+// TR1ac (plan/tasks/TR1ac-one-place-search/SPEC.md): `PlacePlanPlace` was deleted with the old place picker, so the
+// PlacePlan* file list would be empty and every scan over it vacuous. The scans now name the two files that took over
+// adding a place: the one search field (`TripPlaceAdder`) and the typed-town fields (`CityPlacePicker`). One line of
+// `CityPlacePicker` slices a string by a prefix's length (`typedCity`, pinned unchanged by the spec); it is not a figure
+// on screen, so that exact text, and only it, is taken out before the length rule reads the file. UI4 (the old picker's
+// modes) went with the file.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +28,10 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push:
 const WEB = fileURLToPath(new URL('../', import.meta.url));
 const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
-const COMPONENTS = readdirSync(join(WEB, 'components')).filter((f) => /^PlacePlan[A-Za-z]*\.tsx$/.test(f)).map((f) => `components/${f}`);
+const PLAN_FILES = readdirSync(join(WEB, 'components')).filter((f) => /^PlacePlan[A-Za-z]*\.tsx$/.test(f));
+const COMPONENTS = ['components/TripPlaceAdder.tsx', 'components/CityPlacePicker.tsx'];
+/** The one string slice in the scanned files (see the header); never a figure. */
+const SLICE_NOT_A_FIGURE = 'country.slice(TERRITORY_PARENT_PREFIX.length)';
 
 const parse = (file: string, text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function walk(node: ts.Node, visit: (n: ts.Node) => void): void {
@@ -51,40 +61,37 @@ function fieldScan(file: string, text: string): { fields: Field[]; problems: str
 }
 
 describe('free-form place plans UI (PL2a-UI1 to UI6)', () => {
-  it('PL2a-UI1: every field carries text-base sm:text-sm, the total is exact, the name field has no maxLength, and the scan catches a bad field', () => {
+  it('PL2a-UI1: every field carries text-base sm:text-sm, the total is exact, only the search field has a maxLength, and the scan catches a bad field', () => {
+    // TR1ac: no PlacePlan* component is left; the scans read the adder and the typed-town fields.
+    expect(PLAN_FILES).toEqual([]);
     const scans = COMPONENTS.map((f) => fieldScan(f, read(f)));
     expect(scans.flatMap((s) => s.problems)).toEqual([]);
     const fields = scans.flatMap((s) => s.fields);
-    // TV1d: the picker's kind, place and typed name (precision, day, month, year and the member checkbox were the form's).
-    expect(fields).toHaveLength(3);
-    const name = fields.filter((f) => f.attrs['data-plan-field'] === '"name"');
-    expect(name).toHaveLength(1);
-    expect(Object.keys(name[0].attrs).map((k) => k.toLowerCase())).not.toContain('maxlength');
-    // The new component is one of the scanned files.
-    expect(COMPONENTS).toContain('components/PlacePlanPlace.tsx');
+    // The search field (TripPlaceAdder), then the town name, country and US state (CityPlacePicker).
+    expect(fields).toHaveLength(4);
+    const limited = fields.filter((f) => Object.keys(f.attrs).map((k) => k.toLowerCase()).includes('maxlength'));
+    expect(limited.map((f) => f.attrs['data-place-search-field'] !== undefined && f.attrs.maxLength)).toEqual(['{CITY_SEARCH_QUERY_MAX}']);
+    // The typed town name keeps no maxLength: the contract counts code points, the browser UTF-16 units.
+    const town = fields.filter((f) => f.attrs['data-city-field'] === '"name"');
+    expect(town).toHaveLength(1);
+    expect(Object.keys(town[0].attrs).map((k) => k.toLowerCase())).not.toContain('maxlength');
     // The scan is not vacuous.
     expect(fieldScan('x.tsx', 'const a = <input data-plan-field="name" className="text-sm" />;').problems).toEqual(['x.tsx:1 <input>']);
     expect(fieldScan('x.tsx', 'const FIELD = \'text-sm\'; const a = <select className={FIELD} />;').problems).toEqual(['x.tsx:1 <select>']);
   });
 
-  it('PL2a-UI4: the picker offers both modes, a name field and a parent kind list without parks', () => {
-    const place = strip(read('components/PlacePlanPlace.tsx'));
-    // Territories live inside the catalog Country list (2026-12-30); the typed mode's parents are still Country and State.
-    expect(place).toContain("KINDS_FOR_MODE: Record<PlanPlaceMode, readonly PlaceKind[]> = { catalog: ['country', 'state', 'park'], typed: ['country', 'state'] }");
-    expect(place).toContain('{KINDS_FOR_MODE[mode].map((k) =>');
-    expect(place).toMatch(/data-plan-field="name"/);
-    expect(place).not.toMatch(/maxLength/);
-  });
-
   it('PL2a-UI5: PL2\'s UI rules hold for the new code', () => {
+    expect(COMPONENTS.map((f) => read(f).split(SLICE_NOT_A_FIGURE).length - 1)).toEqual([0, 1]);
     for (const f of COMPONENTS) {
-      const code = strip(read(f));
+      const code = strip(read(f)).replace(SLICE_NOT_A_FIGURE, '');
       expect(code, f).not.toMatch(/\.reduce\(/);
       expect(code, f).not.toMatch(/window\.confirm|(^|[^.\w])confirm\(/);
       expect(code, f).not.toMatch(/dangerouslySetInnerHTML/);
       expect(read(f), f).not.toMatch(/mapWorld|mapUs/);
       for (const m of code.matchAll(/\.length\b(?!\s*(?:===\s*0|>\s*0|\?))/g)) expect(`${f}: .length at ${m.index}`).toBe('no .length shown as a figure');
     }
+    // The length rule is not vacuous: a shown count is caught.
+    expect([...'const n = hits.length;'.matchAll(/\.length\b(?!\s*(?:===\s*0|>\s*0|\?))/g)]).toHaveLength(1);
     // TV1b: the map's page is /travel.
     expect(strip(read('app/travel/page.tsx'))).not.toMatch(/Date\.now/);
   });

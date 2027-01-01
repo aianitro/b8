@@ -3,10 +3,18 @@
 // the new inline editors. The Add form must come out of that extraction byte for byte as it was, and so must the edit
 // path inside `TripItemForm` (now unreachable from the UI, kept by SPEC Q1). A string render is the one place where "the
 // same markup" is checkable without a browser, so each case below is rendered with `renderToStaticMarkup` and its SHA-256
-// compared with a constant measured on HEAD fafa658 BEFORE any edit to `TripItemForm.tsx` (the measuring command and its
-// output are in the task's EVIDENCE.md). A class string, an attribute order, a `data-*` name or a changed initial state
-// that changes the first render changes a hash, and the hash cannot be re-measured from the edited tree without that
-// being visible in the diff of this file.
+// compared with a constant. A class string, an attribute order, a `data-*` name or a changed initial state that changes
+// the first render changes a hash, and the hash cannot be re-measured from the edited tree without that being visible in
+// the diff of this file.
+//
+// TR1ac (plan/tasks/TR1ac-one-place-search/SPEC.md, prerequisite P1, PS-22) REPLACES THE ADDER, NOT THE FORM. The place
+// adder (`TripPlaceAdder`) is rewritten by design into one search field, so its markup may change; every other byte of
+// the form may not. Each render therefore has its adder region (from the adder's root element up to the Places
+// fieldset's close) swapped for the literal `<!--ADDER-->` before it is hashed. The constants were measured on HEAD
+// 108f020 BEFORE any edit to `TripPlaceAdder.tsx`, with the OLD region regex (the old adder started at its "What to add"
+// switch); the test now uses the NEW region regex (the new adder's `data-place-search` root). Each regex must match
+// exactly once per render: a region that matched nothing would leave the adder inside the hash, and one that matched twice
+// would mean two adders; either fails here rather than passing on a hash of the wrong thing.
 //
 // EVERYTHING IS FABRICATED: members `ZQTW Ann`, `ZQTW Bob`, items `ZQTW …`, typed place `Zqville`, town `Zqtown`. No money
 // figure. `today` is the literal `2030-06-15`, never a clock.
@@ -51,40 +59,65 @@ const render = (item: TripDetail | null, initialPlaces?: { kind: 'country'; code
   renderToStaticMarkup(createElement(TripItemForm, { item, members: MEMBERS, today: TODAY, onDone: () => {}, initialPlaces }));
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
-/** Measured on HEAD fafa658 before `TripItemForm.tsx` was touched (EVIDENCE.md, "P1 measurement"). */
-const HASHES = {
-  addBlank: '2c813c754a8cae1c3b791241592ad354d7fe215e4a4712f27e3648c09be5f78a',
-  addWithPlaces: '77d39c69fa2df6369113a03d922c6fae098c2c38e709012f6c258e5d7904de60',
-  editDated: 'e7257a1047aba9f609eb716a6ae9199d1cfe1d6fb2ab6f909c3d7f6024248084',
-  editPending: '8cf12a69e9f5cbace8ad400b99cd0fd5330b623fc47f51051a0d141740bcf7ee',
-  editUndated: '42f44b53eddabf559bd30acaf2e383e560a7370dfbd85644ae7d46c202634dfe',
+const PLACEHOLDER = '<!--ADDER-->';
+/** The adder region of TR1ac: the search's root element up to the Places fieldset's close. */
+const ADDER_REGION = /<div data-place-search=""[\s\S]*?(?=<\/fieldset>)/g;
+/** The adder region as it was at HEAD 108f020 (the "What to add" switch onward); used only by the measuring hook. */
+const OLD_ADDER_REGION = /<div role="group" aria-label="What to add"[\s\S]*?(?=<\/fieldset>)/g;
+
+/** The render with its one adder region replaced; throws unless the region occurs exactly once. */
+function withoutAdder(html: string, region: RegExp): string {
+  const hits = html.match(region) ?? [];
+  if (hits.length !== 1) throw new Error(`adder region matched ${hits.length} times, expected exactly 1`);
+  const out = html.replace(region, PLACEHOLDER);
+  if (out.split(PLACEHOLDER).length !== 2) throw new Error('placeholder must appear exactly once');
+  return out;
+}
+
+const CASES = {
+  addBlank: () => render(null),
+  addWithPlaces: () => render(null, [{ kind: 'country', code: 'FR' }, { kind: 'country', code: 'JP' }]),
+  editDated: () => render(DATED),
+  editPending: () => render(PENDING),
+  editUndated: () => render(UNDATED),
+} as const;
+
+/** Measured on HEAD 108f020 before `TripPlaceAdder.tsx` was touched (TR1ac EVIDENCE.md, "P1 measurement"). */
+const HASHES: Record<keyof typeof CASES, string> = {
+  addBlank: '81a24bafe2329f9764343f72bd6ac3b1ad54825ec559eb9b3705bd9531c4317f',
+  addWithPlaces: '513b79d0ac7d93b0f800b509f0e1d2a4b4e04345417872f7d8b23382409ecfd4',
+  editDated: '594a669e0bfecf9d98e91b69c964eb51b3205698213e1a240e4a5c0654928d7d',
+  editPending: 'a7e4f0eb5cf9c57c592957fbc88b7358e6b5a4c7173eb187ca69f9f4705c2017',
+  editUndated: '2b630e679016ec8d09f0b1904a1ab6f4ffc845986ce70df14de018071b8a7d18',
 };
 
-describe('TR1w P1: TripItemForm renders byte for byte as at HEAD fafa658', () => {
+describe('TR1ac P1: TripItemForm renders byte for byte as at HEAD 108f020 outside the place adder', () => {
   it('Add with nothing typed', () => {
-    expect(sha(render(null))).toBe(HASHES.addBlank);
+    expect(sha(withoutAdder(CASES.addBlank(), ADDER_REGION))).toBe(HASHES.addBlank);
   });
   it('Add opened from "Plan a trip" with two places', () => {
-    expect(sha(render(null, [{ kind: 'country', code: 'FR' }, { kind: 'country', code: 'JP' }]))).toBe(HASHES.addWithPlaces);
+    expect(sha(withoutAdder(CASES.addWithPlaces(), ADDER_REGION))).toBe(HASHES.addWithPlaces);
   });
   it('the edit path on a dated item with places, cities and a member', () => {
-    expect(sha(render(DATED))).toBe(HASHES.editDated);
+    expect(sha(withoutAdder(CASES.editDated(), ADDER_REGION))).toBe(HASHES.editDated);
   });
   it('the edit path on a pending ("Did you go?") item', () => {
-    expect(sha(render(PENDING))).toBe(HASHES.editPending);
+    expect(sha(withoutAdder(CASES.editPending(), ADDER_REGION))).toBe(HASHES.editPending);
   });
   it('the edit path on an undated item', () => {
-    expect(sha(render(UNDATED))).toBe(HASHES.editUndated);
+    expect(sha(withoutAdder(CASES.editUndated(), ADDER_REGION))).toBe(HASHES.editUndated);
+  });
+  it('the region check itself refuses a render with no adder or with two', () => {
+    const html = CASES.addBlank();
+    expect(() => withoutAdder(html.replace(ADDER_REGION, ''), ADDER_REGION)).toThrow(/matched 0 times/);
+    const doubled = html.replace(/<\/fieldset>/, `</fieldset><fieldset><div data-place-search="">x</div></fieldset>`);
+    expect(() => withoutAdder(doubled, ADDER_REGION)).toThrow(/matched 2 times/);
   });
 });
 
-if (process.env.TR1W_PRINT_HASHES === '1') {
-  // The measuring hook used once at HEAD (EVIDENCE.md): prints each render's hash so the constants above can be filled in.
-  console.log(JSON.stringify({
-    addBlank: sha(render(null)),
-    addWithPlaces: sha(render(null, [{ kind: 'country', code: 'FR' }, { kind: 'country', code: 'JP' }])),
-    editDated: sha(render(DATED)),
-    editPending: sha(render(PENDING)),
-    editUndated: sha(render(UNDATED)),
-  }));
+if (process.env.TR1AC_PRINT_HASHES === '1') {
+  // The measuring hook (EVIDENCE.md). `old` uses the HEAD region regex and was run once at HEAD 108f020 to fill in the
+  // constants above; `new` uses the current region regex and is run on the edited tree to show the same values.
+  const region = process.env.TR1AC_REGION === 'old' ? OLD_ADDER_REGION : ADDER_REGION;
+  console.log(JSON.stringify(Object.fromEntries(Object.entries(CASES).map(([k, f]) => [k, sha(withoutAdder(f(), region))]))));
 }

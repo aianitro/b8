@@ -12,6 +12,12 @@
 // (`PlacePlanPlace`); the geometry rule of UI7; the page clock rule of UI8. Removed: UI5 (the Planned
 // section) and every line about the removed components, routes and store, each listed in
 // EVIDENCE-TV1d.md.
+//
+// TR1ac (plan/tasks/TR1ac-one-place-search/SPEC.md): `PlacePlanPlace` was deleted with the old place picker, so the
+// PlacePlan* file list would be empty and every scan over it vacuous. The scans now name the two files that took over
+// adding a place: the one search field (`TripPlaceAdder`) and the typed-town fields (`CityPlacePicker`). One line of
+// `CityPlacePicker` slices a string by a prefix's length (`typedCity`, pinned unchanged by the spec); it is not a figure
+// on screen, so that exact text, and only it, is taken out before the length rule reads the file.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -32,7 +38,10 @@ const WEB = fileURLToPath(new URL('../', import.meta.url));
 const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
 
-const COMPONENTS = readdirSync(join(WEB, 'components')).filter((f) => /^PlacePlan[A-Za-z]*\.tsx$/.test(f)).map((f) => `components/${f}`);
+const PLAN_FILES = readdirSync(join(WEB, 'components')).filter((f) => /^PlacePlan[A-Za-z]*\.tsx$/.test(f));
+const COMPONENTS = ['components/TripPlaceAdder.tsx', 'components/CityPlacePicker.tsx'];
+/** The one string slice in the scanned files (see the header); never a figure. */
+const SLICE_NOT_A_FIGURE = 'country.slice(TERRITORY_PARENT_PREFIX.length)';
 
 const parse = (file: string, text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function walk(node: ts.Node, visit: (n: ts.Node) => void): void {
@@ -189,18 +198,19 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
   });
 
   it('PL2-UI3: every field in the plan components carries text-base sm:text-sm, the field count is exact, and the scan catches a bad field', () => {
-    // TV1d: the form and row went; the place picker is the one plan component left.
-    expect(COMPONENTS).toEqual(['components/PlacePlanPlace.tsx']);
+    // TR1ac: the place picker went too; the adder and the typed-town fields are scanned instead.
+    expect(PLAN_FILES).toEqual([]);
     const scans = COMPONENTS.map((f) => fieldScan(f, read(f)));
     expect(scans.flatMap((s) => s.problems)).toEqual([]);
-    // kind, place, and PL2a's typed place name (precision, day, month, year and the member checkbox were the form's).
-    expect(scans.flatMap((s) => s.fields)).toHaveLength(3);
+    // The search field, then the town name, country and US state.
+    expect(scans.flatMap((s) => s.fields)).toHaveLength(4);
     expect(fieldScan('x.tsx', 'const a = <input className="text-sm border" />;').problems).toEqual(['x.tsx:1 <input>']);
     expect(fieldScan('x.tsx', 'const FIELD = \'text-sm\'; const a = <select className={FIELD} />;').problems).toEqual(['x.tsx:1 <select>']);
   });
 
   it('PL2-UI4: the components count and filter nothing and never call confirm', () => {
-    expect(COMPONENTS.flatMap((f) => countingProblems(f, read(f)))).toEqual([]);
+    expect(COMPONENTS.map((f) => read(f).split(SLICE_NOT_A_FIGURE).length - 1)).toEqual([0, 1]);
+    expect(COMPONENTS.flatMap((f) => countingProblems(f, read(f).replace(SLICE_NOT_A_FIGURE, '')))).toEqual([]);
     expect(countingProblems('x.tsx', 'const n = plans.filter((p) => p.x).length; window.confirm("x");'))
       .toEqual(['x.tsx: .length at 34', 'x.tsx: plans.filter(', 'x.tsx: confirm(']);
     expect(countingProblems('x.tsx', 'const n = rows.reduce((a) => a + 1, 0); if (confirm("y")) {}')).toEqual(['x.tsx: .reduce(', 'x.tsx: confirm(']);

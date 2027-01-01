@@ -2,9 +2,12 @@
 // travel item form, the City parent choice, the counts, the chips and the item page. The components are rendered to static
 // markup with fabricated items and members; no request is made.
 //
+// TR1ac (plan/tasks/TR1ac-one-place-search/SPEC.md) replaced the catalog picker with one search field: U1 now asserts the
+// search's Antarctica row, and U6 counts the fields of the search (`TripPlaceAdder`) and the typed-town fields.
+//
 // FABRICATED: towns "Zqtown" and "Zqville", members and items named `ZQPL6 …`.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
@@ -16,13 +19,14 @@ import { PLACE_TERRITORIES } from '@b8/contracts/placesTerritories';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import type { TripDetail } from '@b8/contracts/trips';
 import { CITY_PARENT_TERRITORIES, CityTypedFields, TERRITORY_PARENT_PREFIX } from '@/components/CityPlacePicker';
-import PlacePlanPlace from '@/components/PlacePlanPlace';
+import TripPlaceAdder, { PlaceSearchOption } from '@/components/TripPlaceAdder';
 import PlacesMembers from '@/components/PlacesMembers';
 import TripItemForm from '@/components/TripItemForm';
 import TripItemHeader from '@/components/TripItemHeader';
 import { placesLine } from '@/components/TripItemsList';
 import { countryFlag, placeFlag } from './flag';
 import { countsText, mapLabel } from './pins';
+import { mergePlaceResults, searchCatalog } from './placeSearch';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -32,26 +36,26 @@ const noop = () => {};
 /** U+1F1E6 U+1F1F6: the regional indicators A and Q. */
 const AQ_FLAG = String.fromCodePoint(0x1f1e6, 0x1f1f6);
 const fields = (html: string) => html.match(/<(input|select|textarea)\b[^>]*>/g) ?? [];
-const picker = (kind: 'country' | 'territory', code = '') => renderToStaticMarkup(createElement(PlacePlanPlace, {
-  mode: 'catalog', kind, code, name: '', busy: false, onMode: noop, onKind: noop, onCode: noop, onName: noop,
-}));
+const adder = () => renderToStaticMarkup(createElement(TripPlaceAdder, { busy: false, onAddPlace: () => null, onAddCity: () => null }));
 const typedFields = (country: string) => renderToStaticMarkup(createElement(CityTypedFields, {
   name: '', country, state: '', busy: false, error: null, onName: noop, onCountry: noop, onState: noop, onAdd: noop,
 }));
 const TERRITORY_GROUP = /<optgroup label="Territories" data-city-territories="">[\s\S]*?<\/optgroup>/;
 const counts = (territories: number) => ({ countries: 3, states: 1, parks: 2, territories, cities: 4 });
 
-describe('PL6-U1: the Country list holds Antarctica as a territory, with its flag', () => {
-  it('every territory, AQ among them, as t:<code>', () => {
-    const codes = [...picker('country').matchAll(/<option value="t:([A-Z]{2})">/g)].map((m) => m[1]);
-    expect(codes.sort()).toEqual(PLACE_TERRITORIES.map((t) => t.code).sort());
-    expect(codes).toHaveLength(47);
+describe('PL6-U1: the search finds Antarctica as a territory, with its flag (TR1ac)', () => {
+  it('every territory, AQ among them, is a territory hit of the search', () => {
+    const found = PLACE_TERRITORIES.filter((t) => searchCatalog(t.name).some((h) => h.key === `territory:${t.code}`));
+    expect(found).toHaveLength(47);
   });
-  it('the option reads the flag and "Antarctica"', () => {
-    expect(picker('territory')).toContain(`<option value="t:AQ">${AQ_FLAG} Antarctica</option>`);
+  it('the row reads the flag, "Antarctica" and the word Country', () => {
+    const [row] = mergePlaceResults('antarctica', null);
+    expect(row.key).toBe('territory:AQ');
+    const html = renderToStaticMarkup(createElement(PlaceSearchOption, { row, id: 'o', active: false, busy: false, onPick: noop }));
+    expect(html).toContain(`${AQ_FLAG}</span><span class="min-w-0 flex-1 break-words">Antarctica</span><span class="shrink-0 text-xs text-gray-400">Country</span>`);
   });
-  it('Antarctica is never offered as a country', () => {
-    expect(picker('country')).not.toContain('<option value="AQ">');
+  it('Antarctica is never a country row', () => {
+    expect(searchCatalog('antarctica').some((h) => h.key === 'country:AQ')).toBe(false);
     expect(PLACE_COUNTRIES.some((c) => c.code === 'AQ')).toBe(false);
   });
 });
@@ -115,14 +119,15 @@ describe('PL6-U5: chips and screen-reader text', () => {
 });
 
 describe('PL6-U6: no new field; the fields touched keep text-base sm:text-sm', () => {
-  it('the two pickers hold as many fields as before PL6 (4 and 3)', () => {
+  it('the typed-town fields hold 3 fields (name, country, state) and the search 1 (TR1ac); the old picker is gone', () => {
     const count = (f: string) => (read(f).match(/<(input|select|textarea)\b/g) ?? []).length;
-    expect(count('components/CityPlacePicker.tsx')).toBe(4);
-    expect(count('components/PlacePlanPlace.tsx')).toBe(3);
+    expect(count('components/CityPlacePicker.tsx')).toBe(3);
+    expect(count('components/TripPlaceAdder.tsx')).toBe(1);
+    expect(existsSync(join(WEB, 'components', 'PlacePlanPlace.tsx'))).toBe(false);
   });
-  it('every rendered field of the Territory picker, the parent choice and the form is 16 px on a phone', () => {
+  it('every rendered field of the search, the parent choice and the form is 16 px on a phone', () => {
     const form = renderToStaticMarkup(createElement(TripItemForm, { item: null, members: [], today: '2050-01-01', onDone: noop, initialPlaces: [{ kind: 'territory', code: 'AQ' }] }));
-    const all = [...fields(picker('territory', 'AQ')), ...fields(typedFields('t:PF')), ...fields(form)];
+    const all = [...fields(adder()), ...fields(typedFields('t:PF')), ...fields(form)];
     expect(all.length).toBeGreaterThanOrEqual(5);
     for (const f of all) expect(f).toContain('text-base sm:text-sm');
   });

@@ -4,8 +4,8 @@
 //
 // THE FIELDS. A name (required), the period in exact days, a month or a year with the month behaviour of the former trip
 // form (one Month field, "+ Spans several months" for the end), OR "No date" (an undated item, which the form says will be
-// in Past); a budget (blank is none, as the former trip form had it), a note, the places (any number: a catalog country, US state or national
-// park, or a typed name inside a catalog country or US state, picked with PL2a's own `PlacePlanPlace`), the household
+// in Past); a budget (blank is none, as the former trip form had it), a note, the places (any number: a catalog country,
+// territory, US state or national park, or a city, picked from one search field since TR1ac, `TripPlaceAdder`), the household
 // members who went (one toggle each), and "We already went" (D12), shown only where `offersAlreadyWent` allows it.
 //
 // WHAT IS SENT IS DECIDED BY PURE FUNCTIONS (`createItemBody`, `editItemBody` in lib/travel/travelPage.ts, unit-tested):
@@ -19,14 +19,14 @@
 // its own sentence, shown inline, the item unchanged). The form refuses to add the same place twice before sending, so
 // the common slip never costs a round trip.
 //
-// CITIES (PL4, plan/tasks/PL4-travel-cities/SPEC.md R1). Above the place picker a two-way switch chooses what to add: a
-// "Country, state or park" (PL2a's own picker, its two modes and labels untouched) or a "City" (`CityPlacePicker`: a search
-// over the bundled list, or a typed town with its country and, for the United States, its state). The cities are their own
-// chips after the places, with the parent's flag and label, and their own list in the request (`cities`), sent only when
-// it changed, exactly as `places` is. A city already on the item is refused here before any request.
+// CITIES (PL4, plan/tasks/PL4-travel-cities/SPEC.md R1). Since TR1ac (plan/tasks/TR1ac-one-place-search/SPEC.md) one
+// "Add a place" field lists catalog places and bundled cities together, and ends with a row that adds a typed town with its
+// country and, for the United States, its state. The cities are their own chips after the places, with the parent's flag
+// and label, and their own list in the request (`cities`), sent only when it changed, exactly as `places` is. A city
+// already on the item is refused here before any request.
 //
-// TERRITORIES (PL5). The place picker's Kind offers Territory beside Country, US state and National park, in "From the
-// list" only; a territory chip reads its name with its own flag. A town in a territory is added in City mode.
+// TERRITORIES (PL5). A territory is found by the same field and reads as a country there (PL5a); a territory chip reads
+// its name with its own flag. A town in a territory is added as a city.
 //
 // PLACE DATES (TR1u, plan/tasks/TR1u-place-visit-date/SPEC.md R6). Every place chip and city chip has its own optional
 // visit date (`data-place-date`, a native date field named after the place). Its `min` and `max` follow the period AS TYPED
@@ -56,7 +56,8 @@ import { cityLabel } from '@b8/contracts/travelCities';
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
 const LABEL = 'text-xs font-medium text-gray-500';
 // TR1w: the period controls (with the month field) and the "what to add" pickers moved to `TripPeriodFields` and
-// `TripPlaceAdder`, shared with the inline editors of the item page; their markup is unchanged (acceptance #3).
+// `TripPlaceAdder`, shared with the inline editors of the item page; their markup is unchanged (acceptance #3). TR1ac
+// then rewrote the adder into one search field; the rest of the form stays pinned (tripItemFormMarkup.test.ts).
 
 export interface FormMember {
   id: number;
@@ -118,7 +119,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   const endPending = v.dated && v.precision !== 'day' && spans && v.end === '';
   const ready = v.name.trim() !== '' && (!v.dated || v.start !== '') && !endPending;
 
-  // The pickers (`TripPlaceAdder`) refuse a blank typed name themselves; the form refuses a place or city already on it.
+  // The adder (`TripPlaceAdder`) refuses a blank typed town name itself; the form refuses a place or city already on it.
   function addPlace(place: TripItemPlaceKey): string | null {
     if (v.places.some((p) => samePlaces([p], [place]))) return 'That place is already on this item.';
     set({ places: [...v.places, place] });

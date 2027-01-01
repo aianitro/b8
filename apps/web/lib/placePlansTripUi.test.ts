@@ -10,6 +10,14 @@
 // component left (`PlacePlanPlace`) and UI6's rules over it and over both Travel pages. Removed: UI2 to
 // UI5 (the trip link on a plan row, the Trip select, the trip page section) and UI1's counts of the
 // removed files, each listed in EVIDENCE-TV1d.md.
+//
+// TR1ac (plan/tasks/TR1ac-one-place-search/SPEC.md): `PlacePlanPlace` was deleted with the old place picker, so the
+// PlacePlan* file list would be empty and every scan over it vacuous. The scans now name the two files that took over
+// adding a place: the one search field (`TripPlaceAdder`) and the typed-town fields (`CityPlacePicker`). One line of
+// `CityPlacePicker` slices a string by a prefix's length (`typedCity`, pinned unchanged by the spec); it is not a figure
+// on screen, so that exact text, and only it, is taken out before the length rule reads the file. The rule that a plan
+// component imports nothing from the trips contract does not apply to the adder, which hands trip item places over
+// (`TripItemPlaceKey`) and did so before TR1ac.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,7 +31,11 @@ const WEB = fileURLToPath(new URL('../', import.meta.url));
 const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
 const PLAN_COMPONENTS = readdirSync(join(WEB, 'components')).filter((f) => /^PlacePlan[A-Za-z]*\.tsx$/.test(f)).map((f) => `components/${f}`);
-const COMPONENTS = PLAN_COMPONENTS;
+const COMPONENTS = ['components/TripPlaceAdder.tsx', 'components/CityPlacePicker.tsx'];
+/** The one string slice in the scanned files (see the header); never a figure. */
+const SLICE_NOT_A_FIGURE = 'country.slice(TERRITORY_PARENT_PREFIX.length)';
+/** The adder adds trip item places, so it reads the trips contract's place key (see the header). */
+const READS_TRIPS = ['components/TripPlaceAdder.tsx'];
 
 const parse = (file: string, text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function walk(node: ts.Node, visit: (n: ts.Node) => void): void {
@@ -54,22 +66,23 @@ describe('trip link UI (PL2b-UI1 to UI6)', () => {
   it('PL2b-UI1: every field carries text-base sm:text-sm, the new totals are exact, and the scan catches a bad field', () => {
     const scans = COMPONENTS.map((f) => fieldScan(f, read(f)));
     expect(scans.flatMap((s) => s.problems)).toEqual([]);
-    // TV1d: the picker's three fields are the plan components' total (the form's six and the trip page's select went).
-    expect(PLAN_COMPONENTS).toEqual(['components/PlacePlanPlace.tsx']);
-    expect(PLAN_COMPONENTS.flatMap((f) => fieldScan(f, read(f)).fields)).toHaveLength(3);
+    // TR1ac: no PlacePlan* component is left; the search field and the three typed-town fields are the total.
+    expect(PLAN_COMPONENTS).toEqual([]);
+    expect(COMPONENTS.flatMap((f) => fieldScan(f, read(f)).fields)).toHaveLength(4);
     // The scan is not vacuous.
     expect(fieldScan('x.tsx', 'const a = <select data-plan-field="trip" className="text-sm" />;').problems).toEqual(['x.tsx:1 <select>']);
     expect(fieldScan('x.tsx', 'const FIELD = \'text-sm\'; const a = <select className={FIELD} />;').problems).toEqual(['x.tsx:1 <select>']);
   });
 
   it('PL2b-UI6: the PL2 UI rules hold for the new code, neither page reads a clock, and both stay server components', () => {
+    expect(COMPONENTS.map((f) => read(f).split(SLICE_NOT_A_FIGURE).length - 1)).toEqual([0, 1]);
     for (const f of COMPONENTS) {
-      const code = strip(read(f));
+      const code = strip(read(f)).replace(SLICE_NOT_A_FIGURE, '');
       expect(code, f).not.toMatch(/\.reduce\(/);
       expect(code, f).not.toMatch(/window\.confirm|(^|[^.\w])confirm\(/);
       expect(code, f).not.toMatch(/dangerouslySetInnerHTML/);
       expect(read(f), f).not.toMatch(/mapWorld|mapUs/);
-      expect(read(f), f).not.toMatch(/from '@b8\/contracts\/trips'|from '\.\/trips'/);
+      if (!READS_TRIPS.includes(f)) expect(read(f), f).not.toMatch(/from '@b8\/contracts\/trips'|from '\.\/trips'/);
       expect(code, f).not.toMatch(/new Date\(|Date\.now|Date\.UTC/);
       for (const m of code.matchAll(/\.length\b(?!\s*(?:===\s*0|>\s*0|\?))/g)) expect(`${f}: .length at ${m.index}`).toBe('no .length shown as a figure');
     }

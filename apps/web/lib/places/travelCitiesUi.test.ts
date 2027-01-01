@@ -2,8 +2,11 @@
 // counts and labels, the item page's unresolved sentence, and that no client file reaches the list or the geocoder. The
 // components are rendered to static markup with fabricated items and members; no request is made (the search component's
 // effect does not run in a static render, and its parts are rendered directly).
+//
+// TR1ac (plan/tasks/TR1ac-one-place-search/SPEC.md) folded the City mode into one "Add a place" search (`TripPlaceAdder`):
+// U1 and U2 now render that search's field and rows, U7's route check reads the adder, and U8 asserts that the old mode
+// switches are gone. U3 to U6 are unchanged.
 
-import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,11 +14,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { TripDetail } from '@b8/contracts/trips';
-import CityPlacePicker, { CityResults, CityTypedFields } from '@/components/CityPlacePicker';
+import { CityTypedFields } from '@/components/CityPlacePicker';
+import TripPlaceAdder, { PlaceSearchOption, PlaceSearchResults } from '@/components/TripPlaceAdder';
 import TripItemForm from '@/components/TripItemForm';
 import TripItemHeader from '@/components/TripItemHeader';
 import { placesLine } from '@/components/TripItemsList';
 import { countsText } from './pins';
+import { mergePlaceResults } from './placeSearch';
 import { CITY_UNRESOLVED_TEXT, cityFlag, cityText, createItemBody, editItemBody, formValueOf } from '../travel/travelPage';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
@@ -40,44 +45,48 @@ const DETAIL: TripDetail = {
 /** Every opening tag of a form field in the markup. */
 const fields = (html: string) => html.match(/<(input|select|textarea)\b[^>]*>/g) ?? [];
 
-describe('PL4-U1: City mode fields are 16 px on a phone and its rows 44 px', () => {
+const SPRINGFIELDS = [
+  { key: 's:IL:3979:-8964', name: 'Springfield', parentKind: 'state' as const, code: 'IL', label: 'Springfield, Illinois' },
+  { key: 's:MO:3718:-9332', name: 'Springfield', parentKind: 'state' as const, code: 'MO', label: 'Springfield, Missouri' },
+];
+/** The result list as the adder draws it for `query`, with the given city answer. */
+const list = (query: string, cities: typeof SPRINGFIELDS) => renderToStaticMarkup(createElement(PlaceSearchResults, {},
+  ...mergePlaceResults(query, cities).map((row) => createElement(PlaceSearchOption, { key: row.key, row, id: row.key, active: false, busy: false, onPick: noop }))));
+
+describe('PL4-U1: the search field and typed fields are 16 px on a phone and the rows 44 px', () => {
   it('the search field, the typed fields and the result rows', () => {
-    const search = renderToStaticMarkup(createElement(CityPlacePicker, { busy: false, onAdd: () => true }));
+    const search = renderToStaticMarkup(createElement(TripPlaceAdder, { busy: false, onAddPlace: () => null, onAddCity: () => null }));
     const typed = renderToStaticMarkup(createElement(CityTypedFields, {
       name: '', country: 'US', state: '', busy: false, error: null, onName: noop, onCountry: noop, onState: noop, onAdd: noop,
     }));
     const all = [...fields(search), ...fields(typed)];
     expect(all.length).toBe(4);
     for (const f of all) expect(f).toContain('text-base sm:text-sm');
-    const results = renderToStaticMarkup(createElement(CityResults, {
-      results: [{ key: 's:IL:4185:-8764', name: 'Chicago', parentKind: 'state', code: 'IL', label: 'Chicago, Illinois' }], busy: false, onPick: noop,
-    }));
-    for (const b of [...(results.match(/<button\b[^>]*>/g) ?? []), ...(typed.match(/<button\b[^>]*>/g) ?? []), ...(search.match(/<button\b[^>]*>/g) ?? [])]) {
-      expect(b).toContain('min-h-11');
-    }
+    const results = list('chicago', [{ key: 's:IL:4185:-8764', name: 'Chicago', parentKind: 'state', code: 'IL', label: 'Chicago, Illinois' }]);
+    const buttons = [...(results.match(/<button\b[^>]*>/g) ?? []), ...(typed.match(/<button\b[^>]*>/g) ?? []), ...(search.match(/<button\b[^>]*>/g) ?? [])];
+    expect(buttons.length).toBeGreaterThanOrEqual(2);
+    for (const b of buttons) expect(b).toContain('min-h-11');
   });
-  it('the form offers City beside the existing place picker, 44 px toggles', () => {
+  it('the form has none of the old mode switches or pickers (TR1ac R1)', () => {
     const html = renderToStaticMarkup(createElement(TripItemForm, { item: null, members: [], today: '2050-01-01', onDone: noop }));
-    expect(html).toMatch(/<button[^>]*data-place-what="city"[^>]*min-h-11[^>]*>City<\/button>/);
-    expect(html).toMatch(/data-place-what="place"[^>]*>Country, state or park<\/button>/);
+    expect(html.match(/data-place-search=""/g)).toHaveLength(1);
+    for (const gone of ['data-place-what', 'data-plan-mode', 'data-plan-field', 'data-item-add-place=""', 'data-city-picker', 'data-city-field="search"', 'data-city-typed-toggle', 'From the list', 'Type a place', 'Find a city', 'Not in the list? Type the town', '>Add place</button>', 'Country, state or park</button>']) {
+      expect(html, gone).not.toContain(gone);
+    }
   });
 });
 
 describe('PL4-U2: the search results are an in-flow list', () => {
   it('is a plain ul, not positioned over the page, labelled by flag and label', () => {
-    const html = renderToStaticMarkup(createElement(CityResults, {
-      results: [
-        { key: 's:IL:3979:-8964', name: 'Springfield', parentKind: 'state', code: 'IL', label: 'Springfield, Illinois' },
-        { key: 's:MO:3718:-9332', name: 'Springfield', parentKind: 'state', code: 'MO', label: 'Springfield, Missouri' },
-      ], busy: false, onPick: noop,
-    }));
-    const list = html.match(/<ul[^>]*data-city-results[^>]*>/)?.[0] ?? '';
-    expect(list).not.toBe('');
-    expect(list).not.toMatch(/absolute|fixed|z-\d/);
+    const html = list('springfield', SPRINGFIELDS);
+    const ul = html.match(/<ul[^>]*data-place-results[^>]*>/)?.[0] ?? '';
+    expect(ul).not.toBe('');
+    expect(ul).not.toMatch(/absolute|fixed|z-\d/);
     expect(html).toContain('Springfield, Illinois');
     expect(html).toContain('Springfield, Missouri');
     expect(html).toContain(US);
-    expect(renderToStaticMarkup(createElement(CityResults, { results: [], busy: false, onPick: noop }))).toContain('data-city-none');
+    // No "no city matches" sentence any more: the "+ Add …" row after the results takes its place.
+    expect(html).not.toContain('data-city-none');
   });
 });
 
@@ -148,19 +157,19 @@ describe('PL4-U7: no client file imports the list or the geocoder', () => {
       .filter((f) => /places\/cityList|places\/geocode|geocodeCacheStore/.test(readFileSync(f, 'utf8')))
       .map((f) => relative(WEB, f));
     expect(offenders).toEqual([]);
-    expect(readFileSync(join(WEB, 'components/CityPlacePicker.tsx'), 'utf8')).toContain('/api/v1/travel/cities/search');
+    // TR1ac: the search route is asked from the one search field.
+    expect(readFileSync(join(WEB, 'components/TripPlaceAdder.tsx'), 'utf8')).toContain('/api/v1/travel/cities/search');
   });
 });
 
-describe('PL4-U8: the existing typed-place mode is unchanged', () => {
-  // PL5 edited PlacePlanPlace on purpose (Territory in the catalog mode, R10), so the "file untouched" check gave way to
-  // its rendered behaviour: the two modes, their labels and the Add button below, and the typed mode's Country and State.
-  it('leaves PlacePlanPlace untouched and still renders its two modes and labels', () => {
-    void execFileSync;
+describe('PL4-U8: the typed-place mode is gone (TR1ac R1, R7)', () => {
+  // PL2a's typed places are no longer created from the form; the old mode switch, its labels and its Add button are gone.
+  it('the form renders no mode switch, no "From the list", no "Type a place" and no Add place button', () => {
     const html = renderToStaticMarkup(createElement(TripItemForm, { item: null, members: [], today: '2050-01-01', onDone: noop }));
-    expect(html).toContain('data-plan-mode="catalog"');
-    expect(html).toContain('>From the list</button>');
-    expect(html).toContain('>Type a place</button>');
-    expect(html).toContain('>Add place</button>');
+    expect(html).not.toContain('data-plan-mode');
+    expect(html).not.toContain('>From the list</button>');
+    expect(html).not.toContain('>Type a place</button>');
+    expect(html).not.toContain('>Add place</button>');
+    expect(html).toContain('>Add a place</label>');
   });
 });
