@@ -9,6 +9,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Trash2 } from 'lucide-react';
 import type { TripCharge, TripDetail } from '@b8/contracts/trips';
 import { dayLabel, formatMoney, isNegative } from '@/lib/domain/trips';
 import { tripRequest } from '@/lib/tripsClient';
@@ -26,7 +27,7 @@ function ChargeRow({ trip, charge }: { trip: TripDetail; charge: TripCharge }) {
   }
 
   return (
-    <li data-charge-id={charge.transactionId} className="border-b border-gray-100 py-2 last:border-0">
+    <li data-charge-id={charge.transactionId} className="group border-b border-gray-100 py-2 last:border-0">
       <div className="flex items-baseline justify-between gap-3">
         <div className="min-w-0">
           <p className="break-words text-gray-900">{charge.merchant ?? 'Transaction'}</p>
@@ -43,8 +44,12 @@ function ChargeRow({ trip, charge }: { trip: TripDetail; charge: TripCharge }) {
           <option value="">Not on a planned item</option>
           {trip.lines.map((l) => <option key={l.id} value={String(l.id)}>{l.label}</option>)}
         </select>
+        {/* A bin on the right, shown on row hover or keyboard focus; always shown where there is no hover (phone). */}
         <button type="button" disabled={busy} onClick={() => run(() => tripRequest('DELETE', path))}
-          className="text-xs text-gray-400 underline hover:text-red-600 disabled:opacity-50">Remove from trip</button>
+          aria-label="Remove from trip" title="Remove from trip"
+          className="ml-auto rounded p-1 text-gray-400 opacity-0 transition-opacity hover:text-red-600 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 disabled:opacity-50">
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>
       {error && <p className="mt-1 text-xs text-red-500">{error}</p>}
     </li>
