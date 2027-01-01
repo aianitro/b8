@@ -14,8 +14,8 @@
 // the name and places follow, and the member dots sit on the right.
 //
 // The dots show every member who went, whatever the map's `who` focus: the focus decides which rows are listed, not
-// what a listed row says. Colour only, as on the map; the chips under the map pair each colour with a name, and the
-// dot carries the name as its accessible label. Long names and long place lists wrap inside the card (`min-w-0`,
+// what a listed row says. Each dot is the member's colour with the first letter of their name inside in the palette's ink
+// (owner 2027-01-01, as the phone chips under the map), and it carries the full name as its accessible label. Long names and long place lists wrap inside the card (`min-w-0`,
 // `break-words`), so nothing pushes a 390 px page sideways.
 //
 // TR1j (SPEC.md D8): with a year chosen and nothing left in the tab, the list area is the one sentence naming the year
@@ -129,6 +129,11 @@ export function flippedRanks(tab: TravelTab, dated: readonly TripSummary[]): Map
   return new Map(sorted.map((t, i) => [t.id, i]));
 }
 
+/** The first letter of a member's name, drawn inside their dot (same rule as the map chips' `initialOf`). */
+function initialOf(name: string): string {
+  return (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase();
+}
+
 function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number; newSummary?: string }) {
   const places = placesGroups(t);
   const body = (
@@ -174,9 +179,10 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
             {t.memberIds.map((id) => {
               const m = members.get(id);
               if (!m) return null;
-              const hex = (PIN_PALETTE.find((c) => c.key === m.pinColor) ?? PIN_PALETTE[0]).hex;
+              const colour = PIN_PALETTE.find((c) => c.key === m.pinColor) ?? PIN_PALETTE[0];
               return <span key={id} data-item-member={id} role="img" aria-label={m.displayName} title={m.displayName}
-                style={{ backgroundColor: hex }} className="inline-block h-3 w-3 shrink-0 rounded-full ring-1 ring-white" />;
+                style={{ backgroundColor: colour.hex, color: colour.ink }}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold leading-none ring-1 ring-white">{initialOf(m.displayName)}</span>;
             })}
           </span>
         ) : null}
