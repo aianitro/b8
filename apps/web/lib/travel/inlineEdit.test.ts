@@ -28,8 +28,8 @@ const ITEM: TripDetail = {
     { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null },
   ],
   cities: [
-    { name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2031-03-15' },
-    { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null },
+    { name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2031-03-15', onList: true },
+    { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null, onList: true },
   ],
   memberIds: [2],
   estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: '12.50', budgetDifference: '12.50', coverVersion: null, coverFocus: null,
@@ -165,7 +165,7 @@ describe('6. stale-date count', () => {
     const mixed: TripDetail = {
       ...ITEM,
       places: [{ kind: 'country', code: 'FR', visitedOn: '2030-06-15' }, { kind: 'country', code: 'JP', visitedOn: '2030-06-16' }],
-      cities: [{ name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2030-06-14' }],
+      cities: [{ name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2030-06-14', onList: true }],
     };
     expect(staleDateCount(mixed, { ...periodDraftOf(mixed), dated: false }, TODAY)).toBe(1);
   });

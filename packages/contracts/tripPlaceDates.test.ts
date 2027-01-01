@@ -229,7 +229,7 @@ describe('TR1U-C5 response schemas', () => {
     expect(TripItemPlaceSchema.safeParse({ kind: 'country', code: 'JP', visitedOn: '2026-3-14' }).success).toBe(false);
   });
   it('a city carries visitedOn as text or null, and old fixtures without it still parse', () => {
-    const base = { name: 'Zqville', parentKind: 'state', code: 'IL', source: 'list' };
+    const base = { name: 'Zqville', parentKind: 'state', code: 'IL', source: 'list', onList: true };
     expect(TripCitySchema.safeParse({ ...base, visitedOn: '2026-03-14' }).success).toBe(true);
     expect(TripCitySchema.safeParse({ ...base, visitedOn: null }).success).toBe(true);
     expect(TripCitySchema.safeParse(base).success).toBe(true);
@@ -243,8 +243,8 @@ describe('TR1U-C5 response schemas', () => {
     expect(compareTripItemPlaces(a, { ...a, visitedOn: '2001-01-01' })).toBe(0);
   });
   it('the cities order is by compareTripCities whatever the dates say', () => {
-    const early = { name: 'Zqaville', parentKind: 'state', code: 'IL', source: 'list', visitedOn: '2030-01-01' };
-    const late = { name: 'Zqbville', parentKind: 'state', code: 'IL', source: 'list', visitedOn: '2001-01-01' };
+    const early = { name: 'Zqaville', parentKind: 'state', code: 'IL', source: 'list', visitedOn: '2030-01-01', onList: true };
+    const late = { name: 'Zqbville', parentKind: 'state', code: 'IL', source: 'list', visitedOn: '2001-01-01', onList: true };
     expect(TripCitiesResponseSchema.safeParse([early, late]).success).toBe(true);
     expect(TripCitiesResponseSchema.safeParse([late, early]).success).toBe(false);
   });

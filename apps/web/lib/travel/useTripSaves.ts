@@ -117,6 +117,17 @@ export function useTripSaves(trip: TripDetail) {
     return 'failed';
   }, [queue, router, setField]);
 
+  /**
+   * TR1am: folds a change the server already stored by another route (a city's list flag) into the held item, and into the
+   * queue's base so a whole-list save built afterwards starts from it. It is not a save: no field state, no queue slot, so it
+   * never waits for, cancels or alters a save in flight. The route is then refreshed like after any save.
+   */
+  const adopt = useCallback((apply: (t: TripDetail) => TripDetail) => {
+    setServer((cur) => apply(cur));
+    queue.setBase(apply(queue.base()));
+    startRefresh(() => router.refresh());
+  }, [queue, router]);
+
   let shown = server;
   for (const p of pending) shown = p.apply(shown);
 
@@ -127,6 +138,7 @@ export function useTripSaves(trip: TripDetail) {
     server,
     fields,
     save: run,
+    adopt,
     /** Clears a field's message (an editor reopened after a refusal). */
     clear: (field: TripField) => setField(field, null),
   };

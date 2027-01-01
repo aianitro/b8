@@ -156,6 +156,11 @@ export interface StoredItemCity {
   source: CitySource;
   /** TR1u: the city's visit day as `visited_on::text`, NULL for none; optional as on `StoredItemPlace`. */
   visitedOn?: string | null;
+  /**
+   * TR1am: `on_list`, whether the /travel list names the city. The column is NOT NULL DEFAULT true, so every item read carries
+   * it; optional here only because the map's read (`travelStore.ts`) does not select it and must not learn it (SPEC.md D2).
+   */
+  onList?: boolean;
 }
 
 /** Whether a parent can hold a city today: in its catalog, and never the United States as a country (a US city needs a state). */
@@ -171,7 +176,9 @@ function cityParentInCatalog(c: { parentKind: CityParentKind; code: string }): b
 export function itemCitiesOf(rows: readonly StoredItemCity[]): TripCity[] {
   return rows
     .filter(cityParentInCatalog)
-    .map((r): TripCity => ({ name: r.name, parentKind: r.parentKind, code: r.code, source: r.source, visitedOn: r.visitedOn ?? null }))
+    // TR1am: `onList` is always present in the payload. A row read without the column (none of the item reads) means a
+    // city nobody has hidden, which is the column's own default, so it reads true; a stored false is kept as false.
+    .map((r): TripCity => ({ name: r.name, parentKind: r.parentKind, code: r.code, source: r.source, visitedOn: r.visitedOn ?? null, onList: r.onList !== false }))
     .sort(compareTripCities);
 }
 

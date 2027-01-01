@@ -172,7 +172,7 @@ describe('TR1U-I1: a date on every place kind', () => {
       ['country', 'DE', '', null], ['country', 'FR', '', '2026-03-10'], ['country', 'JP', 'Zqville', '2026-03-14'],
       ['state', 'CA', '', '2026-03-11'], ['park', 'yose', '', '2026-03-12'], ['territory', 'AS', '', '2026-03-13'],
     ]);
-    expect(d.cities).toEqual([{ name: LISTED.name, parentKind: 'country', code: 'FR', source: 'list', visitedOn: '2026-03-12' }]);
+    expect(d.cities).toEqual([{ name: LISTED.name, parentKind: 'country', code: 'FR', source: 'list', visitedOn: '2026-03-12', onList: true }]);
     expect(await datesOf(d.id)).toEqual({
       'country:FR:': '2026-03-10', 'state:CA:': '2026-03-11', 'park:yose:': '2026-03-12', 'territory:AS:': '2026-03-13',
       'country:JP:Zqville': '2026-03-14', 'country:DE:': null, [LISTED_ROW]: '2026-03-12',
@@ -181,7 +181,7 @@ describe('TR1U-I1: a date on every place kind', () => {
   });
   it('a typed unlisted town takes a date too (saved unresolved)', async () => {
     const d = detailOf(await api.create(item('I1 typed', { cities: [zqtown('2026-03-13')] })), 201);
-    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: '2026-03-13' }]);
+    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: '2026-03-13', onList: true }]);
   });
   it('the item list (GET /trips) carries visitedOn on every entry', async () => {
     const r = await api.list('past');

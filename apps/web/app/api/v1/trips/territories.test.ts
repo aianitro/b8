@@ -166,7 +166,7 @@ describe('PL5-I3: a territory with a typed name is refused', () => {
 describe('PL5-I4: PATCH replaces places and cities independently', () => {
   it('places: [] keeps a territory city; cities: [] keeps a territory place', async () => {
     const d = detailOf(await api.create(item('I4', { places: [PF, { kind: 'territory', code: 'GL' }], cities: [{ listKey: PAPEETE.key }] })), 201);
-    expect(d.cities).toEqual([{ name: 'Papeete', parentKind: 'territory', code: 'PF', source: 'list', visitedOn: null }]);
+    expect(d.cities).toEqual([{ name: 'Papeete', parentKind: 'territory', code: 'PF', source: 'list', visitedOn: null, onList: true }]);
     const a = detailOf(await api.patch(d.id, { places: [] }));
     expect(a.places).toEqual([]);
     expect(a.cities).toHaveLength(1);
@@ -222,7 +222,7 @@ describe('PL5-I6: a city under a territory', () => {
   });
   it('typed: one stubbed call with countrycodes pf and no state key, geocoded and cached under territory', async () => {
     const d = detailOf(await api.create(item('I6 typed', { cities: [{ parentKind: 'territory', code: 'PF', name: 'Zqtown' }] })), 201);
-    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'geocoded', visitedOn: null }]);
+    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'geocoded', visitedOn: null, onList: true }]);
     expect(calls).toHaveLength(1);
     expect(calls[0].searchParams.get('countrycodes')).toBe('pf');
     expect(calls[0].searchParams.has('state')).toBe(false);
@@ -232,7 +232,7 @@ describe('PL5-I6: a city under a territory', () => {
   it('a result in the sovereign country is refused: saved unresolved', async () => {
     answer = (url) => json([{ lat: '48.1', lon: '2.1', category: 'place', type: 'town', name: url.searchParams.get('city'), address: { town: url.searchParams.get('city'), country: 'France', country_code: 'fr' } }]);
     const d = detailOf(await api.create(item('I6 sovereign', { cities: [{ parentKind: 'territory', code: 'PF', name: 'Zqville' }] })), 201);
-    expect(d.cities).toEqual([{ name: 'Zqville', parentKind: 'territory', code: 'PF', source: 'unresolved', visitedOn: null }]);
+    expect(d.cities).toEqual([{ name: 'Zqville', parentKind: 'territory', code: 'PF', source: 'unresolved', visitedOn: null, onList: true }]);
     expect(calls).toHaveLength(1);
   });
   it('a typed territory city with a bad parent is refused: country PR, territory FR', async () => {

@@ -66,9 +66,10 @@ import { NO_MEMBER_NOTE, sameCities, samePlaces } from '@/lib/travel/travelPage'
 import { removeCover, saveCoverFocus, uploadCover } from '@/lib/travel/coverPhoto';
 import { DEFAULT_FOCUS, dragFocus, nudgeFocus, overflowOf, sameFocus, type AxisPx } from '@/lib/travel/coverFocus';
 import {
-  cityAdd, cityDate, cityRemove, cityUndo, memberToggle, nameSave, noteSave, offersWentChip, periodSave, placeAdd, placeDate,
-  placeRemove, placeUndo, wentSave,
+  cityAdd, cityDate, cityListBody, cityRemove, cityUndo, memberToggle, nameSave, noteSave, offersWentChip, periodSave, placeAdd, placeDate,
+  placeRemove, placeUndo, wentSave, withCityOnList,
 } from '@/lib/travel/inlineEdit';
+import type { TripCity, TripCityOnListResponse } from '@b8/contracts/travelCities';
 import { useTripSaves } from '@/lib/travel/useTripSaves';
 import { newPlacesForDraft, type NewPlaceDraft, type NewPlaceItem } from '@/lib/travel/newPlaces';
 import TripItemAnswer from './TripItemAnswer';
@@ -96,7 +97,7 @@ export default function TripItemHeader({ trip, members, today, history = null }:
   history?: readonly NewPlaceItem[] | null;
 }) {
   const router = useRouter();
-  const { shown, server, fields, save, clear } = useTripSaves(trip);
+  const { shown, server, fields, save, clear, adopt } = useTripSaves(trip);
   const [menu, setMenu] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -264,6 +265,18 @@ export default function TripItemHeader({ trip, members, today, history = null }:
     const note = draft.trim();
     void save('note', (b) => noteSave(b, draft), (t) => ({ ...t, note: note === '' ? null : note }));
   };
+  // TR1am: a city's eye. One small write to the city-list route, never a whole cities list; on success the stored flag the
+  // route answered goes into the held item (so a later list save cannot send a stale one), on failure nothing changes here
+  // and the list puts the line back.
+  const listCity = async (city: TripCity, onList: boolean): Promise<boolean> => {
+    try {
+      const answered = await tripRequest<TripCityOnListResponse>('PATCH', `/api/v1/trips/${shown.id}/city-list`, cityListBody(city, onList));
+      adopt((t) => withCityOnList(t, answered.city));
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const placeField = (e: PlaceEntry) => (e.type === 'place' ? 'places' : 'cities');
   const withDate = (t: TripDetail, e: PlaceEntry, day: string | null): TripDetail => (e.type === 'place'
     ? { ...t, places: t.places.map((p) => (samePlaces([p], [e.place]) ? { ...p, visitedOn: day } : p)) }
@@ -373,7 +386,7 @@ export default function TripItemHeader({ trip, members, today, history = null }:
             <h2 className="text-xs font-medium text-gray-400">Places</h2>
             <FieldTick state={fields.places ?? fields.cities} />
           </div>
-          <TripPlacesEdit trip={shown} today={today} newPlaces={newPlaces}
+          <TripPlacesEdit trip={shown} today={today} newPlaces={newPlaces} onCityList={listCity}
             onRemove={(e) => save(placeField(e), (b) => (e.type === 'place' ? placeRemove(b, e.place) : cityRemove(b, e.city)), (t) => without(t, e))}
             onRestore={(e) => { void save(placeField(e), (b) => (e.type === 'place' ? placeUndo(b, e.place) : cityUndo(b, e.city))); }}
             onDate={(e, day) => { void save(placeField(e), (b) => (e.type === 'place' ? placeDate(b, e.place, day, today) : cityDate(b, e.city, day, today)), (t) => withDate(t, e, day)); }}

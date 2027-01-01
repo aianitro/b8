@@ -372,8 +372,8 @@ describe('PL5-C8 city parent rules', () => {
   });
 
   it('a response entry under a territory parent is accepted, one outside the catalog is not', () => {
-    expect(TripCitySchema.safeParse({ name: 'Zqtown', parentKind: 'territory', code: 'PR', source: 'list' }).success).toBe(true);
-    expect(TripCitySchema.safeParse({ name: 'Zqtown', parentKind: 'territory', code: 'FR', source: 'list' }).success).toBe(false);
+    expect(TripCitySchema.safeParse({ name: 'Zqtown', parentKind: 'territory', code: 'PR', source: 'list', onList: true }).success).toBe(true);
+    expect(TripCitySchema.safeParse({ name: 'Zqtown', parentKind: 'territory', code: 'FR', source: 'list', onList: true }).success).toBe(false);
   });
 });
 

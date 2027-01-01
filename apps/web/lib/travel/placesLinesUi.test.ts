@@ -16,7 +16,7 @@ describe('TR1ah: places on a list row as four lines', () => {
         { kind: 'territory', code: 'CW' },
         { kind: 'state', code: 'NV' },
       ],
-      cities: [{ name: 'Zqtown', parentKind: 'state', code: 'CA', source: 'unresolved' }],
+      cities: [{ name: 'Zqtown', parentKind: 'state', code: 'CA', source: 'unresolved', onList: true }],
     });
     expect(lines).toHaveLength(4);
     expect(lines[0]).toBe(`${flag('US')} United States, ${flag('CW')} Curaçao`);

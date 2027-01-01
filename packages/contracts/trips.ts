@@ -15,7 +15,8 @@
 //   GET    /trips/[id]/cover                    —                     → the stored image bytes (not JSON, no envelope)
 //   DELETE /trips/[id]/cover                    —                     → TripCoverResponseSchema (coverVersion: null)
 //   PATCH  /trips/[id]/cover                    TripCoverFocusRequestSchema → TripCoverFocusResponseSchema (TR1aj; 404 when the item has no photo, never inserts)
-//   GET    /trips/rollup?year=                  TripRollupQuerySchema → TripRollupResponseSchema
+//   PATCH  /trips/[id]/city-list                TripCityOnListRequestSchema → TripCityOnListResponseSchema (TR1am, travelCities.ts; 404 when the item has no such city, never inserts)
+//   GET    /trips/rollup?year=                TripRollupQuerySchema → TripRollupResponseSchema
 //   GET    /trips/[id]/candidates               —                     → TripCandidatesResponseSchema
 //   GET    /transactions/[id]/trip              —                     → TripLinkReadResponseSchema
 //   PUT    /transactions/[id]/trip              TripLinkPutRequestSchema → TripLinkPutResponseSchema

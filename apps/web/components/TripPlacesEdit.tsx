@@ -23,11 +23,21 @@
 // line of its place, else on the first typed-place or city line holding it, which then names the category ("New state") so
 // it is not read as "this town is new". It follows the label in the line's flow and wraps with it. The same history reaches
 // the adder for its badges. With no marks prop (a failed history read) the list renders exactly as before.
+//
+// ON THE LIST (TR1am, plan/tasks/TR1am-city-list-toggle/SPEC.md R6, R7). Each city line, and only a city line, has one more
+// control first in its controls: an eye. It says whether the /travel list names that city: an eye with "Hide from list" while
+// it does, an eye-off with "Show on list" (and the label muted, the line marked `data-city-hidden`) while it does not. The
+// state is in the name, so there is no `aria-pressed`. Unlike the date and the remove controls it is NEVER hidden until
+// hover: a hidden city must read as hidden at every width. It is not a list save: one tap calls `onCityList`, which the head
+// sends to the small `PATCH /api/v1/trips/[id]/city-list` route. The line flips at once; the button is disabled until the
+// answer so two taps cannot race; a failure puts the line back and says so in one sentence (`CITY_LIST_FAILED`), which the
+// next success clears. The whole-list saves of the other controls are not touched by it. The rest of the line's markup is
+// byte for byte what it was (cityListUi TRAM-U7).
 
-import { useEffect, useRef, useState } from 'react';
-import { CalendarPlus, Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { CalendarPlus, Eye, EyeOff, Plus, X } from 'lucide-react';
 import { travelPlaceLabel } from '@b8/contracts/travel';
-import type { TripCity } from '@b8/contracts/travelCities';
+import { cityIdentity, type TripCity } from '@b8/contracts/travelCities';
 import { tripPlaceDateLabel, type TripDetail, type TripItemPlace, type TripItemPlaceKey } from '@b8/contracts/trips';
 import { placeFlag } from '@/lib/places/flag';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
@@ -42,10 +52,21 @@ const UNDO_MS = 5000;
 /** An icon control of a line: 44 px on a phone, always visible there; from `sm` up shown on hover or keyboard focus. */
 const LINE_CONTROL = 'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10 sm:min-h-5 sm:min-w-5 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:focus-visible:opacity-100';
 
+/** TR1am: the one sentence a failed list toggle leaves (SPEC.md R7, A0 question 6). */
+export const CITY_LIST_FAILED = 'Could not change that city. It is back as it was.';
+/**
+ * TR1am: the eye of a city line. The line control's size and colours, but always visible (no `sm:opacity-0`): the icon is
+ * the only sign that a city is hidden from the list. Disabled (and dimmed) while its request is out.
+ */
+const LIST_CONTROL = 'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10 disabled:opacity-50 sm:min-h-5 sm:min-w-5';
+
+/** TR1am: the stand-in when no handler is wired: nothing is stored, so the line goes back with the sentence. */
+const NO_CITY_LIST = async (): Promise<boolean> => false;
+
 /** A place or a city of the list, as one thing the controls act on. */
 export type PlaceEntry = { type: 'place'; place: TripItemPlace } | { type: 'city'; city: TripCity };
 
-export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDate, onAddPlace, onAddCity, newPlaces }: {
+export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDate, onAddPlace, onAddCity, onCityList = NO_CITY_LIST, newPlaces }: {
   trip: TripDetail;
   today: string;
   onRemove: (entry: PlaceEntry) => Promise<SaveResult>;
@@ -53,12 +74,20 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   onDate: (entry: PlaceEntry, day: string | null) => void;
   onAddPlace: (place: TripItemPlaceKey) => string | null;
   onAddCity: (city: FormCity) => string | null;
+  /**
+   * TR1am: sets one city's list flag; resolves true once the server stored it, false when the request failed. Optional only
+   * so a static render that wires no saves (the markup tests) still draws the list; without it a tap reads as a failure.
+   */
+  onCityList?: (city: TripCity, onList: boolean) => Promise<boolean>;
   /** TR1ae: the item's first-time marks and the context for the adder's badges; absent when the history could not be read. */
   newPlaces?: { marks: readonly NewPlaceMark[]; context: NewPlaceContext };
 }) {
   const [undo, setUndo] = useState<{ entry: PlaceEntry; label: string } | null>(null);
   const [dating, setDating] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // TR1am: the flag each city is being set to while its request is out (by identity), and whether the last one failed.
+  const [listing, setListing] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [listFailed, setListFailed] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
   const bounds = storedDateBounds(trip, today);
 
@@ -71,6 +100,21 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   async function remove(entry: PlaceEntry, label: string) {
     // One live Undo per list (Q3): a newer removal replaces the older one.
     if (await onRemove(entry) === 'saved') setUndo({ entry, label });
+  }
+
+  /**
+   * TR1am: one tap on a city's eye. The wanted flag shows at once (held in `listing`, over the item's own), the button stays
+   * disabled until the answer, and then the hold is dropped: on success the head has already put the stored flag into the
+   * item it passes down, so the line keeps the new state; on failure the item still carries the old one, so the line goes
+   * back by itself, with the sentence.
+   */
+  async function toggleList(city: TripCity, onList: boolean) {
+    const id = cityIdentity(city);
+    if (listing.has(id)) return;
+    setListing((cur) => new Map(cur).set(id, onList));
+    const saved = await onCityList(city, onList);
+    setListing((cur) => { const next = new Map(cur); next.delete(id); return next; });
+    setListFailed(!saved);
   }
 
   function closeAdder() {
@@ -99,10 +143,14 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
                 : travelPlaceLabel(line.place) ?? line.place.code)
               : shortTownLabel(line.city);
             const day = line.type === 'place' ? line.place.visitedOn : line.city.visitedOn;
+            // TR1am N1: while a city's eye save is in flight its remove waits, so Undo never restores it with a stale flag.
+            const listPending = line.type === 'city' && listing.has(cityIdentity(line.city));
             // Phone: the date and the controls form a right-hand column so they line up across lines; from sm they follow
-            // the label as the read-only list always did.
-            const controls = (
+            // the label as the read-only list always did. TR1am: `first` is a city's eye, drawn before the date; a place
+            // line passes nothing, which renders nothing, so its markup is unchanged.
+            const controls = (first: ReactNode = null) => (
               <span data-place-controls="" className="ml-auto flex shrink-0 items-center gap-1 sm:ml-0">
+                {first}
                 {dating === key ? (
                   <DateField day={day ?? null} label={label} bounds={bounds}
                     onDone={(next) => { setDating(null); if (next !== undefined) onDate(entry, next); }} />
@@ -116,7 +164,7 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
                     <CalendarPlus size={14} aria-hidden="true" />
                   </button>
                 )}
-                <button type="button" aria-label={`Remove ${label}`} data-place-remove="" onClick={() => void remove(entry, label)} className={LINE_CONTROL}>
+                <button type="button" aria-label={`Remove ${label}`} data-place-remove="" disabled={listPending} onClick={() => void remove(entry, label)} className={LINE_CONTROL}>
                   <X size={14} aria-hidden="true" />
                 </button>
               </span>
@@ -128,25 +176,35 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
                   <PlaceIcon flag={placeFlag(p)} park={p.kind === 'park'} />
                   <span className="min-w-0 break-words">{label}</span>
                   {markAt(i)}
-                  {controls}
+                  {controls()}
                 </li>
               );
             }
             const c = line.city;
+            const pendingFlag = listing.get(cityIdentity(c));
+            const onList = pendingFlag ?? c.onList !== false;
+            // The eye goes first inside the controls, so the line's other markup stays exactly as it was (TRAM-U7).
+            const listToggle = (
+              <button type="button" data-city-list-toggle="" aria-label={onList ? 'Hide from list' : 'Show on list'}
+                disabled={pendingFlag !== undefined} onClick={() => void toggleList(c, !onList)} className={LIST_CONTROL}>
+                {onList ? <Eye size={14} aria-hidden="true" /> : <EyeOff size={14} aria-hidden="true" />}
+              </button>
+            );
             return (
-              <li key={key} data-item-city={c.source} className="group flex min-w-0 items-center gap-2 sm:items-start">
+              <li key={key} data-item-city={c.source} data-city-hidden={onList ? undefined : ''} className="group flex min-w-0 items-center gap-2 sm:items-start">
                 <PlaceIcon flag={cityFlag(c)} park={false} />
-                <span className="min-w-0 break-words">
+                <span className={onList ? 'min-w-0 break-words' : 'min-w-0 break-words text-gray-400'}>
                   {label}
                   {c.source === 'unresolved' ? <span data-city-unresolved="" className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
                 </span>
                 {markAt(i)}
-                {controls}
+                {controls(listToggle)}
               </li>
             );
           })}
         </ul>
       )}
+      {listFailed ? <p data-city-list-error="" role="alert" className="mt-1 text-sm text-red-500">{CITY_LIST_FAILED}</p> : null}
       {undo ? (
         <p data-place-undo="" role="status" className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-500">
           <span className="min-w-0 break-words">Removed {undo.label}</span>

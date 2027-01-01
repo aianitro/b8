@@ -108,7 +108,7 @@ import {
   itemCitiesOf, itemMemberIdsOf, itemPeriodOf, itemPickerOrder, itemPlacesOf, itemTab, sortItemsForTab,
   type StoredItemCity, type StoredItemPlace,
 } from './domain/travelItems';
-import { cityIdentity, type CityParentKind, type CitySource, type TripCityRequest } from '@b8/contracts/travelCities';
+import { cityIdentity, type CityParentKind, type CitySource, type TripCity, type TripCityRequest } from '@b8/contracts/travelCities';
 import { cityByKey, matchListedCity } from './places/cityList';
 import { lookupUnlistedCities } from './places/geocode';
 import { geocodeCache } from './geocodeCacheStore';
@@ -259,7 +259,7 @@ const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_obje
  * dropped by `itemCitiesOf` before any item response.
  */
 const CITIES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('name', p.place_name, 'parentKind', p.parent_kind, 'code', p.place_code,
-                    'lat', p.lat, 'lon', p.lon, 'source', p.geo_source, 'visitedOn', p.visited_on::text)
+                    'lat', p.lat, 'lon', p.lon, 'source', p.geo_source, 'visitedOn', p.visited_on::text, 'onList', p.on_list)
                     ORDER BY p.parent_kind COLLATE "C", p.place_code COLLATE "C", p.place_name COLLATE "C"), '[]'::json)
              FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind = 'city')`;
 const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = ${idExpr})`;
@@ -419,6 +419,8 @@ interface ResolvedCity {
   key: string | null;
   /** TR1u: the request's `visitedOn` as it parsed: absent (keep the stored date), `null` (none) or a day. */
   visitedOn?: string | null;
+  /** TR1am: the request's `onList` as it parsed: absent (keep the stored flag, true when new) or a boolean. */
+  onList?: boolean;
 }
 
 /** The stored city rows of `tripId`, positions included (to keep a resolved one as it is on a re-save). */
@@ -469,7 +471,11 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
   let next = 0;
   const out: ResolvedCity[] = pending.map((p, i) => {
     // TR1u: the request's date travels with the city it resolved to (request order is kept), absent stays absent.
-    const dated = requests[i].visitedOn === undefined ? {} : { visitedOn: requests[i].visitedOn };
+    // TR1am: so does the list flag, by the same rule: absent stays absent, so replaceCities keeps the stored one.
+    const dated = {
+      ...(requests[i].visitedOn === undefined ? {} : { visitedOn: requests[i].visitedOn }),
+      ...(requests[i].onList === undefined ? {} : { onList: requests[i].onList }),
+    };
     if ('resolved' in p) return { ...p.resolved, ...dated };
     const look = found[next++];
     return look !== undefined && look.source === 'geocoded'
@@ -483,22 +489,77 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
  * Replaces the cities of `tripId` (wholesale; `[]` clears them), inside the caller's transaction. Only city rows are
  * deleted, so the item's places stay (R2). No money column is named here. TR1u: the stored city dates are read before the
  * delete, keyed by the contract's `cityIdentity` (resolved or not), so a city resent without `visitedOn` keeps its date.
+ *
+ * TR1am (plan/tasks/TR1am-city-list-toggle/SPEC.md R3): the list flag is carried the same way and in the same read. A city
+ * resent without `onList` gets the flag the same identity had before the delete; a city new on the item (no stored row of
+ * that identity) gets true; an explicit boolean wins. The read covers every city row, not only dated ones, because a hidden
+ * city with no date must keep its flag too. The keep map is built from the rows BEFORE the delete and keyed by identity only,
+ * so a city the request leaves out is gone with its flag: re-adding it later reads shown.
  */
 async function replaceCities(q: Queryable, tripId: number, cities: readonly ResolvedCity[]): Promise<void> {
-  const stored = new Map((await q.query<{ name: string; parentKind: CityParentKind; code: string; visited_on: string | null }>(
-    `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, visited_on::text AS visited_on
-       FROM trip_places WHERE trip_id = $1 AND place_kind = 'city' AND visited_on IS NOT NULL`, [tripId])).rows
-    .map((r) => [cityIdentity(r), r.visited_on]));
+  const stored = new Map((await q.query<{ name: string; parentKind: CityParentKind; code: string; visited_on: string | null; on_list: boolean }>(
+    `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, visited_on::text AS visited_on, on_list
+       FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId])).rows
+    .map((r) => [cityIdentity(r), r]));
   await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId]);
   if (cities.length === 0) return;
   await q.query(
-    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, parent_kind, lat, lon, geo_source, city_key, visited_on)
-     SELECT $1, 'city', x.code, x.name, x.parent_kind, x.lat, x.lon, x.source, x.key, x.visited_on::date
-       FROM jsonb_to_recordset($2::jsonb) AS x(code text, name text, parent_kind text, lat double precision, lon double precision, source text, key text, visited_on text)`,
-    [tripId, JSON.stringify(cities.map((c) => ({
-      code: c.code, name: c.name, parent_kind: c.parentKind, lat: c.lat, lon: c.lon, source: c.source, key: c.key,
-      visited_on: dateToWrite(c.visitedOn, stored.get(cityIdentity(c))),
-    })))]);
+    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, parent_kind, lat, lon, geo_source, city_key, visited_on, on_list)
+     SELECT $1, 'city', x.code, x.name, x.parent_kind, x.lat, x.lon, x.source, x.key, x.visited_on::date, x.on_list
+       FROM jsonb_to_recordset($2::jsonb) AS x(code text, name text, parent_kind text, lat double precision, lon double precision, source text, key text, visited_on text, on_list boolean)`,
+    [tripId, JSON.stringify(cities.map((c) => {
+      const before = stored.get(cityIdentity(c));
+      return {
+        code: c.code, name: c.name, parent_kind: c.parentKind, lat: c.lat, lon: c.lon, source: c.source, key: c.key,
+        visited_on: dateToWrite(c.visitedOn, before?.visited_on),
+        on_list: c.onList ?? before?.on_list ?? true,
+      };
+    }))]);
+}
+
+/**
+ * TR1am R4: sets the list flag of ONE city of `tripId`, the one whose `cityIdentity` equals the request's, and answers that
+ * city as the item responses carry it. Nothing else is written: no row is inserted or deleted, no other column of the row
+ * changes (the UPDATE names `on_list` alone), no geocoder is asked (this file's only lookup is in `resolveCities`, which is
+ * not called), the stale-date step and the fare-deal closing of `patchTripIn` do not run, and `trips` is only locked.
+ *
+ * WHY MATCH IN JS, THEN UPDATE BY THE STORED SPELLING. Identity is the contract's `cityIdentity` (normalised name,
+ * lower-cased by JavaScript), the same function the replace path keys its keep map by. Letting SQL's `lower()` decide would
+ * put a second definition of "the same city" beside it. The item's city rows are read inside the transaction after the trip
+ * row is locked `FOR UPDATE` (the lock `patchTripIn` takes), so a concurrent whole-list save cannot delete and re-insert the
+ * row between the match and the write; the UPDATE then names the stored spelling exactly, with parent kind and code, and the
+ * unique index guarantees that is one row. Setting the value already stored is a no-op answered 200.
+ *
+ * Every refusal is NOT_FOUND: no such item, no city of that identity, or an identity that only a typed place has (those
+ * rows are `place_kind <> 'city'` and are never read here). A city whose parent left the catalog is not in the item's
+ * `cities` either (`itemCitiesOf`), so it is not found here.
+ */
+export async function setCityOnList(
+  tripId: number,
+  city: { parentKind: CityParentKind; code: string; name: string },
+  onList: boolean,
+): Promise<TripResult<TripCity>> {
+  return inTransaction(async (client): Promise<TripResult<TripCity>> => {
+    const trip = await client.query('SELECT id FROM trips WHERE id = $1 FOR UPDATE', [tripId]);
+    if (trip.rowCount === 0) return notFound();
+    const rows = (await client.query<StoredItemCity>(
+      `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, lat, lon, geo_source AS source,
+              visited_on::text AS "visitedOn", on_list AS "onList"
+         FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId])).rows;
+    const wanted = cityIdentity(city);
+    const row = rows.find((r) => cityIdentity(r) === wanted);
+    if (row === undefined) return notFound();
+    const written = await client.query<StoredItemCity>(
+      `UPDATE trip_places SET on_list = $5
+        WHERE trip_id = $1 AND place_kind = 'city' AND parent_kind = $2 AND place_code = $3 AND place_name = $4
+        RETURNING place_name AS name, parent_kind AS "parentKind", place_code AS code, lat, lon, geo_source AS source,
+                  visited_on::text AS "visitedOn", on_list AS "onList"`,
+      [tripId, row.parentKind, row.code, row.name, onList]);
+    const answered = itemCitiesOf(written.rows);
+    if (answered.length !== 1) throw new Refusal(notFound());
+    log.info('trip city list flag set', { count: 1 });
+    return { ok: true, value: answered[0] };
+  }).catch((err: unknown) => fromPgError(err));
 }
 
 /** An item's period as `tripPlaceDateProblem` reads it: the stored triple, or `null` when the item is undated. */

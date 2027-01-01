@@ -66,7 +66,7 @@ const DETAIL = (over: Partial<TripDetail> = {}): TripDetail => ({
   periodStart: '2087-04-01', periodEnd: '2087-04-30', periodLabel: 'April 2087', spansTwoYears: false, tab: 'upcoming',
   went: false, needsConfirm: false,
   places: [{ kind: 'country', code: 'NZ', visitedOn: null }],
-  cities: [{ name: 'Zqtown', parentKind: 'state', code: 'VT', source: 'unresolved', visitedOn: null }],
+  cities: [{ name: 'Zqtown', parentKind: 'state', code: 'VT', source: 'unresolved', visitedOn: null, onList: true }],
   memberIds: [1, 2],
   estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],

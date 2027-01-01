@@ -167,6 +167,8 @@ export const ROUTES: Surface[] = [
   { file: 'app/api/v1/trips/[id]/fare-watch/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/fares/settings/route.ts', classes: ['no-transaction-data'] },
   { file: 'app/api/v1/trips/[id]/cover/route.ts', classes: ['no-transaction-data'] },
+  // TR1am: one city's list flag (identity and a boolean in, the city out); no ledger row is read or written.
+  { file: 'app/api/v1/trips/[id]/city-list/route.ts', classes: ['no-transaction-data'] },
   // Travel (TV1a). The map derived from travel items: member ids, pin colour keys, place codes, item ids and
   // period labels. It reads household_members, trips' period columns and flags, trip_places and trip_members,
   // never a ledger row, an item name, a note or a figure, so nothing here can carry a gift.

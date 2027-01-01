@@ -29,7 +29,7 @@ import {
   TRIP_NAME_MAX, TRIP_NOTE_MAX, type TripDetail, type TripItemPlace, type TripItemPlaceKey, type TripLine, type TripLineKind,
   type TripPrecision,
 } from '@b8/contracts/trips';
-import type { TripCity } from '@b8/contracts/travelCities';
+import type { TripCity, TripCityOnListRequest, TripCityRequest } from '@b8/contracts/travelCities';
 import { KIND_LABEL } from '@/lib/tripsClient';
 import {
   blankStaleDates, editItemBody, formValueOf, offersAlreadyWent, offersNoDate, placeDateBounds, sameCities, samePlaces,
@@ -223,11 +223,42 @@ export function placeUndo(item: EditableItem, removed: TripItemPlace): Outcome {
   return changed(item, { places: [...item.places.map(placeEntry), placeEntry(removed)] }, ['places']);
 }
 
-/** Undo of a removed city, likewise; a stored city goes back in its typed form, so the server keeps it. */
+/**
+ * Undo of a removed city, likewise; a stored city goes back in its typed form, so the server keeps it.
+ *
+ * TR1am (SPEC.md R8): a city that was hidden from the /travel list comes back hidden. The removal took its row, and with it
+ * the stored flag, so the server would read the returning city as new (shown); its entry therefore carries `onList: false`.
+ * Only that entry, and only `false`: a shown city goes back without the key (new on the item, so shown), and every other
+ * entry is the form's own, with no key, so the server keeps each city's stored flag and no stale `true` is ever sent.
+ */
 export function cityUndo(item: EditableItem, removed: TripCity): Outcome {
   if (item.cities.some((c) => sameCities([c], [removed]))) return refused(CITY_DUPLICATE);
   const back: FormCity = { name: removed.name, parentKind: removed.parentKind, code: removed.code, source: removed.source, visitedOn: removed.visitedOn ?? null };
-  return changed(item, { cities: [...formValueOf(item).cities, back] }, ['cities']);
+  const out = changed(item, { cities: [...formValueOf(item).cities, back] }, ['cities']);
+  if (out.kind !== 'save' || removed.onList !== false) return out;
+  const cities = (out.body.cities as TripCityRequest[]).map((c) =>
+    (!('listKey' in c) && sameCities([c], [removed]) ? { ...c, onList: false } : c));
+  return { kind: 'save', body: { ...out.body, cities } };
+}
+
+// ─── A city on the /travel list (TR1am) ──────────────────────────────────────────────────────────
+
+/**
+ * The body of `PATCH /api/v1/trips/[id]/city-list` for one city: its identity as stored (the response city's own name,
+ * parent kind and code) and the wanted flag. Never a whole `cities` list: the toggle is one small write (SPEC.md R4).
+ */
+export function cityListBody(city: Pick<TripCity, 'name' | 'parentKind' | 'code'>, onList: boolean): TripCityOnListRequest {
+  return { parentKind: city.parentKind, code: city.code, name: city.name, onList };
+}
+
+/**
+ * The held item after the server stored a city's flag: the same item with that one city (same identity) carrying the
+ * answered city's `onList`, every other value as it was. An item that no longer holds the city (removed meanwhile) is
+ * returned unchanged.
+ */
+export function withCityOnList<T extends Pick<TripDetail, 'cities'>>(item: T, city: TripCity): T {
+  if (!item.cities.some((c) => sameCities([c], [city]))) return item;
+  return { ...item, cities: item.cities.map((c) => (sameCities([c], [city]) ? { ...c, onList: city.onList } : c)) };
 }
 
 /**

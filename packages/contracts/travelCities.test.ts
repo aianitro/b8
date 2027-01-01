@@ -365,7 +365,7 @@ describe('PL4-C6 total order', () => {
 // ─── C7 response schema ──────────────────────────────────────────────────────────────────────
 
 describe('PL4-C7 the response entry and list', () => {
-  const entry = { name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'list' };
+  const entry = { name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'list', onList: true };
 
   it('accepts each source', () => {
     expect([...CITY_SOURCES]).toEqual(['list', 'geocoded', 'unresolved']);
@@ -490,8 +490,8 @@ describe('PL4 trips.ts: cities beside places', () => {
     const rest: Record<string, unknown> = { ...summary };
     delete rest.cities;
     expect(TripSummarySchema.safeParse(rest).success).toBe(false);
-    expect(TripSummarySchema.safeParse({ ...summary, cities: [{ name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'list' }] }).success).toBe(true);
-    expect(TripSummarySchema.safeParse({ ...summary, cities: [{ name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'list', lat: 1 }] }).success).toBe(false);
+    expect(TripSummarySchema.safeParse({ ...summary, cities: [{ name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'list', onList: true }] }).success).toBe(true);
+    expect(TripSummarySchema.safeParse({ ...summary, cities: [{ name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'list', lat: 1, onList: true }] }).success).toBe(false);
     expect(TripSummarySchema.safeParse({ ...summary, cities: null }).success).toBe(false);
   });
 

@@ -59,8 +59,8 @@ const NO_DATES: TripDetail = {
     { kind: 'territory', code: 'AS', visitedOn: null },
   ],
   cities: [
-    { name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: null },
-    { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null },
+    { name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: null, onList: true },
+    { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null, onList: true },
   ],
   memberIds: [1, 2],
   estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
@@ -87,8 +87,8 @@ const DATED: TripDetail = {
     { kind: 'territory', code: 'AS', visitedOn: '2026-03-20' },
   ],
   cities: [
-    { name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2026-03-11' },
-    { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: '2026-03-14' },
+    { name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2026-03-11', onList: true },
+    { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: '2026-03-14', onList: true },
   ],
 };
 
@@ -117,7 +117,12 @@ describe('TR1U-U1: an item with no dates renders as before, byte for byte', () =
     // TR1ai2 (owner 2026-12-31): a town in a US state reads "Zqhamlet, CA" on the trip page. Put the old label back before
     // hashing, so the SAME pinned hash proves that label is the only change.
     expect(html).toContain('Zqhamlet, CA');
-    const rest = html.replace(add[0] ?? '', '').replace(file[0] ?? '', '').replaceAll('Zqhamlet, CA', 'Zqhamlet, California');
+    // TR1am (plan/tasks/TR1am-city-list-toggle/SPEC.md R6): each of the two city lines now carries one list toggle (an eye),
+    // which the spec adds on purpose. Both are cut out before hashing, so the SAME pinned hash proves the rest of each line
+    // is unchanged.
+    const eyes = html.match(/<button type="button" data-city-list-toggle=""[\s\S]*?<\/button>/g) ?? [];
+    expect(eyes.length).toBe(2);
+    const rest = eyes.reduce((h, eye) => h.replace(eye, ''), html.replace(add[0] ?? '', '').replace(file[0] ?? '', '')).replaceAll('Zqhamlet, CA', 'Zqhamlet, California');
     expect(createHash('sha256').update(rest).digest('hex')).toBe(T6_SHA);
   });
   it('has no date span and no placeholder', () => {
@@ -314,7 +319,7 @@ describe('TR1U-U6 (G3 B1): a half-finished period edit never loses a date the pe
   const MONTHS: TripDetail = {
     ...NO_DATES, precision: 'month', start: '2026-03', end: '2026-05', periodStart: '2026-03-01', periodEnd: '2026-05-31',
     places: [{ kind: 'country', code: 'FR', visitedOn: '2026-04-10' }, { kind: 'country', code: 'DE', visitedOn: null }],
-    cities: [{ name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2026-05-20' }],
+    cities: [{ name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2026-05-20', onList: true }],
   };
   const shown = (v: TravelItemFormValue) => [...v.places.map((p) => p.visitedOn ?? null), ...v.cities.map((c) => c.visitedOn ?? null)];
 
@@ -348,7 +353,7 @@ describe('TR1U-U6 (G3 B1): a half-finished period edit never loses a date the pe
   it('(c) No date ticked then unticked on an Upcoming item restores its future dates', () => {
     const item: TripDetail = {
       ...NO_DATES, precision: 'day', start: '2099-01-05', end: '2099-01-09', periodStart: '2099-01-05', periodEnd: '2099-01-09', tab: 'upcoming',
-      went: false, places: [{ kind: 'country', code: 'FR', visitedOn: '2099-01-07' }], cities: [{ name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2099-01-08' }],
+      went: false, places: [{ kind: 'country', code: 'FR', visitedOn: '2099-01-07' }], cities: [{ name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2099-01-08', onList: true }],
     };
     const v = formValueOf(item);
     const ticked = blankStaleDates({ ...v, dated: false }, TODAY, true);

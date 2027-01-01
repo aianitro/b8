@@ -201,7 +201,7 @@ describe('PL5-U11: the item page lists territories after parks', () => {
       periodStart: '2001-01-01', periodEnd: '2001-12-31', periodLabel: '2001', spansTwoYears: false, tab: 'past',
       went: false, needsConfirm: false,
       places: [{ kind: 'country', code: 'FR' }, { kind: 'state', code: 'MS' }, { kind: 'park', code: 'yose' }, { kind: 'territory', code: 'MS' }, { kind: 'territory', code: 'PF' }],
-      cities: [{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'unresolved' }],
+      cities: [{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'unresolved', onList: true }],
       memberIds: [], estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
       lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
     };

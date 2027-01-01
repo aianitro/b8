@@ -67,7 +67,8 @@ export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly
 
 /**
  * The lines of `placesLines` before joining, each tagged with its kind so a row can draw a fir tree before every park.
- * A park reads "<name> NP" (owner 2026-12-31), as on the map tooltip.
+ * A park reads "<name> NP" (owner 2026-12-31), as on the map tooltip. A city hidden from the list on its item page (TR1am)
+ * is not named; a group left empty by that is dropped like any empty group.
  */
 export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): { kind: 'countries' | 'states' | 'cities' | 'parks'; items: string[]; codes?: string[] }[] {
   const countries: string[] = [];
@@ -87,7 +88,12 @@ export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonl
     else if (p.kind === 'park') parks.push(`${text} NP`);
     else countries.push(text);
   }
-  for (const c of t.cities ?? []) { const f = cityFlag(c); const town = shortTownLabel(c); cities.push(f === null ? town : `${f} ${town}`); }
+  // TR1am R5: a city the owner hid from the list (`onList === false`, exactly: an absent key is shown) is left out of this
+  // text and nothing else. An older typed place above is never a city row, so it is never left out.
+  for (const c of t.cities ?? []) {
+    if (c.onList === false) continue;
+    const f = cityFlag(c); const town = shortTownLabel(c); cities.push(f === null ? town : `${f} ${town}`);
+  }
   const groups = [
     { kind: 'countries' as const, items: countries },
     { kind: 'states' as const, items: states, codes: stateCodes },

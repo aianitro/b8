@@ -3044,6 +3044,11 @@ CREATE TABLE trip_places (
   geo_source   TEXT,
   city_key     TEXT,
   visited_on   DATE,
+  -- TR1am: whether a city is named on the /travel list's places text. A typed choice, not derived; NOT NULL so there is no
+  -- "unknown"; true for every row that was never touched. Only a city can be false (the CHECK below). Presentation only: the
+  -- map, tooltips, counts and first-time-place detection never read it. The store must carry it across a replace of the
+  -- cities (absent in a request = keep what the same city has).
+  on_list      BOOLEAN NOT NULL DEFAULT true,
   CONSTRAINT trip_places_code_shape CHECK (
     CASE place_kind
       WHEN 'country'   THEN place_code ~ '^[A-Z]{2}$'
@@ -3082,7 +3087,9 @@ CREATE TABLE trip_places (
         AND left(city_key, 1) = COALESCE(CASE parent_kind WHEN 'country' THEN 'c' WHEN 'state' THEN 's' WHEN 'territory' THEN 't' END, '?')
         AND substring(city_key FROM 3 FOR 2) = place_code)),
   CONSTRAINT trip_places_visited_on_range CHECK (
-    visited_on IS NULL OR visited_on BETWEEN DATE '1900-01-01' AND DATE '2100-12-31')
+    visited_on IS NULL OR visited_on BETWEEN DATE '1900-01-01' AND DATE '2100-12-31'),
+  -- TR1am: only a city can be hidden from the list.
+  CONSTRAINT trip_places_on_list_city_only CHECK (place_kind = 'city' OR on_list)
 );
 
 -- One place once per item ('' stands for "no name"; "Kyoto" and "kyoto" are one). parent_kind is in the key so the state IL

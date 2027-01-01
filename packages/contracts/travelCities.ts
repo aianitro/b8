@@ -36,6 +36,18 @@
 // shape rule here is only "a real calendar day, 1900 to 2100"; whether the day lies inside the item's period is trips.ts's
 // `tripPlaceDateProblem` and the store's. In a response `visitedOn` is the text or `null` ("no date given"), never "".
 //
+// ON THE LIST (TR1am, plan/tasks/TR1am-city-list-toggle/). A city carries one stored boolean, `onList` (default true): false
+// leaves it out of the places text of the item's row on the /travel list and nothing else (map, tooltips, counts, first-time
+// detection and the trip page's Places list all ignore it). It is a presentation flag, stored because the owner typed it. In a
+// request the key is optional on both city forms: ABSENT keeps the flag the same city (same `cityIdentity`) already has on the
+// item and means true for a city new on it; it is NOT part of the identity or the duplicate rule. In a response it is REQUIRED
+// and boolean, never null. Only a city can be false (the database refuses it on any other row). The toggle itself is one
+// small write, not a list replace:
+//   PATCH /trips/[id]/city-list   TripCityOnListRequestSchema → TripCityOnListResponseSchema
+//         Body `{ parentKind, code, name, onList }`, all four required. Changes that one row's flag and nothing else. 404 when the
+//         item or the city does not exist or the identity names a non-city row; 400 INVALID_INPUT for any other body shape.
+//         Never inserts, deletes or calls a geocoder. A read-scope token is refused (a write).
+//
 // Layering: `zod`, `./places` and `./placePlans` only (the catalog lookups and the typed-name rule are shared, not copied).
 // trips.ts and travel.ts import this file, so it must not import either of them. No `next/*`, no `pg`, no `lib/**`, no clock,
 // no locale-aware comparison: every order below is by code point.
@@ -217,7 +229,30 @@ export const TripCityListRequestSchema = z.strictObject({
   listKey: CityListKeySchema,
   // TR1u: absent = keep, null = no date, text = set. Not part of the identity.
   visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+  // TR1am: absent = keep the flag the same city already has (true when new), false = hidden from the /travel list. Not part of the identity.
+  onList: z.boolean().optional(),
 });
+
+/** The identity fields of a typed city, shared by the typed request and the list-toggle request. */
+const CityIdentityShape = {
+  parentKind: CityParentKindSchema,
+  code: z.string(),
+  name: CityNameRequestSchema,
+};
+
+/** The parent rule of a typed city, shared (not copied) by the typed request and the list-toggle request. */
+function checkCityParent(
+  v: { parentKind: CityParentKind; code: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (v.parentKind === 'country' && v.code === 'US') {
+    ctx.addIssue({ code: 'custom', message: 'a US city needs a state', path: ['parentKind'] });
+  } else if (v.parentKind === 'territory' && v.code === 'AQ') {
+    ctx.addIssue({ code: 'custom', message: 'Antarctica is not a city parent', path: ['code'] });
+  } else if (!isPlaceInCatalog(v.parentKind, v.code)) {
+    ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
+  }
+}
 
 /**
  * `{ parentKind, code, name }`: a typed town inside a catalog country or US state. The United States is not a country parent
@@ -226,21 +261,26 @@ export const TripCityListRequestSchema = z.strictObject({
  */
 export const TripCityTypedRequestSchema = z
   .strictObject({
-    parentKind: CityParentKindSchema,
-    code: z.string(),
-    name: CityNameRequestSchema,
+    ...CityIdentityShape,
     // TR1u: absent = keep, null = no date, text = set. Not part of the identity.
     visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+    // TR1am: absent = keep the flag the same city already has (true when new), false = hidden from the /travel list. Not part of the identity.
+    onList: z.boolean().optional(),
   })
-  .superRefine((v, ctx) => {
-    if (v.parentKind === 'country' && v.code === 'US') {
-      ctx.addIssue({ code: 'custom', message: 'a US city needs a state', path: ['parentKind'] });
-    } else if (v.parentKind === 'territory' && v.code === 'AQ') {
-      ctx.addIssue({ code: 'custom', message: 'Antarctica is not a city parent', path: ['code'] });
-    } else if (!isPlaceInCatalog(v.parentKind, v.code)) {
-      ctx.addIssue({ code: 'custom', message: 'is not in that catalog', path: ['code'] });
-    }
-  });
+  .superRefine(checkCityParent);
+
+/**
+ * TR1am: the body of `PATCH /trips/[id]/city-list`. Exactly the identity of a typed city (normalised name, parent in its
+ * catalog, a US city needs a state, Antarctica is no parent) plus a REQUIRED `onList`: this write has no "keep" meaning. The
+ * name is matched case-insensitively by `cityIdentity`. It never carries a date, a key or a coordinate (strict).
+ */
+export const TripCityOnListRequestSchema = z
+  .strictObject({
+    ...CityIdentityShape,
+    onList: z.boolean(),
+  })
+  .superRefine(checkCityParent);
+export type TripCityOnListRequest = z.infer<typeof TripCityOnListRequestSchema>;
 
 /** One city in a create or patch body: exactly one of the two forms. Any other key is refused. */
 export const TripCityRequestSchema = z.union([TripCityListRequestSchema, TripCityTypedRequestSchema]);
@@ -280,6 +320,9 @@ export const TripCitySchema = z
     source: CitySourceSchema,
     // TR1u: the server always sends it (text, or null = no date given); optional here so older fixtures still parse.
     visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+    // TR1am: REQUIRED boolean, never null or absent: true = named on the /travel list, false = hidden from its places text.
+    // Required (unlike visitedOn) so a reply or fixture cannot drop the state and the client lose it.
+    onList: z.boolean(),
   })
   .superRefine((v, ctx) => {
     if (normalizePlanName(v.name) !== v.name) {
@@ -290,6 +333,10 @@ export const TripCitySchema = z
     }
   });
 export type TripCity = z.infer<typeof TripCitySchema>;
+
+/** TR1am: the answer of `PATCH /trips/[id]/city-list`: the one city with its stored flag. */
+export const TripCityOnListResponseSchema = z.strictObject({ city: TripCitySchema });
+export type TripCityOnListResponse = z.infer<typeof TripCityOnListResponseSchema>;
 
 /** `cities` in a response: strictly ascending by `compareTripCities`, no identity twice, at most `TRIP_MAX_CITIES`. */
 export const TripCitiesResponseSchema = z

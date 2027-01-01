@@ -186,10 +186,10 @@ describe('PL6-I5: a t:AQ list key is refused; French Polynesia stays a parent', 
   });
   it('a listed PF city (0 calls) and a typed PF town (1 call) are still accepted', async () => {
     const listed = detailOf(await api.create(item('I5 listed', { cities: [{ listKey: PAPEETE.key }] })), 201);
-    expect(listed.cities).toEqual([{ name: 'Papeete', parentKind: 'territory', code: 'PF', source: 'list', visitedOn: null }]);
+    expect(listed.cities).toEqual([{ name: 'Papeete', parentKind: 'territory', code: 'PF', source: 'list', visitedOn: null, onList: true }]);
     expect(calls).toHaveLength(0);
     const typed = detailOf(await api.create(item('I5 typed', { cities: [{ parentKind: 'territory', code: 'PF', name: 'Zqtown' }] })), 201);
-    expect(typed.cities).toEqual([{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'geocoded', visitedOn: null }]);
+    expect(typed.cities).toEqual([{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'geocoded', visitedOn: null, onList: true }]);
     expect(calls).toHaveLength(1);
     expect(calls[0].searchParams.get('countrycodes')).toBe('pf');
   });
