@@ -201,6 +201,13 @@ interface TripRow {
    * is a sequence value far below 2^53, so `Number` is exact (the contract caps it at `MAX_SAFE_INTEGER` as well).
    */
   cover_version: string | null;
+  /**
+   * TR1aj: `trip_covers.focus_x` / `focus_y` of the item's photo as text (NUMERIC(5,2), so `pg` hands them over as strings such
+   * as `'50.00'`), or NULL together with `cover_version` when there is no photo. `Number` of a two-decimal string in 0..100 is
+   * the exact two-decimal double the contract's axis rule accepts, and trims the trailing zeros (`'50.00'` becomes `50`).
+   */
+  cover_focus_x: string | null;
+  cover_focus_y: string | null;
 }
 
 /**
@@ -229,6 +236,12 @@ function coreOf(r: TripRow, today: string) {
     budgetDifference: budgetDifferenceOf(r.budget, r.actual),
     // TR1ag: null exactly when no row exists, never 0 (the sequence starts at 1).
     coverVersion: r.cover_version === null ? null : Number(r.cover_version),
+    // TR1aj: null exactly when there is no photo (the three columns come from the one row, so they are null together). The
+    // test is on null, never on falsiness: a `0` axis is the photo's left or top edge and must survive as 0.
+    coverFocus:
+      r.cover_version === null || r.cover_focus_x === null || r.cover_focus_y === null
+        ? null
+        : { x: Number(r.cover_focus_x), y: Number(r.cover_focus_y) },
   };
 }
 
@@ -256,6 +269,13 @@ const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id),
  * `version` column ONLY: the image bytes stay in the table and travel solely through `GET /api/v1/trips/[id]/cover`.
  */
 const COVER_OF = (idExpr: string) => `(SELECT cv.version FROM trip_covers cv WHERE cv.trip_id = ${idExpr})`;
+/**
+ * TR1aj: one axis (`focus_x` or `focus_y`) of the photo's focal point of trip `idExpr`, or NULL when it has none. The same
+ * shape as `COVER_OF` and for the same reason: a scalar subquery on the primary key adds a column and never a row, so the
+ * point is read BESIDE the money aggregates and cannot multiply `line_count` or `charge_count`. Never the image bytes.
+ */
+const COVER_FOCUS_OF = (idExpr: string, axis: 'focus_x' | 'focus_y') =>
+  `(SELECT cv.${axis} FROM trip_covers cv WHERE cv.trip_id = ${idExpr})`;
 
 /**
  * Every trip (or the one `id`) with its estimate, line count, actual and charge count, in ONE query:
@@ -267,6 +287,7 @@ async function tripRows(viewer: GiftViewer, id: number | null, q: Queryable = db
     SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text, tr.went, tr.needs_confirm,
            ${PLACES_OF('tr.id')} AS places, ${CITIES_OF('tr.id')} AS cities, ${MEMBERS_OF('tr.id')} AS member_ids,
            tr.budget::text AS budget, ${COVER_OF('tr.id')}::text AS cover_version,
+           ${COVER_FOCUS_OF('tr.id', 'focus_x')}::text AS cover_focus_x, ${COVER_FOCUS_OF('tr.id', 'focus_y')}::text AS cover_focus_y,
            ${money('COALESCE(l.estimate, 0)')} AS estimate, COALESCE(l.n, 0)::int AS line_count,
            ${money('COALESCE(c.actual, 0)')} AS actual, COALESCE(c.n, 0)::int AS charge_count
       FROM trips tr

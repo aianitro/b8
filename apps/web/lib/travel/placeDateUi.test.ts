@@ -63,7 +63,7 @@ const NO_DATES: TripDetail = {
     { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null },
   ],
   memberIds: [1, 2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 /**

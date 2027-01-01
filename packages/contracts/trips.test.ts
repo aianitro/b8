@@ -18,6 +18,10 @@ import {
   TRIP_SUGGESTION_MONTHS_BEFORE,
   TripCandidatesResponseSchema,
   TripChargeSchema,
+  TripCoverFocusRequestSchema,
+  TripCoverFocusResponseSchema,
+  TripCoverFocusSchema,
+  TripCoverResponseSchema,
   TripCreateRequestSchema,
   TripDetailSchema,
   TripDismissalResponseSchema,
@@ -83,7 +87,7 @@ const core = {
   cities: [] as unknown[],
   memberIds: [] as unknown[],
   // TR1ag: required-nullable; null means no cover photo.
-  coverVersion: null,
+  coverVersion: null, coverFocus: null,
 };
 const summary = { ...core, lineCount: 1 };
 const detail = {
@@ -839,5 +843,76 @@ describe('T1C-C4 nothing else moved', () => {
   it('the suggestions response and a candidate still refuse a budget key', () => {
     expect(TripSuggestionsResponseSchema.safeParse({ ...suggestionsBody, budget: '1.00' }).success).toBe(false);
     expect(TripCandidatesResponseSchema.safeParse({ candidates: [{ ...sugg, budget: '1.00' }] }).success).toBe(false);
+  });
+});
+
+// TR1aj (plan/tasks/TR1aj-cover-reposition/SPEC.md, negative controls #17 to #19): the cover's focal point. The point and the
+// photo travel together; a stored axis is 0 to 100 with at most two decimals; the PATCH body may carry more decimals (the
+// route rounds once, GATES.md G1 deviation) but nothing outside 0 to 100 and nothing that is not a number.
+describe('T1AJ-C1 photo and point travel together (#17)', () => {
+  const withCover = (coverVersion: number | null, coverFocus: unknown) => ({ coverVersion, coverFocus });
+  it('refuses a photo with no point and a point with no photo, on the summary and the detail', () => {
+    for (const [schema, base] of [[TripSummarySchema, summary], [TripDetailSchema, detail]] as const) {
+      const noPoint = schema.safeParse({ ...base, ...withCover(3, null) });
+      expect(noPoint.success).toBe(false);
+      expect(noPoint.error?.issues.some((i) => i.path.join('.') === 'coverFocus')).toBe(true);
+      expect(schema.safeParse({ ...base, ...withCover(null, { x: 50, y: 50 }) }).success).toBe(false);
+    }
+  });
+  it('parses both null and both set, a 0 axis included', () => {
+    for (const [schema, base] of [[TripSummarySchema, summary], [TripDetailSchema, detail]] as const) {
+      expect(schema.safeParse({ ...base, ...withCover(null, null) }).success).toBe(true);
+      expect(schema.safeParse({ ...base, ...withCover(3, { x: 50, y: 50 }) }).success).toBe(true);
+      expect(schema.parse({ ...base, ...withCover(3, { x: 0, y: 0 }) }).coverFocus).toEqual({ x: 0, y: 0 });
+    }
+  });
+  it('the key is required: a payload without it is refused', () => {
+    const rest: Record<string, unknown> = { ...summary };
+    delete rest.coverFocus;
+    expect(TripSummarySchema.safeParse(rest).success).toBe(false);
+  });
+});
+
+describe('T1AJ-C2 the axis rule (#18)', () => {
+  const bad: unknown[] = [
+    { x: -1, y: 50 }, { x: 100.5, y: 50 }, { x: 50.123, y: 50 }, { x: Number.NaN, y: 50 }, { x: 50, y: '50' },
+    { x: 50 }, { x: 50, y: 50, z: 1 }, { x: Number.POSITIVE_INFINITY, y: 50 },
+  ];
+  it('refuses out of range, three decimals, NaN, a string, a missing y and an extra key', () => {
+    for (const v of bad) {
+      expect(TripCoverFocusSchema.safeParse(v).success, String(JSON.stringify(v))).toBe(false);
+      expect(TripSummarySchema.safeParse({ ...summary, coverVersion: 3, coverFocus: v }).success).toBe(false);
+    }
+  });
+  it('parses the edges and two decimals', () => {
+    expect(TripCoverFocusSchema.parse({ x: 0, y: 100 })).toEqual({ x: 0, y: 100 });
+    expect(TripCoverFocusSchema.parse({ x: 33.33, y: 50 })).toEqual({ x: 33.33, y: 50 });
+    expect(TripSummarySchema.safeParse({ ...summary, coverVersion: 3, coverFocus: { x: 33.33, y: 50 } }).success).toBe(true);
+  });
+});
+
+describe('T1AJ-C3 request and response schemas (#19)', () => {
+  it('the request refuses the out-of-range and non-number bodies of the route controls #7 and #9', () => {
+    const refused: unknown[] = [
+      { x: -0.01, y: 50 }, { x: 100.01, y: 50 }, { x: 50, y: -1 }, { x: 50, y: 101 },
+      { x: '50', y: 50 }, { x: null, y: 50 }, { x: true, y: 50 }, { x: 50 }, { y: 50 }, {}, [], '50', null, undefined,
+      { x: 50, y: 50, z: 1 },
+    ];
+    for (const v of refused) expect(TripCoverFocusRequestSchema.safeParse(v).success, String(JSON.stringify(v))).toBe(false);
+  });
+  it('the request accepts the edges and more than two decimals (the route rounds once)', () => {
+    for (const v of [{ x: 0, y: 0 }, { x: 100, y: 100 }, { x: 33.333, y: 66.666 }, { x: 0.004, y: 99.996 }]) {
+      expect(TripCoverFocusRequestSchema.parse(v)).toEqual(v);
+    }
+  });
+  it('the response is never null and never empty, and carries the stored two decimals', () => {
+    expect(TripCoverFocusResponseSchema.safeParse({ coverFocus: null }).success).toBe(false);
+    expect(TripCoverFocusResponseSchema.safeParse({}).success).toBe(false);
+    expect(TripCoverFocusResponseSchema.safeParse({ coverFocus: { x: 33.333, y: 50 } }).success).toBe(false);
+    expect(TripCoverFocusResponseSchema.parse({ coverFocus: { x: 20, y: 80 } })).toEqual({ coverFocus: { x: 20, y: 80 } });
+  });
+  it('the TR1ag upload response stays strict: it refuses a coverFocus key', () => {
+    expect(TripCoverResponseSchema.safeParse({ coverVersion: 3 }).success).toBe(true);
+    expect(TripCoverResponseSchema.safeParse({ coverVersion: 3, coverFocus: { x: 50, y: 50 } }).success).toBe(false);
   });
 });

@@ -574,7 +574,9 @@ describe('trip suggestions (TR1b)', () => {
       // PL4: and the item's cities, beside its places (plan/tasks/PL4-travel-cities/CONTRACT.md).
       'cities',
       // TR1ag: and the cover photo's token (plan/tasks/TR1ag-trip-cover-photo/CONTRACT.md).
-      'coverVersion'].sort();
+      'coverVersion',
+      // TR1aj: and its focal point, null exactly when the token is (plan/tasks/TR1aj-cover-reposition/CONTRACT.md).
+      'coverFocus'].sort();
     for (const tab of ['upcoming', 'past']) {
       const r = await api.list(tab);
       const trips = apiSuccessResponseSchema(TripListResponseSchema).parse(r.body).data.trips;

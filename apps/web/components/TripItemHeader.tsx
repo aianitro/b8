@@ -41,16 +41,30 @@
 // and the banner survives every rename (the route keeps it current, SPEC #14b). An upload or a removal answers the new
 // version itself; that answer is held (`written`) until the page's props catch up after the refresh, so a PATCH reply that
 // left the server before the upload cannot bring the old picture back in the meantime.
+//
+// REPOSITION (TR1aj, plan/tasks/TR1aj-cover-reposition/SPEC.md, owner D1). ⋯ → "Reposition photo" puts the banner in move
+// mode (`CoverHero` with `moving`): a drag pans the photo, the arrows nudge it, Save sends ONE PATCH and only when the point
+// changed (`sameFocus`), Cancel and Escape put the stored point back and send nothing. The drag is pointer events with the
+// pointer captured on the banner, so a finger or a mouse that leaves the banner mid-drag still ends the drag there; each move
+// recomputes the point from the point at pointer-down and the total delta (`dragFocus`), measured against the frame and the
+// image's natural size at that pointer-down. A failed Save stays in move mode with the dragged point and one sentence; the
+// stored point shown elsewhere is not replaced by the unsaved one.
+//
+// WHICH POINT IS SHOWN. The point is held beside the version in `written`: an upload holds 50/50 (the route resets it), a
+// removal holds null, a Save holds what the route answered. It is released only when the page's props carry the same
+// version AND the same point, so neither a PATCH reply from before the upload nor the props before the refresh can bring an
+// old point back.
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { MoreHorizontal } from 'lucide-react';
 import type { PinColor } from '@b8/contracts/places';
-import type { TripDetail } from '@b8/contracts/trips';
+import type { TripCoverFocus, TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
 import { NO_MEMBER_NOTE, sameCities, samePlaces } from '@/lib/travel/travelPage';
-import { removeCover, uploadCover } from '@/lib/travel/coverPhoto';
+import { removeCover, saveCoverFocus, uploadCover } from '@/lib/travel/coverPhoto';
+import { DEFAULT_FOCUS, dragFocus, nudgeFocus, overflowOf, sameFocus, type AxisPx } from '@/lib/travel/coverFocus';
 import {
   cityAdd, cityDate, cityRemove, cityUndo, memberToggle, nameSave, noteSave, offersWentChip, periodSave, placeAdd, placeDate,
   placeRemove, placeUndo, wentSave,
@@ -64,7 +78,7 @@ import TripDatesEdit from './TripDatesEdit';
 import TripPlacesEdit, { type PlaceEntry } from './TripPlacesEdit';
 import TripMembersEdit from './TripMembersEdit';
 import { FieldError, FieldTick } from './TripFieldStatus';
-import { CoverAddButton, CoverBackdrop, CoverFileInput, CoverMenuItems, CoverRemoveConfirm } from './TripCoverControls';
+import { CoverAddButton, CoverFileInput, CoverHero, CoverMenuItems, CoverRemoveConfirm, type CoverDragHandlers } from './TripCoverControls';
 
 export interface HeaderMember {
   id: number;
@@ -89,17 +103,22 @@ export default function TripItemHeader({ trip, members, today, history = null }:
   const [error, setError] = useState<string | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [written, setWritten] = useState<{ v: number | null } | null>(null);
+  const [written, setWritten] = useState<{ v: number | null; focus: TripCoverFocus | null } | null>(null);
   const [seenTrip, setSeenTrip] = useState(trip);
   const [coverBusy, setCoverBusy] = useState(false);
   const [coverError, setCoverError] = useState<string | null>(null);
   const [confirmingCover, setConfirmingCover] = useState(false);
-  // Props after a refresh that carry the version this tab wrote are the server caught up: stop holding it.
+  const [moving, setMoving] = useState(false);
+  const [point, setPoint] = useState<TripCoverFocus>(DEFAULT_FOCUS);
+  const hero = useRef<HTMLDivElement>(null);
+  const dragStart = useRef<{ pointerId: number; x: number; y: number; from: TripCoverFocus; overflow: AxisPx } | null>(null);
+  // Props after a refresh that carry the version (and the point) this tab wrote are the server caught up: stop holding them.
   if (seenTrip !== trip) {
     setSeenTrip(trip);
-    if (written !== null && trip.coverVersion === written.v) setWritten(null);
+    if (written !== null && trip.coverVersion === written.v && heldPointCaughtUp(trip.coverFocus, written.focus)) setWritten(null);
   }
   const cover = written !== null ? written.v : shown.coverVersion;
+  const stored = written !== null ? written.focus : shown.coverFocus;
   const household = members.map((m) => m.id);
   const hasPlaces = shown.places.length > 0 || shown.cities.length > 0;
   // The live item as the draft of the rule (R10): its own stored copy is left out of the history by id.
@@ -141,7 +160,8 @@ export default function TripItemHeader({ trip, members, today, history = null }:
     setCoverError(null);
     try {
       const v = await uploadCover(trip.id, file);
-      setWritten({ v });
+      // The route resets the point of a new photo to the centre, so the held point is the default, not the old one.
+      setWritten({ v, focus: v === null ? null : DEFAULT_FOCUS });
       router.refresh();
     } catch (e) {
       setCoverError(e instanceof Error ? e.message : 'Could not save the photo. Try again.');
@@ -155,7 +175,7 @@ export default function TripItemHeader({ trip, members, today, history = null }:
     setCoverError(null);
     try {
       await removeCover(trip.id);
-      setWritten({ v: null });
+      setWritten({ v: null, focus: null });
       setConfirmingCover(false);
       router.refresh();
     } catch (e) {
@@ -164,6 +184,76 @@ export default function TripItemHeader({ trip, members, today, history = null }:
       setCoverBusy(false);
     }
   }
+
+  /** The frame's overflow against the image's natural size, measured now (after a resize or a late load too). */
+  function measure(): AxisPx {
+    const frame = hero.current;
+    const img = frame?.querySelector('img');
+    if (!frame || !img) return { x: 0, y: 0 };
+    const box = frame.getBoundingClientRect();
+    return overflowOf({ width: box.width, height: box.height }, { width: img.naturalWidth, height: img.naturalHeight });
+  }
+
+  function startMove() {
+    setMenu(false);
+    setCoverError(null);
+    setPoint(stored ?? DEFAULT_FOCUS);
+    setMoving(true);
+    // Focus the banner once it has re-rendered as focusable, so the arrows and Escape work at once. A frame callback rather
+    // than an effect: the head's effects are pinned (TR1ae NP-W8), and this is an event's consequence, not a sync with props.
+    requestAnimationFrame(() => hero.current?.focus());
+  }
+
+  /** Cancel and Escape: the stored point back, move mode off, nothing sent. */
+  function cancelMove() {
+    dragStart.current = null;
+    setMoving(false);
+    setCoverError(null);
+  }
+
+  /** Save: one PATCH, and none at all when the point did not move. A failure keeps move mode and the dragged point. */
+  async function saveMove() {
+    if (cover === null) return;
+    if (stored !== null && sameFocus(point, stored)) { cancelMove(); return; }
+    setCoverBusy(true);
+    setCoverError(null);
+    try {
+      const focus = await saveCoverFocus(trip.id, point);
+      setWritten({ v: cover, focus });
+      setMoving(false);
+      router.refresh();
+    } catch (e) {
+      setCoverError(e instanceof Error ? e.message : 'Could not save the position. Try again.');
+    } finally {
+      setCoverBusy(false);
+    }
+  }
+
+  const drag: CoverDragHandlers = {
+    onPointerDown: (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStart.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, from: point, overflow: measure() };
+    },
+    onPointerMove: (e) => {
+      const s = dragStart.current;
+      if (s === null || s.pointerId !== e.pointerId) return;
+      setPoint(dragFocus(s.from, { x: e.clientX - s.x, y: e.clientY - s.y }, s.overflow));
+    },
+    onPointerUp: (e) => { if (dragStart.current?.pointerId === e.pointerId) dragStart.current = null; },
+    // The browser took the pointer (a scroll gesture, a system dialog): the drag stops where it is, nothing is restored.
+    onPointerCancel: (e) => { if (dragStart.current?.pointerId === e.pointerId) dragStart.current = null; },
+    onKeyDown: (e) => {
+      // Escape is the banner's own: it reaches here from the banner and from Save or Cancel inside it (keys bubble).
+      // While a Save is in flight Cancel is disabled, so Escape and the arrows wait too (TR1aj G3 N3).
+      if (coverBusy) return;
+      if (e.key === 'Escape') { cancelMove(); return; }
+      const next = nudgeFocus(point, e.key, measure());
+      if (next === null) return;
+      e.preventDefault();
+      setPoint(next);
+    },
+  };
 
   // Each handler names its field, how the body is built from the latest confirmed item, and what the head shows meanwhile.
   const saveName = (draft: string) => {
@@ -241,7 +331,7 @@ export default function TripItemHeader({ trip, members, today, history = null }:
           </button>
           {menu ? (
             <span role="menu" aria-label="Item actions" className="absolute right-0 top-full z-30 mt-1 flex min-w-36 flex-col rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
-              {photo ? <CoverMenuItems onReplace={() => { setMenu(false); pickCover(); }} onRemove={() => { setMenu(false); setCoverError(null); setConfirmingCover(true); }} /> : null}
+              {photo ? <CoverMenuItems onReplace={() => { setMenu(false); pickCover(); }} onReposition={startMove} onRemove={() => { setMenu(false); setCoverError(null); setConfirmingCover(true); }} /> : null}
               <button type="button" role="menuitem" autoFocus={!photo} data-item-delete="" onClick={() => { setMenu(false); setConfirming(true); }}
                 className="min-h-11 px-3 text-left text-red-500 hover:bg-gray-50 hover:text-red-600 sm:min-h-0 sm:py-1.5">Delete</button>
             </span>
@@ -257,13 +347,11 @@ export default function TripItemHeader({ trip, members, today, history = null }:
       <Link href={`/travel?tab=${trip.tab}`} data-back="travel" className="inline-flex min-h-11 items-center text-sm text-gray-500 hover:text-gray-800 sm:min-h-0">‹ Travel</Link>
       {photo ? (
         <>
-          <div data-cover-hero="" className="relative mt-2 flex min-h-48 min-w-0 flex-col justify-end rounded-xl bg-gray-800 sm:min-h-64">
-            <CoverBackdrop tripId={trip.id} version={cover} />
-            <div data-item-head="" className="relative flex min-w-0 flex-wrap items-end justify-between gap-3 p-4 sm:p-5">
-              <div className="min-w-0 flex-1">{title}</div>
-              {actions}
-            </div>
-          </div>
+          <CoverHero tripId={trip.id} version={cover} focus={moving ? point : stored ?? DEFAULT_FOCUS} moving={moving}
+            saving={coverBusy} heroRef={hero} drag={drag} onSave={() => { void saveMove(); }} onCancel={cancelMove}>
+            <div className="min-w-0 flex-1">{title}</div>
+            {actions}
+          </CoverHero>
           <FieldError field="name" state={fields.name} />
           {below}
         </>
@@ -276,7 +364,7 @@ export default function TripItemHeader({ trip, members, today, history = null }:
           {actions}
         </div>
       )}
-      {coverBusy && photo ? <p data-cover-busy="" aria-live="polite" className="mt-2 text-sm text-gray-500">Saving photo…</p> : null}
+      {coverBusy && photo && !moving ? <p data-cover-busy="" aria-live="polite" className="mt-2 text-sm text-gray-500">Saving photo…</p> : null}
       {coverError ? <p data-cover-error="" role="alert" className="mt-2 text-sm text-red-500">{coverError}</p> : null}
       {trip.needsConfirm ? <TripItemAnswer id={trip.id} afterRemove="list" /> : null}
       <section data-item-where="" aria-label="Places and who went" className="mt-4 grid min-w-0 gap-3 rounded-xl border border-gray-200 p-4 sm:grid-cols-2">
@@ -318,4 +406,10 @@ export default function TripItemHeader({ trip, members, today, history = null }:
       {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
     </div>
   );
+}
+
+/** True when the props' point equals the held one (both null after a removal). */
+function heldPointCaughtUp(fromProps: TripCoverFocus | null, held: TripCoverFocus | null): boolean {
+  if (held === null || fromProps === null) return held === fromProps;
+  return sameFocus(fromProps, held);
 }

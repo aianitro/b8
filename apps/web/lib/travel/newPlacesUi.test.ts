@@ -58,7 +58,7 @@ const SUMMARY = (id: number, over: Partial<TripSummary> = {}): TripSummary => ({
   id, name: `ZQNP Item ${id}`, note: null, precision: 'month', start: '2087-03', end: '2087-03',
   periodStart: '2087-03-01', periodEnd: '2087-03-31', periodLabel: 'March 2087', spansTwoYears: false, tab: 'upcoming',
   went: false, needsConfirm: false, places: [], cities: [], memberIds: [],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, lineCount: 0,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, lineCount: 0,
   ...over,
 });
 const DETAIL = (over: Partial<TripDetail> = {}): TripDetail => ({
@@ -68,7 +68,7 @@ const DETAIL = (over: Partial<TripDetail> = {}): TripDetail => ({
   places: [{ kind: 'country', code: 'NZ', visitedOn: null }],
   cities: [{ name: 'Zqtown', parentKind: 'state', code: 'VT', source: 'unresolved', visitedOn: null }],
   memberIds: [1, 2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
   ...over,
 });

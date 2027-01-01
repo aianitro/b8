@@ -3229,7 +3229,16 @@ CREATE TABLE trip_covers (
                  -- 4 MiB, under the proxy's 10 MB body buffer so a body the route reads is always a whole one.
                  CONSTRAINT trip_covers_image_size CHECK (octet_length(image) BETWEEN 1 AND 4194304),
   uploaded_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  version      BIGINT NOT NULL DEFAULT nextval('trip_cover_version_seq')
+  version      BIGINT NOT NULL DEFAULT nextval('trip_cover_version_seq'),
+  -- TR1aj (migration 1795700000000): the cover's focal point, a typed INPUT and not a derived value. CSS object-position
+  -- percentages: 0 = the photo's left (top) edge, 100 = right (bottom), 50 = centred. NOT NULL DEFAULT 50 is "never
+  -- repositioned" and equals the centred look; it is never "unknown", and the absence of a photo is the absence of the row.
+  -- NUMERIC(5,2): two decimals, so the route rounds once before storing. A reposition writes ONLY these two columns and never
+  -- `version` (the image keeps its cache token); a replace upload must reset both to 50 in its upsert.
+  focus_x      NUMERIC(5,2) NOT NULL DEFAULT 50
+                 CONSTRAINT trip_covers_focus_x_range CHECK (focus_x BETWEEN 0 AND 100),
+  focus_y      NUMERIC(5,2) NOT NULL DEFAULT 50
+                 CONSTRAINT trip_covers_focus_y_range CHECK (focus_y BETWEEN 0 AND 100)
 );
 
 ALTER SEQUENCE trip_cover_version_seq OWNED BY trip_covers.version;

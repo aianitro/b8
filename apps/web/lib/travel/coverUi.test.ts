@@ -34,6 +34,8 @@ const DETAIL = (coverVersion: number | null): TripDetail => ({
   periodStart: '2026-04-01', periodEnd: '2026-04-30', periodLabel: 'April 2026', spansTwoYears: false, tab: 'past',
   went: true, needsConfirm: false, places: [{ kind: 'country', code: 'JP' }], cities: [], memberIds: [1],
   estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion,
+  // TR1aj: the point travels with the photo, null exactly when the version is.
+  coverFocus: coverVersion === null ? null : { x: 50, y: 50 },
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 });
 const header = (coverVersion: number | null) =>
@@ -45,6 +47,7 @@ const ROW = (id: number, coverVersion: number | null): TripSummary => ({
   periodStart: '2019-04-01', periodEnd: '2019-04-30', periodLabel: 'April 2019', spansTwoYears: false, tab: 'past',
   went: true, needsConfirm: false, places: [{ kind: 'country', code: 'JP' }], cities: [], memberIds: [1],
   estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion, lineCount: 0,
+  coverFocus: coverVersion === null ? null : { x: 50, y: 50 },
 });
 const list = (rows: TripSummary[]) =>
   renderToStaticMarkup(createElement(TripItemsList, { groups: groupForTab('past', rows), tab: 'past', members: MEMBERS }));

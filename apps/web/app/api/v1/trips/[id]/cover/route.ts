@@ -1,8 +1,9 @@
 import type { NextRequest } from 'next/server';
 import db from '@/lib/db';
 import { checkReceipt } from '@/lib/receipt';
-import type { TripCoverResponse } from '@b8/contracts/trips';
-import { callerOf, failure, idFrom, ok } from '../../tripResponses';
+import { TripCoverFocusRequestSchema } from '@b8/contracts/trips';
+import type { TripCoverFocusResponse, TripCoverResponse } from '@b8/contracts/trips';
+import { bodyOf, callerOf, failure, idFrom, ok } from '../../tripResponses';
 
 // A travel item's cover photo (TR1ag, plan/tasks/TR1ag-trip-cover-photo/SPEC.md): PUT a new one (replacing any), GET the
 // image, DELETE it. One photo per item, keyed by the item in `trip_covers`.
@@ -29,6 +30,13 @@ import { callerOf, failure, idFrom, ok } from '../../tripResponses';
 // `nextval` again in the upsert's DO UPDATE branch, so every successful PUT, even two in one millisecond, gets a token no
 // earlier photo of any item ever had (CONTRACT.md explains why not a timestamp and not `version + 1`). It is BIGINT, so
 // `pg` returns it as text; it is a sequence value far below 2^53 and `Number` is exact.
+//
+// THE FOCAL POINT (TR1aj, plan/tasks/TR1aj-cover-reposition/SPEC.md). `trip_covers.focus_x` / `focus_y` say where the photo
+// sits in its frame (CSS `object-position` percentages, 50/50 centred). PATCH writes those two columns and NOTHING else: not
+// `version`, not `uploaded_at`, not the bytes, so the image URL stays the same and the browser keeps its cached copy. It is
+// an UPDATE only, never an upsert: a point without a photo means nothing, and `image` is NOT NULL, so an upsert would either
+// invent a stub row or fail with a 500. PUT resets the point to 50/50 in its DO UPDATE branch (a new photo is not framed
+// like the old one); a fresh INSERT gets 50/50 from the column defaults; DELETE drops the row and the point with it.
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -90,7 +98,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
        SELECT tr.id, $2, $3 FROM trips tr WHERE tr.id = $1
        ON CONFLICT (trip_id) DO UPDATE
          SET content_type = EXCLUDED.content_type, image = EXCLUDED.image, uploaded_at = NOW(),
-             version = nextval('trip_cover_version_seq')
+             version = nextval('trip_cover_version_seq'), focus_x = 50, focus_y = 50
        RETURNING version::text AS version`,
       [id, check.type, Buffer.from(bytes)]
     );
@@ -115,4 +123,34 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   if (exists.rowCount === 0) return notFound();
   await db.query('DELETE FROM trip_covers WHERE trip_id = $1', [id]);
   return ok({ coverVersion: null } satisfies TripCoverResponse);
+}
+
+/**
+ * `PATCH /api/v1/trips/[id]/cover` — body `{ x, y }` (both keys, numbers 0 to 100, strict); stores the photo's focal point
+ * and answers `{ coverFocus: { x, y } }` AS STORED. Every refusal about the item (malformed id, unknown item, item with no
+ * photo, photo removed a moment ago) is the one 404 body, and nothing is ever inserted.
+ *
+ * ROUNDED ONCE, HERE. The request axis may carry any number of decimals (a drag produces whatever the arithmetic gives); the
+ * column is NUMERIC(5,2). Rounding in JS with the same `Math.round(v * 100) / 100` the client's helper uses, before the
+ * write, means the value written, the value answered and the value a later read returns are the same number, rather than
+ * leaving the database's half-up rounding of a binary double to disagree with the client's in the last place. The answer is
+ * still read back from `RETURNING`, so it is what the column holds and not an echo of the body.
+ */
+export async function PATCH(req: NextRequest, ctx: Ctx) {
+  const caller = await callerOf(req);
+  if (caller instanceof Response) return caller;
+  const id = idFrom((await ctx.params).id);
+  if (id === null) return notFound();
+  const body = await bodyOf(req, TripCoverFocusRequestSchema);
+  if (!body.ok) return body.response;
+  const round = (v: number) => Math.round(v * 100) / 100;
+  const written = await db.query<{ focus_x: string; focus_y: string }>(
+    `UPDATE trip_covers SET focus_x = $2, focus_y = $3 WHERE trip_id = $1
+     RETURNING focus_x::text AS focus_x, focus_y::text AS focus_y`,
+    [id, round(body.value.x), round(body.value.y)]
+  );
+  // Zero rows: no such item, or an item with no photo (also a photo a concurrent DELETE just removed). One 404 for all.
+  if (written.rowCount === 0) return notFound();
+  const { focus_x, focus_y } = written.rows[0];
+  return ok({ coverFocus: { x: Number(focus_x), y: Number(focus_y) } } satisfies TripCoverFocusResponse);
 }

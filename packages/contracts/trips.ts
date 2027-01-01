@@ -14,6 +14,7 @@
 //   PUT    /trips/[id]/cover                    raw image bytes       → TripCoverResponseSchema
 //   GET    /trips/[id]/cover                    —                     → the stored image bytes (not JSON, no envelope)
 //   DELETE /trips/[id]/cover                    —                     → TripCoverResponseSchema (coverVersion: null)
+//   PATCH  /trips/[id]/cover                    TripCoverFocusRequestSchema → TripCoverFocusResponseSchema (TR1aj; 404 when the item has no photo, never inserts)
 //   GET    /trips/rollup?year=                  TripRollupQuerySchema → TripRollupResponseSchema
 //   GET    /trips/[id]/candidates               —                     → TripCandidatesResponseSchema
 //   GET    /transactions/[id]/trip              —                     → TripLinkReadResponseSchema
@@ -714,6 +715,39 @@ export const TripCoverVersionSchema = z.number().int().positive().max(Number.MAX
 export const TripCoverResponseSchema = z.strictObject({ coverVersion: TripCoverVersionSchema.nullable() });
 export type TripCoverResponse = z.infer<typeof TripCoverResponseSchema>;
 
+/**
+ * TR1aj: one axis of a cover's focal point as STORED and as carried in a payload: a finite number from 0 to 100 with at most two
+ * decimals (`trip_covers.focus_x` / `focus_y` are NUMERIC(5,2)). CSS `object-position` percentages: 0 shows the photo's left (top)
+ * edge, 100 the right (bottom), 50 is centred. 0 is a real value, never "unset". The two-decimal test rounds once and compares, so
+ * `33.33` passes and `50.123` does not.
+ */
+export const TripCoverFocusAxisSchema = z
+  .number()
+  .min(0)
+  .max(100)
+  .refine((n) => Math.round(n * 100) / 100 === n, 'must have at most two decimals');
+
+/**
+ * A cover's focal point as carried in a payload: `{ x, y }`, x first, strict. `null` in a payload means there is no photo.
+ */
+export const TripCoverFocusSchema = z.strictObject({ x: TripCoverFocusAxisSchema, y: TripCoverFocusAxisSchema });
+export type TripCoverFocus = z.infer<typeof TripCoverFocusSchema>;
+
+/**
+ * `PATCH /trips/[id]/cover` body: the FULL point, both keys, strict (a partial body or an extra key is `400 INVALID_INPUT`). Unlike
+ * the stored axis, a request axis may carry more than two decimals: the server rounds ONCE, to two decimals, when it stores, and
+ * answers the stored value. Non-numbers (a string, null, a boolean) and anything outside 0 to 100 are refused.
+ */
+export const TripCoverFocusRequestSchema = z.strictObject({
+  x: z.number().min(0).max(100),
+  y: z.number().min(0).max(100),
+});
+export type TripCoverFocusRequest = z.infer<typeof TripCoverFocusRequestSchema>;
+
+/** `PATCH` answers the point as stored (two decimals), never null: the route answers 404 when there is no photo. */
+export const TripCoverFocusResponseSchema = z.strictObject({ coverFocus: TripCoverFocusSchema });
+export type TripCoverFocusResponse = z.infer<typeof TripCoverFocusResponseSchema>;
+
 const TripCoreShape = {
   id: PositiveIdSchema,
   name: z.string().min(1),
@@ -753,9 +787,18 @@ const TripCoreShape = {
    * would let a PATCH or line reply omit it, and a client that replaces its copy with that reply would silently lose the banner.
    */
   coverVersion: TripCoverVersionSchema.nullable(),
+  /**
+   * TR1aj: the cover's focal point, `{ x, y }` (CSS `object-position` percentages, 50/50 = centred), or `null` exactly when
+   * `coverVersion` is `null` (no photo). With a photo it is never null: a photo never repositioned reads `{ x: 50, y: 50 }`. A
+   * reposition changes THIS and never `coverVersion`, so the browser keeps its cached image. REQUIRED for the reason `coverVersion`
+   * is: an optional key would let a reply omit it and the client would lose the point. `checkTripCore` enforces the pairing.
+   */
+  coverFocus: TripCoverFocusSchema.nullable(),
 };
 
 interface TripCoreChecked {
+  coverVersion: number | null;
+  coverFocus: unknown;
   budget: string | null;
   budgetDifference: string | null;
   precision: string | null;
@@ -776,6 +819,9 @@ interface TripCoreChecked {
  * `went` item is Past; a `needsConfirm` item is Upcoming, has a date, and is never also `went`.
  */
 function checkTripCore(v: TripCoreChecked, ctx: { addIssue: (issue: { code: 'custom'; message: string; path?: string[] }) => void }) {
+  if ((v.coverVersion === null) !== (v.coverFocus === null)) {
+    ctx.addIssue({ code: 'custom', message: 'coverVersion and coverFocus are null together', path: ['coverFocus'] });
+  }
   if ((v.budget === null) !== (v.budgetDifference === null)) {
     ctx.addIssue({ code: 'custom', message: 'budget and budgetDifference are null together' });
   }

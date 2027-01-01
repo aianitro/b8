@@ -52,7 +52,7 @@ const SUMMARY = (over: Partial<TripSummary> = {}): TripSummary => ({
   // TV1a (A2): every trip payload carries the travel-item keys; a dated trip with no places or members.
   went: false, needsConfirm: false, places: [], cities: [], memberIds: [],
   estimate: '150.00', actual: '120.00', difference: '30.00', chargeCount: 2, lineCount: 2,
-  budget: '300.00', budgetDifference: '180.00', coverVersion: null, ...over,
+  budget: '300.00', budgetDifference: '180.00', coverVersion: null, coverFocus: null, ...over,
 });
 const DETAIL = (over: Partial<TripDetail> = {}): TripDetail => ({
   id: 12, name: 'ZQ1C Trip Ridge', note: null, precision: 'month', start: '2094-05', end: '2094-05',
@@ -60,7 +60,7 @@ const DETAIL = (over: Partial<TripDetail> = {}): TripDetail => ({
   // TV1a (A2): every trip payload carries the travel-item keys; a dated trip with no places or members.
   went: false, needsConfirm: false, places: [], cities: [], memberIds: [],
   estimate: '150.00', actual: '120.00', difference: '30.00', chargeCount: 2,
-  budget: '300.00', budgetDifference: '180.00', coverVersion: null,
+  budget: '300.00', budgetDifference: '180.00', coverVersion: null, coverFocus: null,
   lines: [{ id: 1, kind: 'hotel', label: 'ZQ1C Hotel', estimate: '150.00', actual: '120.00', difference: '30.00', chargeCount: 2 }],
   unplaced: { actual: '0.00', chargeCount: 0 },
   charges: [],

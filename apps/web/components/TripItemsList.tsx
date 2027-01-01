@@ -36,6 +36,8 @@
 // (`coverVersion` not null) shows it as a small rounded square before the row's text: the same stored image, drawn small by
 // the browser, `loading="lazy"` so rows off screen fetch nothing, and its URL carries the version so a replaced photo is
 // never a stale copy. A row without a photo renders byte for byte as before: no empty slot, no placeholder box.
+// TR1aj (owner D2): the thumbnail is drawn with the SAME stored focal point as the hero (`object-position`), no per-surface
+// conversion. A square frame and a wide one show different areas of the photo for one point, and that was accepted.
 
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
@@ -48,6 +50,7 @@ import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
 import { newPlaceSummary, type NewPlaceMark } from '@/lib/travel/newPlaces';
 import { coverUrl } from '@/lib/travel/coverPhoto';
+import { DEFAULT_FOCUS, focusPosition } from '@/lib/travel/coverFocus';
 
 export interface ListMember {
   id: number;
@@ -147,6 +150,7 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
         <div className="flex min-w-0 gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element -- an authenticated API image, not a static asset */}
           <img src={coverUrl(t.id, t.coverVersion)} alt="" loading="lazy" data-cover-thumb=""
+            style={{ objectPosition: focusPosition(t.coverFocus ?? DEFAULT_FOCUS) }}
             className="h-14 w-14 shrink-0 rounded-lg bg-gray-100 object-cover" />
           <div className="min-w-0 flex-1">{body}</div>
         </div>

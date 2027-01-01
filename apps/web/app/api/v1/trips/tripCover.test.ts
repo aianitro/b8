@@ -352,7 +352,9 @@ describe('trip_covers constraints (acceptance #4)', () => {
   it('has exactly the primary key, the foreign key, the content-type CHECK and the size CHECK', async () => {
     const r = await q(`SELECT conname, contype FROM pg_constraint WHERE conrelid = 'trip_covers'::regclass AND contype <> 'n' ORDER BY 1`);
     expect(r.rows.map((x) => `${x.contype}:${x.conname}`)).toEqual([
-      'c:trip_covers_content_type', 'c:trip_covers_image_size', 'p:trip_covers_pkey', 'f:trip_covers_trip_id_fkey',
+      // TR1aj (migration 1795700000000_trip_cover_focus) adds the two focal-point range CHECKs; the TR1ag four are unchanged.
+      'c:trip_covers_content_type', 'c:trip_covers_focus_x_range', 'c:trip_covers_focus_y_range', 'c:trip_covers_image_size',
+      'p:trip_covers_pkey', 'f:trip_covers_trip_id_fkey',
     ]);
   });
 

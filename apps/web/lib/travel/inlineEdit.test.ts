@@ -32,7 +32,7 @@ const ITEM: TripDetail = {
     { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null },
   ],
   memberIds: [2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: '12.50', budgetDifference: '12.50', coverVersion: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: '12.50', budgetDifference: '12.50', coverVersion: null, coverFocus: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 const UNDATED: TripDetail = { ...ITEM, precision: null, start: null, end: null, periodStart: null, periodEnd: null, periodLabel: 'Date unknown', tab: 'past' };

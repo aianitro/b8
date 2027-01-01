@@ -482,7 +482,7 @@ describe('PL4 trips.ts: cities beside places', () => {
     budget: null,
     budgetDifference: null,
     lineCount: 0,
-    coverVersion: null,
+    coverVersion: null, coverFocus: null,
   };
 
   it('a response needs cities (an empty array is a real answer) and takes the entry shape', () => {

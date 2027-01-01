@@ -20,7 +20,7 @@
 // is never called on import.
 
 import type { ApiResponse } from '@b8/contracts/types';
-import type { TripCoverResponse } from '@b8/contracts/trips';
+import type { TripCoverFocus, TripCoverFocusResponse, TripCoverResponse } from '@b8/contracts/trips';
 
 /** The long edge a stored cover may have, in pixels. */
 export const COVER_LONG_EDGE = 2000;
@@ -95,3 +95,21 @@ export async function uploadCover(tripId: number, file: Blob): Promise<number | 
 /** Remove the item's photo (the item stays); always `null` on success. */
 export const removeCover = (tripId: number) =>
   send(tripId, { method: 'DELETE' }, 'Could not remove the photo. Try again.');
+
+/**
+ * TR1aj: store the photo's focal point (`PATCH`, body exactly `{ x, y }`) and answer it as the server stored it (two
+ * decimals). It sends JSON and nothing else: no `cache` option and no image header, because a reposition must never make
+ * the browser ask for the image again. The bytes, their URL and `coverVersion` do not change, so the cached copy stays
+ * right. Throws an Error carrying the route's sentence on a refusal.
+ */
+export async function saveCoverFocus(tripId: number, point: TripCoverFocus): Promise<TripCoverFocus> {
+  const res = await fetch(`/api/v1/trips/${tripId}/cover`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ x: point.x, y: point.y }),
+  });
+  const data = (await res.json().catch(() => null)) as ApiResponse<TripCoverFocusResponse> | null;
+  if (!data) throw new Error('Could not save the position. Try again.');
+  if (!data.success) throw new Error(data.error.message);
+  return data.data.coverFocus;
+}
