@@ -99,7 +99,7 @@ describe('PL5-U4: chips and the map name show the territory count', () => {
   it('the chip shows it after the countries, short and in full', () => {
     const html = renderToStaticMarkup(createElement(PlacesMembers, { members }));
     expect(html).toMatch(/<span aria-hidden="true" class="[^"]*">5 · 1 · 2<\/span><span data-counts="4" class="sr-only">5 of 242 countries · 1 of 51 states · 2 of 63 parks<\/span>/);
-    expect(html).toContain('Counts are countries · states · parks.');
+    expect(html).not.toContain('Counts are');
   });
   it('the World name carries it and the US name does not', () => {
     expect(mapLabel('world', members)).toContain('5 of 242 countries.');
