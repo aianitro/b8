@@ -10,6 +10,9 @@
 // one "Date unknown" heading over the undated items, drawn exactly when there is at least one. Nothing is dropped or
 // capped. A pending "Did you go?" item carries its two answers (`TripItemAnswer`) on its row.
 //
+// Row layout (owner 2027-01-01): the period leads on the left (its own column from sm up, above the name on a phone),
+// the name and places follow, and the member dots sit on the right.
+//
 // The dots show every member who went, whatever the map's `who` focus: the focus decides which rows are listed, not
 // what a listed row says. Colour only, as on the map; the chips under the map pair each colour with a name, and the
 // dot carries the name as its accessible label. Long names and long place lists wrap inside the card (`min-w-0`,
@@ -130,54 +133,54 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
   const places = placesGroups(t);
   const body = (
     <>
-      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <Link href={`/travel/${t.id}`} data-item-link={t.id} className="min-w-0 break-words font-medium text-gray-900 hover:text-blue-600">{t.name}</Link>
-        <span className="min-w-0 break-words text-sm text-gray-500">
-          {t.periodLabel}
-          {t.spansTwoYears && <span className="ml-2 text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600">spans two years</span>}
-        </span>
-      </div>
-      {places.length > 0 || t.memberIds.length > 0 ? (
-        <div className="mt-1 flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
-          {places.length > 0 ? (
-            <div data-item-places="" className="min-w-0 break-words text-sm text-gray-600">
-              {places.map((g) => (
-                <p key={g.kind} data-item-places-line="">
-                  {g.kind === 'parks'
-                    ? g.items.map((name, i) => (
-                      <span key={i}>
-                        {i > 0 ? ', ' : null}
-                        <span className="whitespace-nowrap"><svg data-park-tree="" aria-hidden="true" width={9} height={12} viewBox="0 0 24 33" className="mr-1 inline-block align-[-1px] text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>{name}</span>
-                      </span>
-                    ))
-                    : g.kind === 'states'
-                      ? g.items.map((name, i) => {
-                        const shape = stateShape(g.codes?.[i] ?? '');
-                        return (
-                          <span key={i}>
-                            {i > 0 ? ', ' : null}
-                            <span className="whitespace-nowrap">{shape === null ? null : <svg data-state-shape="" aria-hidden="true" width={16} height={12} viewBox={shape.viewBox} className="mr-1 inline-block align-[-1px] text-slate-500"><path d={shape.d} fill="currentColor" /></svg>}{name}</span>
-                          </span>
-                        );
-                      })
-                      : g.items.join(', ')}
-                </p>
-              ))}
-            </div>
-          ) : null}
-          {t.memberIds.length > 0 ? (
-            <span data-item-members="" className="flex min-w-0 flex-wrap items-center gap-1">
-              {t.memberIds.map((id) => {
-                const m = members.get(id);
-                if (!m) return null;
-                const hex = (PIN_PALETTE.find((c) => c.key === m.pinColor) ?? PIN_PALETTE[0]).hex;
-                return <span key={id} data-item-member={id} role="img" aria-label={m.displayName} title={m.displayName}
-                  style={{ backgroundColor: hex }} className="inline-block h-3 w-3 shrink-0 rounded-full ring-1 ring-white" />;
-              })}
-            </span>
-          ) : null}
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-4">
+          <span data-item-period="" className="block min-w-0 break-words text-sm text-gray-500 sm:w-40 sm:shrink-0">
+            {t.periodLabel}
+            {t.spansTwoYears && <span className="ml-2 text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600">spans two years</span>}
+          </span>
+          <div className="min-w-0 flex-1">
+            <Link href={`/travel/${t.id}`} data-item-link={t.id} className="min-w-0 break-words font-medium text-gray-900 hover:text-blue-600">{t.name}</Link>
+            {places.length > 0 ? (
+              <div data-item-places="" className="min-w-0 break-words mt-1 text-sm text-gray-600">
+                {places.map((g) => (
+                  <p key={g.kind} data-item-places-line="">
+                    {g.kind === 'parks'
+                      ? g.items.map((name, i) => (
+                        <span key={i}>
+                          {i > 0 ? ', ' : null}
+                          <span className="whitespace-nowrap"><svg data-park-tree="" aria-hidden="true" width={9} height={12} viewBox="0 0 24 33" className="mr-1 inline-block align-[-1px] text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>{name}</span>
+                        </span>
+                      ))
+                      : g.kind === 'states'
+                        ? g.items.map((name, i) => {
+                          const shape = stateShape(g.codes?.[i] ?? '');
+                          return (
+                            <span key={i}>
+                              {i > 0 ? ', ' : null}
+                              <span className="whitespace-nowrap">{shape === null ? null : <svg data-state-shape="" aria-hidden="true" width={16} height={12} viewBox={shape.viewBox} className="mr-1 inline-block align-[-1px] text-slate-500"><path d={shape.d} fill="currentColor" /></svg>}{name}</span>
+                            </span>
+                          );
+                        })
+                        : g.items.join(', ')}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
-      ) : null}
+        {t.memberIds.length > 0 ? (
+          <span data-item-members="" className="flex min-w-0 flex-wrap mt-1 max-w-[5rem] shrink-0 items-center justify-end gap-1">
+            {t.memberIds.map((id) => {
+              const m = members.get(id);
+              if (!m) return null;
+              const hex = (PIN_PALETTE.find((c) => c.key === m.pinColor) ?? PIN_PALETTE[0]).hex;
+              return <span key={id} data-item-member={id} role="img" aria-label={m.displayName} title={m.displayName}
+                style={{ backgroundColor: hex }} className="inline-block h-3 w-3 shrink-0 rounded-full ring-1 ring-white" />;
+            })}
+          </span>
+        ) : null}
+      </div>
       {newSummary !== '' ? <p data-new-summary="" className="mt-1 min-w-0 break-words text-xs font-medium text-emerald-700">{newSummary}</p> : null}
       {t.needsConfirm ? <TripItemAnswer id={t.id} /> : null}
       {showsMoney(t) ? <div data-item-money="" className="hidden group-data-[money=shown]/money:block"><TripMoneyBlock t={t} /></div> : null}
