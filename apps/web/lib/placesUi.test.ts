@@ -100,8 +100,8 @@ describe('places UI', () => {
     const logged = strip(page).slice(strip(page).indexOf('function logFailure'), strip(page).indexOf('export default'));
     expect(logged).toContain('console.error(');
     expect(logged).not.toMatch(/displayName|members|\.message/);
-    // A6: the map comes before the member chips, which come before the tabs and the list.
-    const order = ['<PlacesMapSwitch', '<PlacesMap ', '<PlacesMembers', '<TripsTabs', '<TripItemsList'].map((t) => page.indexOf(t));
+    // A6, owner 2026-12-31: the map switch and the Year/list tabs share a row above the map, then the member chips, then the list.
+    const order = ['<PlacesMapSwitch', '<TripsTabs', '<PlacesMap ', '<PlacesMembers', '<TripItemsList'].map((t) => page.indexOf(t));
     expect(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1]))).toBe(true);
     expect(resolvePlacesParams(undefined)).toEqual({ map: 'world', bucket: 'countries', kind: 'country' });
     expect(resolvePlacesParams({ map: 'us', bucket: 'parks' })).toEqual({ map: 'us', bucket: 'parks', kind: 'park' });

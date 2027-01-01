@@ -36,13 +36,15 @@ const MAP_ICON: Record<PlaceMapView, ReactNode> = {
 const tab = (current: boolean) =>
   `flex h-11 w-11 sm:h-7 sm:w-9 items-center justify-center rounded-full transition-colors ${current ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 opacity-60 grayscale hover:opacity-100 hover:grayscale-0 hover:text-gray-900'}`;
 
-export function PlacesMapSwitch({ map, bucket, who = null, tab: openTab, year }: {
+export function PlacesMapSwitch({ map, bucket, who = null, tab: openTab, year, className = 'mb-3' }: {
   map: PlaceMapView; bucket: PlaceBucketKey; who?: number | null;
   /** TV1b: the Travel page's open tab and roll-up year, kept by the switch. TR1j: `null` is All years, written as no `year`. */
   tab?: 'upcoming' | 'ongoing' | 'past' | 'all'; year?: number | null;
+  /** Spacing outside the switch; /travel passes '' because its filter row spaces it (owner 2026-12-31). */
+  className?: string;
 }) {
   return (
-    <nav aria-label="Map" className="mb-3 inline-grid grid-cols-2 gap-0.5 rounded-full bg-gray-100 p-0.5">
+    <nav aria-label="Map" className={`${className} inline-grid grid-cols-2 gap-0.5 rounded-full bg-gray-100 p-0.5`.trim()}>
       {(['world', 'us'] as const).map((m) => (
         <Link key={m} aria-label={MAP_LABEL[m]} title={MAP_LABEL[m]} href={placesHref({ map: m, bucket, who, tab: openTab, year })} data-map-link={m} onClick={() => rememberMap(m)} aria-current={m === map ? 'page' : undefined} className={tab(m === map)}>
           {MAP_ICON[m]}

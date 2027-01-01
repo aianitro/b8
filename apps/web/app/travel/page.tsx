@@ -135,20 +135,23 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
           {fares !== null ? <FareWatchButton><FareHomeAirports settings={fares} /></FareWatchButton> : null}
         </div>
       </div>
+      {/* Above the map (owner 2026-12-31): the World | US switch on the left, the Year select and the list switch on the
+          right. They still filter only the list below the map; the map ignores the year (TR1j). */}
+      <div data-header="filters" className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        {mapData !== null ? <PlacesMapSwitch map={view.map} bucket="countries" who={who} tab={view.tab} year={view.year} className="" /> : <span />}
+        <TripsTabs tab={listView.tabs === null ? view.tab : listView.tab} tabs={listView.tabs} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />
+      </div>
       {mapData === null ? (
         <p data-map-error="" className="mb-4 text-red-500 text-sm">Travel could not be loaded. Reload the page to try again.</p>
       ) : (
         <>
-          <PlacesMapSwitch map={view.map} bucket="countries" who={who} tab={view.tab} year={view.year} />
           <PlacesMap view={view.map} members={members} visits={travelVisits(mapData.map.facts)} who={who} facts={mapData.map.facts} cityFacts={mapData.map.cityFacts} />
           <PlacesMembers members={members} map={view.map} who={who} tab={view.tab} year={view.year} />
         </>
       )}
       <TravelMoneyScope newestFirst={servedNewestFirst(listView.tab)} initialOrder={rememberedOrder}>
       <TripItemAddControl members={listMembers} today={today} moneyToggle={roll !== null || (forYear !== null && forYear.some(showsMoney))}
-        sortToggle={listGroups !== null && listGroups.dated.length >= 2 ? { newestFirst: servedNewestFirst(listView.tab) } : null}>
-        <TripsTabs tab={listView.tabs === null ? view.tab : listView.tab} tabs={listView.tabs} year={view.year} map={view.map} who={who} years={forWho === null ? undefined : yearChoices(forWho, view.year)} />
-      </TripItemAddControl>
+        sortToggle={listGroups !== null && listGroups.dated.length >= 2 ? { newestFirst: servedNewestFirst(listView.tab) } : null} />
       {/* The year's roll-up follows the same budgets icon as the rows (owner 2026-12-31): hidden until it is pressed. */}
       {roll !== null ? <div data-rollup-money="" className="hidden group-data-[money=shown]/money:block"><TripRollup r={roll} tab={view.tab} map={view.map} who={who} /></div> : null}
       {forYear === null ? (

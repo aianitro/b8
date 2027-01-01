@@ -21,7 +21,8 @@ export default function TripItemAddControl({ members, today, moneyToggle = false
   moneyToggle?: boolean;
   /** Draw the date-order icon (the list has two dated rows); `newestFirst` is the served order. `null` draws none. */
   sortToggle?: { newestFirst: boolean } | null;
-  children: React.ReactNode;
+  /** Drawn at the row's left; /travel passes none since its tabs moved above the map (owner 2026-12-31). */
+  children?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [plan, setPlan] = useState<{ n: number; place: PlanPlaceDetail } | null>(null);
@@ -43,7 +44,7 @@ export default function TripItemAddControl({ members, today, moneyToggle = false
     <>
       <div data-header="tabs" className="mb-4 flex items-center justify-between gap-2">
         {children}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {sortToggle !== null ? <TravelSortToggle newestFirst={sortToggle.newestFirst} /> : null}
           {moneyToggle ? <TravelMoneyToggle /> : null}
           <button type="button" onClick={() => (open ? close() : setOpen(true))} aria-expanded={open} title="Add a travel item" data-item-add=""
