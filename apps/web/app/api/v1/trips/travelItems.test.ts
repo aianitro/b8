@@ -232,6 +232,8 @@ describe('TV1-I2 a dated item stays dated', () => {
       id: t, name: 'ZQTV Dated', note: null, precision: 'day', start: '2099-04-12', end: '2099-04-18',
       periodStart: '2099-04-12', periodEnd: '2099-04-18', periodLabel: 'Apr 12 – Apr 18, 2099', spansTwoYears: false, tab: 'upcoming',
       estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null,
+      // TR1ag: every trip payload also carries its cover photo's token, null for an item with no photo.
+      coverVersion: null,
       lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
     });
     expect([d.went, d.needsConfirm, d.places, d.memberIds]).toEqual([false, false, [], []]);
@@ -241,7 +243,9 @@ describe('TV1-I2 a dated item stays dated', () => {
     const t = await rawTrip('Listed', 'month', '2099-04');
     const row = listOf(await api.list('upcoming')).find((x) => x.id === t)!;
     expect(Object.keys(row).sort()).toEqual(['actual', 'budget', 'budgetDifference', 'chargeCount', 'difference', 'end', 'estimate', 'id', 'lineCount', 'name', 'note',
-      'periodEnd', 'periodLabel', 'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', ...NEW_KEYS].sort());
+      'periodEnd', 'periodLabel', 'periodStart', 'precision', 'spansTwoYears', 'start', 'tab', ...NEW_KEYS,
+      // TR1ag: and the cover photo's token (plan/tasks/TR1ag-trip-cover-photo/CONTRACT.md).
+      'coverVersion'].sort());
     expect([row.went, row.needsConfirm, row.places, row.memberIds]).toEqual([false, false, [], []]);
   });
 });

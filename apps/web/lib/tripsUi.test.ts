@@ -88,7 +88,7 @@ const DETAIL: TripDetail = {
   // TV1a (A2): every trip payload carries the travel-item keys; a dated trip with no places or members.
   went: false, needsConfirm: false, places: [], cities: [], memberIds: [],
   estimate: '350.00', actual: '60.00', difference: '290.00', chargeCount: 2,
-  budget: null, budgetDifference: null,
+  budget: null, budgetDifference: null, coverVersion: null,
   lines: [LINE(1), LINE(2, { kind: 'flight', estimate: '250.00', actual: '60.00', difference: '190.00', chargeCount: 2 })],
   unplaced: { actual: '0.00', chargeCount: 0 },
   charges: [],

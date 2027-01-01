@@ -127,7 +127,7 @@ const SUMMARY = (id: number, over: Partial<TripSummary> = {}): TripSummary => ({
   id, name: `ZQTV Item ${id}`, note: null, precision: 'year', start: '2019', end: '2019',
   periodStart: '2019-01-01', periodEnd: '2019-12-31', periodLabel: '2019', spansTwoYears: false, tab: 'past',
   went: false, needsConfirm: false, places: [], cities: [], memberIds: [],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, lineCount: 0,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, lineCount: 0,
   ...over,
 });
 const UNDATED = (id: number, over: Partial<TripSummary> = {}) => SUMMARY(id, {
@@ -137,7 +137,7 @@ const DETAIL: TripDetail = {
   id: 7, name: 'ZQTV Coast', note: null, precision: 'month', start: '2099-04', end: '2099-04',
   periodStart: '2099-04-01', periodEnd: '2099-04-30', periodLabel: 'April 2099', spansTwoYears: false, tab: 'upcoming',
   went: false, needsConfirm: false, places: [{ kind: 'country', code: 'JP' }, { kind: 'country', code: 'JP', name: 'Kyoto' }], cities: [], memberIds: [1, 2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 const list = (items: TripSummary[], tab: 'upcoming' | 'past' = 'past') =>

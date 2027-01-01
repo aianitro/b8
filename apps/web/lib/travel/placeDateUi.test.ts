@@ -63,7 +63,7 @@ const NO_DATES: TripDetail = {
     { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null },
   ],
   memberIds: [1, 2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 /**
@@ -107,7 +107,15 @@ const attr = (tag: string, name: string) => tag.match(new RegExp(` ${name}="([^"
 
 describe('TR1U-U1: an item with no dates renders as before, byte for byte', () => {
   it('equals the T6 hash measured before any edit', () => {
-    expect(createHash('sha256').update(header(NO_DATES)).digest('hex')).toBe(T6_SHA);
+    // TR1ag (plan/tasks/TR1ag-trip-cover-photo/SPEC.md, GATES.md): an item with no cover photo now carries exactly one
+    // "Add cover photo" button and its hidden file input beside ⋯, which the spec adds on purpose. Both are cut out before
+    // hashing, so the SAME pinned hash proves everything else in the head is still byte for byte what it was.
+    const html = header(NO_DATES);
+    const add = html.match(/<button type="button" data-cover-add=""[\s\S]*?<\/button>/g) ?? [];
+    const file = html.match(/<input type="file"[^>]*\/>/g) ?? [];
+    expect([add.length, file.length]).toEqual([1, 1]);
+    const rest = html.replace(add[0] ?? '', '').replace(file[0] ?? '', '');
+    expect(createHash('sha256').update(rest).digest('hex')).toBe(T6_SHA);
   });
   it('has no date span and no placeholder', () => {
     const html = header(NO_DATES);

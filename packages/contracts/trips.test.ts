@@ -82,6 +82,8 @@ const core = {
   // PL4: the sibling of places that every trip payload now carries.
   cities: [] as unknown[],
   memberIds: [] as unknown[],
+  // TR1ag: required-nullable; null means no cover photo.
+  coverVersion: null,
 };
 const summary = { ...core, lineCount: 1 };
 const detail = {

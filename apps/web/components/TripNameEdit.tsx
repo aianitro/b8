@@ -17,11 +17,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { TRIP_NAME_MAX } from '@b8/contracts/trips';
 
-export default function TripNameEdit({ name, onSave, onEdit }: {
+export default function TripNameEdit({ name, onSave, onEdit, onPhoto = false }: {
   name: string;
   onSave: (draft: string) => void;
   /** The edit opened: the head clears an old message for the field. */
   onEdit: () => void;
+  /**
+   * TR1ag: the title sits on the cover photo. The title inherits the head's white text; its hover is a light veil rather
+   * than near-white (which would hide white text), and the field gets a white backing so its dark text is readable over
+   * any photo. Off by default, which renders exactly the classes the title and field always had.
+   */
+  onPhoto?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name);
@@ -59,12 +65,16 @@ export default function TripNameEdit({ name, onSave, onEdit }: {
           if (e.key === 'Escape') { e.preventDefault(); finish(false); }
         }}
         onBlur={() => finish(true)}
-        className="block h-8 min-h-11 w-full min-w-0 rounded-md border-0 bg-transparent px-0 text-base sm:text-sm text-2xl! font-semibold leading-8 text-gray-900 ring-2 ring-gray-900/10 focus:outline-none sm:min-h-0" />
+        className={onPhoto
+          ? 'block h-8 min-h-11 w-full min-w-0 rounded-md border-0 bg-white/95 px-2 text-base sm:text-sm text-2xl! font-semibold leading-8 text-gray-900 ring-2 ring-white/60 focus:outline-none sm:min-h-0'
+          : 'block h-8 min-h-11 w-full min-w-0 rounded-md border-0 bg-transparent px-0 text-base sm:text-sm text-2xl! font-semibold leading-8 text-gray-900 ring-2 ring-gray-900/10 focus:outline-none sm:min-h-0'} />
     );
   }
   return (
     <button ref={trigger} type="button" onClick={open} aria-label="Edit name" title="Edit name" data-item-name=""
-      className="min-h-11 min-w-0 rounded-md text-left break-words hover:bg-gray-50 sm:min-h-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10">
+      className={onPhoto
+        ? 'min-h-11 min-w-0 rounded-md text-left break-words hover:bg-white/15 sm:min-h-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60'
+        : 'min-h-11 min-w-0 rounded-md text-left break-words hover:bg-gray-50 sm:min-h-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10'}>
       {name}
     </button>
   );

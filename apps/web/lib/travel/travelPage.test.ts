@@ -286,7 +286,7 @@ const STORED: TripDetail = {
   id: 7, name: 'ZQTV Coast', note: null, precision: 'month', start: '2099-04', end: '2099-04',
   periodStart: '2099-04-01', periodEnd: '2099-04-30', periodLabel: 'April 2099', spansTwoYears: false, tab: 'upcoming',
   went: false, needsConfirm: false, places: [{ kind: 'country', code: 'JP' }], cities: [], memberIds: [1, 2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: '20.00', budgetDifference: '20.00',
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: '20.00', budgetDifference: '20.00', coverVersion: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 const edit = (over: Partial<TravelItemFormValue>) => editItemBody(STORED, { ...formValueOf(STORED), ...over });

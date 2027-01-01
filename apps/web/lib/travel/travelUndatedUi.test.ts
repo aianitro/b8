@@ -36,7 +36,7 @@ const DATED: TripDetail = {
   id: 21, name: 'ZQTV Dated', note: null, precision: 'day', start: '2099-12-30', end: '2100-01-02',
   periodStart: '2099-12-30', periodEnd: '2100-01-02', periodLabel: 'Dec 30, 2099 – Jan 2, 2100', spansTwoYears: true, tab: 'upcoming',
   went: false, needsConfirm: false, places: [], cities: [], memberIds: [],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 const UNDATED: TripDetail = {

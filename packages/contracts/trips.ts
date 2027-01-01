@@ -11,6 +11,9 @@
 //   POST   /trips/[id]/lines                    TripLineCreateRequestSchema → TripDetailSchema (201)
 //   PATCH  /trips/[id]/lines/[lineId]           TripLinePatchRequestSchema → TripDetailSchema
 //   DELETE /trips/[id]/lines/[lineId]           —                     → TripDetailSchema
+//   PUT    /trips/[id]/cover                    raw image bytes       → TripCoverResponseSchema
+//   GET    /trips/[id]/cover                    —                     → the stored image bytes (not JSON, no envelope)
+//   DELETE /trips/[id]/cover                    —                     → TripCoverResponseSchema (coverVersion: null)
 //   GET    /trips/rollup?year=                  TripRollupQuerySchema → TripRollupResponseSchema
 //   GET    /trips/[id]/candidates               —                     → TripCandidatesResponseSchema
 //   GET    /transactions/[id]/trip              —                     → TripLinkReadResponseSchema
@@ -704,6 +707,13 @@ export const TripChargeSchema = z.strictObject({
 });
 export type TripCharge = z.infer<typeof TripChargeSchema>;
 
+/** The opaque cache token of a stored cover (`trip_covers.version`, a sequence value): a positive whole number, compared for equality only. */
+export const TripCoverVersionSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+
+/** `PUT` answers the new token; `DELETE` answers `coverVersion: null` (also when there was no photo). Both 200. */
+export const TripCoverResponseSchema = z.strictObject({ coverVersion: TripCoverVersionSchema.nullable() });
+export type TripCoverResponse = z.infer<typeof TripCoverResponseSchema>;
+
 const TripCoreShape = {
   id: PositiveIdSchema,
   name: z.string().min(1),
@@ -736,6 +746,13 @@ const TripCoreShape = {
   budget: TripEstimateMoneyTextSchema.nullable(),
   /** `budget − actual` (positive = room left); `null` exactly when `budget` is `null`. */
   budgetDifference: TripMoneyTextSchema.nullable(),
+  /**
+   * TR1ag: the cover photo's cache token, or `null` when the item has no photo (never 0, never absent). It changes on every
+   * successful upload, is the same in the list and the detail, and is stable across reads. The photo is fetched from
+   * `/api/v1/trips/<id>/cover?v=<coverVersion>`; the bytes never travel in these payloads. REQUIRED on purpose: an optional key
+   * would let a PATCH or line reply omit it, and a client that replaces its copy with that reply would silently lose the banner.
+   */
+  coverVersion: TripCoverVersionSchema.nullable(),
 };
 
 interface TripCoreChecked {

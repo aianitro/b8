@@ -28,6 +28,19 @@
 // the stored one: the history leaves this item's id out and the live places, members and dates stand in for it, so an inline
 // edit re-marks the Places box at once, before and after the save settles. A `null` history draws no mark and no badge:
 // unknown is never "everything is new".
+//
+// COVER PHOTO (TR1ag, plan/tasks/TR1ag-trip-cover-photo/SPEC.md, owner D1 and D3). With a photo (`coverVersion` not null,
+// never "truthy": 0 is not a version and absent is a type error) the name, the dates and their chips, and the ⋯ menu sit on
+// it as a banner (`CoverBackdrop`: `object-cover`, a dark bottom gradient, white text), and the note and the field messages
+// follow under it, unchanged. Without one the head renders exactly as before, plus one "Add cover photo" button beside ⋯.
+// ⋯ offers Replace photo and Remove photo on an item with one; Remove asks "Remove cover photo?" first and only its Remove
+// sends. The photo is shrunk in the browser (`lib/travel/coverPhoto.ts`); a file that cannot be read shows one sentence
+// and sends nothing.
+//
+// WHICH VERSION IS SHOWN. The version travels in the item like any other field, so an inline edit's PATCH reply carries it
+// and the banner survives every rename (the route keeps it current, SPEC #14b). An upload or a removal answers the new
+// version itself; that answer is held (`written`) until the page's props catch up after the refresh, so a PATCH reply that
+// left the server before the upload cannot bring the old picture back in the meantime.
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -37,6 +50,7 @@ import type { PinColor } from '@b8/contracts/places';
 import type { TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
 import { NO_MEMBER_NOTE, sameCities, samePlaces } from '@/lib/travel/travelPage';
+import { removeCover, uploadCover } from '@/lib/travel/coverPhoto';
 import {
   cityAdd, cityDate, cityRemove, cityUndo, memberToggle, nameSave, noteSave, offersWentChip, periodSave, placeAdd, placeDate,
   placeRemove, placeUndo, wentSave,
@@ -50,6 +64,7 @@ import TripDatesEdit from './TripDatesEdit';
 import TripPlacesEdit, { type PlaceEntry } from './TripPlacesEdit';
 import TripMembersEdit from './TripMembersEdit';
 import { FieldError, FieldTick } from './TripFieldStatus';
+import { CoverAddButton, CoverBackdrop, CoverFileInput, CoverMenuItems, CoverRemoveConfirm } from './TripCoverControls';
 
 export interface HeaderMember {
   id: number;
@@ -73,6 +88,18 @@ export default function TripItemHeader({ trip, members, today, history = null }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [written, setWritten] = useState<{ v: number | null } | null>(null);
+  const [seenTrip, setSeenTrip] = useState(trip);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [coverError, setCoverError] = useState<string | null>(null);
+  const [confirmingCover, setConfirmingCover] = useState(false);
+  // Props after a refresh that carry the version this tab wrote are the server caught up: stop holding it.
+  if (seenTrip !== trip) {
+    setSeenTrip(trip);
+    if (written !== null && trip.coverVersion === written.v) setWritten(null);
+  }
+  const cover = written !== null ? written.v : shown.coverVersion;
   const household = members.map((m) => m.id);
   const hasPlaces = shown.places.length > 0 || shown.cities.length > 0;
   // The live item as the draft of the rule (R10): its own stored copy is left out of the history by id.
@@ -104,6 +131,40 @@ export default function TripItemHeader({ trip, members, today, history = null }:
     }
   }
 
+  function pickCover() {
+    setCoverError(null);
+    fileInput.current?.click();
+  }
+
+  async function storeCover(file: File) {
+    setCoverBusy(true);
+    setCoverError(null);
+    try {
+      const v = await uploadCover(trip.id, file);
+      setWritten({ v });
+      router.refresh();
+    } catch (e) {
+      setCoverError(e instanceof Error ? e.message : 'Could not save the photo. Try again.');
+    } finally {
+      setCoverBusy(false);
+    }
+  }
+
+  async function dropCover() {
+    setCoverBusy(true);
+    setCoverError(null);
+    try {
+      await removeCover(trip.id);
+      setWritten({ v: null });
+      setConfirmingCover(false);
+      router.refresh();
+    } catch (e) {
+      setCoverError(e instanceof Error ? e.message : 'Could not remove the photo. Try again.');
+    } finally {
+      setCoverBusy(false);
+    }
+  }
+
   // Each handler names its field, how the body is built from the latest confirmed item, and what the head shows meanwhile.
   const saveName = (draft: string) => {
     const name = draft.trim();
@@ -121,60 +182,102 @@ export default function TripItemHeader({ trip, members, today, history = null }:
     ? { ...t, places: t.places.filter((p) => !samePlaces([p], [e.place])) }
     : { ...t, cities: t.cities.filter((c) => !sameCities([c], [e.city])) });
 
+  const photo = cover !== null;
+  // The name and the dates line, white on the photo and in their old greys without one.
+  const title = (
+    <>
+      <div className="flex min-w-0 items-center gap-2">
+        {photo
+          ? <h1 className="min-w-0 flex-1 text-2xl font-semibold text-white break-words"><TripNameEdit name={shown.name} onSave={saveName} onEdit={() => clear('name')} onPhoto /></h1>
+          : <h1 className="min-w-0 flex-1 text-2xl font-semibold text-gray-900 break-words"><TripNameEdit name={shown.name} onSave={saveName} onEdit={() => clear('name')} /></h1>}
+        <FieldTick state={fields.name} />
+      </div>
+      {photo ? null : <FieldError field="name" state={fields.name} />}
+      <div className={`mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm ${photo ? 'text-white/90' : 'text-gray-500'}`}>
+        <TripDatesEdit trip={shown} today={today} onApply={(d) => { void save('dates', (b) => periodSave(b, d, today)); }} onPhoto={photo} />
+        {shown.spansTwoYears && shown.start !== null && <span className={`${CHIP} bg-gray-100 text-gray-600`}>spans two years · counts in {shown.start.slice(0, 4)}</span>}
+        {offersWentChip(shown, today) ? (
+          <button type="button" aria-pressed={shown.went} data-went={shown.went ? '' : undefined} data-went-chip=""
+            onClick={() => { void save('went', (b) => wentSave(b), (t) => ({ ...t, went: !t.went })); }}
+            className={`${CHIP} min-h-11 border transition-colors sm:min-h-0 ${shown.went ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50'}`}>
+            We already went
+          </button>
+        ) : null}
+        <FieldTick state={fields.dates ?? fields.went} />
+      </div>
+    </>
+  );
+  // The messages and the note: inside the head's column without a photo (as before), under the banner with one.
+  const below = (
+    <>
+      <FieldError field="dates" state={fields.dates} />
+      <FieldError field="went" state={fields.went} />
+      <TripNoteEdit note={shown.note} onSave={saveNote} onEdit={() => clear('note')} />
+      <FieldTick state={fields.note} />
+      <FieldError field="note" state={fields.note} />
+    </>
+  );
+  const actions = (
+    <div className="relative flex flex-wrap items-center gap-3 text-sm">
+      {!photo && !confirming && !confirmingCover ? <CoverAddButton busy={coverBusy} onPick={pickCover} /> : null}
+      {confirming ? (
+        <span data-confirm="delete-trip" className={`flex flex-wrap items-center gap-2${photo ? ' rounded-lg bg-white px-3 py-1 shadow-sm' : ''}`}>
+          <span className="text-gray-600">Delete this item? Its charges stay in the ledger.</span>
+          <button type="button" disabled={busy} onClick={remove} className="min-h-11 font-medium text-red-600 hover:text-red-700 disabled:opacity-50 sm:min-h-0">
+            {busy ? 'Deleting…' : 'Delete item'}
+          </button>
+          <button type="button" disabled={busy} onClick={() => setConfirming(false)} className="min-h-11 text-gray-500 hover:text-gray-800 disabled:opacity-50 sm:min-h-0">Keep</button>
+        </span>
+      ) : confirmingCover ? (
+        <CoverRemoveConfirm busy={coverBusy} onRemove={() => { void dropCover(); }} onKeep={() => setConfirmingCover(false)} />
+      ) : (
+        <span className="relative" onKeyDown={(e) => { if (e.key === 'Escape' && menu) { e.preventDefault(); setMenu(false); moreButton.current?.focus(); } }}>
+          <button ref={moreButton} type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={menu} data-item-more=""
+            onClick={() => setMenu(!menu)}
+            className={photo
+              ? 'flex min-h-11 min-w-11 items-center justify-center rounded-lg text-white hover:bg-white/15 sm:min-h-8 sm:min-w-8'
+              : 'flex min-h-11 min-w-11 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-50 hover:text-gray-800 sm:min-h-8 sm:min-w-8'}>
+            <MoreHorizontal size={18} aria-hidden="true" />
+          </button>
+          {menu ? (
+            <span role="menu" aria-label="Item actions" className="absolute right-0 top-full z-30 mt-1 flex min-w-36 flex-col rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+              {photo ? <CoverMenuItems onReplace={() => { setMenu(false); pickCover(); }} onRemove={() => { setMenu(false); setCoverError(null); setConfirmingCover(true); }} /> : null}
+              <button type="button" role="menuitem" autoFocus={!photo} data-item-delete="" onClick={() => { setMenu(false); setConfirming(true); }}
+                className="min-h-11 px-3 text-left text-red-500 hover:bg-gray-50 hover:text-red-600 sm:min-h-0 sm:py-1.5">Delete</button>
+            </span>
+          ) : null}
+        </span>
+      )}
+      <CoverFileInput inputRef={fileInput} onFile={(f) => { void storeCover(f); }} />
+    </div>
+  );
+
   return (
     <div className="mb-6 min-w-0">
       <Link href={`/travel?tab=${trip.tab}`} data-back="travel" className="inline-flex min-h-11 items-center text-sm text-gray-500 hover:text-gray-800 sm:min-h-0">‹ Travel</Link>
-      <div data-item-head="" className="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="min-w-0 flex-1 text-2xl font-semibold text-gray-900 break-words"><TripNameEdit name={shown.name} onSave={saveName} onEdit={() => clear('name')} /></h1>
-            <FieldTick state={fields.name} />
+      {photo ? (
+        <>
+          <div data-cover-hero="" className="relative mt-2 flex min-h-48 min-w-0 flex-col justify-end rounded-xl bg-gray-800 sm:min-h-64">
+            <CoverBackdrop tripId={trip.id} version={cover} />
+            <div data-item-head="" className="relative flex min-w-0 flex-wrap items-end justify-between gap-3 p-4 sm:p-5">
+              <div className="min-w-0 flex-1">{title}</div>
+              {actions}
+            </div>
           </div>
           <FieldError field="name" state={fields.name} />
-          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-500">
-            <TripDatesEdit trip={shown} today={today} onApply={(d) => { void save('dates', (b) => periodSave(b, d, today)); }} />
-            {shown.spansTwoYears && shown.start !== null && <span className={`${CHIP} bg-gray-100 text-gray-600`}>spans two years · counts in {shown.start.slice(0, 4)}</span>}
-            {offersWentChip(shown, today) ? (
-              <button type="button" aria-pressed={shown.went} data-went={shown.went ? '' : undefined} data-went-chip=""
-                onClick={() => { void save('went', (b) => wentSave(b), (t) => ({ ...t, went: !t.went })); }}
-                className={`${CHIP} min-h-11 border transition-colors sm:min-h-0 ${shown.went ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50'}`}>
-                We already went
-              </button>
-            ) : null}
-            <FieldTick state={fields.dates ?? fields.went} />
+          {below}
+        </>
+      ) : (
+        <div data-item-head="" className="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            {title}
+            {below}
           </div>
-          <FieldError field="dates" state={fields.dates} />
-          <FieldError field="went" state={fields.went} />
-          <TripNoteEdit note={shown.note} onSave={saveNote} onEdit={() => clear('note')} />
-          <FieldTick state={fields.note} />
-          <FieldError field="note" state={fields.note} />
+          {actions}
         </div>
-        <div className="relative flex flex-wrap items-center gap-3 text-sm">
-          {confirming ? (
-            <span data-confirm="delete-trip" className="flex flex-wrap items-center gap-2">
-              <span className="text-gray-600">Delete this item? Its charges stay in the ledger.</span>
-              <button type="button" disabled={busy} onClick={remove} className="min-h-11 font-medium text-red-600 hover:text-red-700 disabled:opacity-50 sm:min-h-0">
-                {busy ? 'Deleting…' : 'Delete item'}
-              </button>
-              <button type="button" disabled={busy} onClick={() => setConfirming(false)} className="min-h-11 text-gray-500 hover:text-gray-800 disabled:opacity-50 sm:min-h-0">Keep</button>
-            </span>
-          ) : (
-            <span className="relative" onKeyDown={(e) => { if (e.key === 'Escape' && menu) { e.preventDefault(); setMenu(false); moreButton.current?.focus(); } }}>
-              <button ref={moreButton} type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={menu} data-item-more=""
-                onClick={() => setMenu(!menu)}
-                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-50 hover:text-gray-800 sm:min-h-8 sm:min-w-8">
-                <MoreHorizontal size={18} aria-hidden="true" />
-              </button>
-              {menu ? (
-                <span role="menu" aria-label="Item actions" className="absolute right-0 top-full z-30 mt-1 flex min-w-36 flex-col rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
-                  <button type="button" role="menuitem" autoFocus data-item-delete="" onClick={() => { setMenu(false); setConfirming(true); }}
-                    className="min-h-11 px-3 text-left text-red-500 hover:bg-gray-50 hover:text-red-600 sm:min-h-0 sm:py-1.5">Delete</button>
-                </span>
-              ) : null}
-            </span>
-          )}
-        </div>
-      </div>
+      )}
+      {coverBusy && photo ? <p data-cover-busy="" aria-live="polite" className="mt-2 text-sm text-gray-500">Saving photo…</p> : null}
+      {coverError ? <p data-cover-error="" role="alert" className="mt-2 text-sm text-red-500">{coverError}</p> : null}
       {trip.needsConfirm ? <TripItemAnswer id={trip.id} afterRemove="list" /> : null}
       <section data-item-where="" aria-label="Places and who went" className="mt-4 grid min-w-0 gap-3 rounded-xl border border-gray-200 p-4 sm:grid-cols-2">
         <div className="min-w-0">

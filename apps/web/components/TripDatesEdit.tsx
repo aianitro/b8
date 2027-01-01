@@ -22,11 +22,16 @@ import TripPeriodFields from './TripPeriodFields';
 
 const BUTTON = 'min-h-11 rounded-lg px-4 text-sm disabled:opacity-50 sm:min-h-0 sm:py-1.5';
 
-export default function TripDatesEdit({ trip, today, onApply }: {
+export default function TripDatesEdit({ trip, today, onApply, onPhoto = false }: {
   trip: TripDetail;
   /** Postgres's today, 'YYYY-MM-DD', read by the page. */
   today: string;
   onApply: (draft: PeriodDraft) => void;
+  /**
+   * TR1ag: the line sits on the cover photo (white text over a dark scrim), so its hover and its "add dates" hint use light
+   * tones instead of the grey-on-white ones. Off by default, which renders exactly the classes this button always had.
+   */
+  onPhoto?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -45,9 +50,11 @@ export default function TripDatesEdit({ trip, today, onApply }: {
     <span className="relative inline-flex min-w-0">
       <button ref={trigger} type="button" aria-label="Edit dates" title="Edit dates" aria-haspopup="dialog" aria-expanded={open} data-item-dates=""
         onClick={() => (open ? close() : setOpen(true))}
-        className="min-h-11 min-w-0 rounded-md text-left break-words hover:bg-gray-50 hover:text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10 sm:min-h-0">
+        className={onPhoto
+          ? 'min-h-11 min-w-0 rounded-md text-left break-words hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:min-h-0'
+          : 'min-h-11 min-w-0 rounded-md text-left break-words hover:bg-gray-50 hover:text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10 sm:min-h-0'}>
         {trip.periodLabel}
-        {trip.precision === null ? <span className="text-gray-400"> — add dates</span> : null}
+        {trip.precision === null ? <span className={onPhoto ? 'text-white/75' : 'text-gray-400'}> — add dates</span> : null}
       </button>
       {open ? <DatesPanel trip={trip} today={today} onClose={close} onApply={(d) => { close(); onApply(d); }} trigger={trigger} /> : null}
     </span>

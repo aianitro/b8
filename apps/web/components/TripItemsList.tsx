@@ -31,6 +31,11 @@
 // places, a territory counted as a country, no member named, no zero count). The page computes the marks over the WHOLE
 // household list, never the filtered rows drawn here, so a year or person filter never changes a row's line. A row with
 // nothing new, and every row when no marks are passed, renders exactly as before.
+//
+// COVER THUMBNAIL (TR1ag, plan/tasks/TR1ag-trip-cover-photo/SPEC.md, owner D2). A row whose item has a cover photo
+// (`coverVersion` not null) shows it as a small rounded square before the row's text: the same stored image, drawn small by
+// the browser, `loading="lazy"` so rows off screen fetch nothing, and its URL carries the version so a replaced photo is
+// never a stale copy. A row without a photo renders byte for byte as before: no empty slot, no placeholder box.
 
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
@@ -42,6 +47,7 @@ import type { TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
 import { newPlaceSummary, type NewPlaceMark } from '@/lib/travel/newPlaces';
+import { coverUrl } from '@/lib/travel/coverPhoto';
 
 export interface ListMember {
   id: number;
@@ -85,10 +91,8 @@ export function flippedRanks(tab: TravelTab, dated: readonly TripSummary[]): Map
 
 function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number; newSummary?: string }) {
   const places = placesLine(t);
-  return (
-    <li data-trip-id={t.id} data-pending={t.needsConfirm ? 'true' : undefined}
-      style={flipRank === undefined ? undefined : ({ '--flip': flipRank } as React.CSSProperties)}
-      className={`min-w-0 rounded-xl border border-gray-200 p-4 hover:bg-gray-50${flipRank === undefined ? '' : ' group-data-[sort=flipped]/sort:[order:var(--flip)]'}`}>
+  const body = (
+    <>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <Link href={`/travel/${t.id}`} data-item-link={t.id} className="min-w-0 break-words font-medium text-gray-900 hover:text-blue-600">{t.name}</Link>
         <span className="min-w-0 break-words text-sm text-gray-500">
@@ -115,6 +119,20 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
       {newSummary !== '' ? <p data-new-summary="" className="mt-1 min-w-0 break-words text-xs font-medium text-emerald-700">{newSummary}</p> : null}
       {t.needsConfirm ? <TripItemAnswer id={t.id} /> : null}
       {showsMoney(t) ? <div data-item-money="" className="hidden group-data-[money=shown]/money:block"><TripMoneyBlock t={t} /></div> : null}
+    </>
+  );
+  return (
+    <li data-trip-id={t.id} data-pending={t.needsConfirm ? 'true' : undefined}
+      style={flipRank === undefined ? undefined : ({ '--flip': flipRank } as React.CSSProperties)}
+      className={`min-w-0 rounded-xl border border-gray-200 p-4 hover:bg-gray-50${flipRank === undefined ? '' : ' group-data-[sort=flipped]/sort:[order:var(--flip)]'}`}>
+      {t.coverVersion === null ? body : (
+        <div className="flex min-w-0 gap-3">
+          {/* eslint-disable-next-line @next/next/no-img-element -- an authenticated API image, not a static asset */}
+          <img src={coverUrl(t.id, t.coverVersion)} alt="" loading="lazy" data-cover-thumb=""
+            className="h-14 w-14 shrink-0 rounded-lg bg-gray-100 object-cover" />
+          <div className="min-w-0 flex-1">{body}</div>
+        </div>
+      )}
     </li>
   );
 }

@@ -3211,3 +3211,25 @@ CREATE TABLE retirement_accounts (
                 CONSTRAINT retirement_accounts_singleton_check CHECK (singleton)
                 REFERENCES retirement_settings(singleton) ON DELETE CASCADE
 );
+
+-- One cover photo per travel item (TR1ag, migration 1795600000000; its header has the argument). The photo lives in Postgres
+-- so the nightly pg_dump is the one backup, as transaction_receipts. An item has a photo exactly when a row exists here; there
+-- is no flag on trips. ON DELETE CASCADE: deleting the item deletes its photo, and deleting the photo never deletes the item.
+-- content_type is set from the body's magic number by the route (the request header is ignored), never SVG. `version` is the
+-- cache token the item payloads expose as `coverVersion`: it is taken from a sequence on every write (the route's upsert sets
+-- it in DO UPDATE), so it changes on every replace even twice in one millisecond and is never reused after a remove. Loaders
+-- read `version`, never `image`. uploaded_at is information only, not the token.
+CREATE SEQUENCE trip_cover_version_seq AS BIGINT MINVALUE 1 START 1;
+
+CREATE TABLE trip_covers (
+  trip_id      INTEGER PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE,
+  content_type TEXT NOT NULL
+                 CONSTRAINT trip_covers_content_type CHECK (content_type IN ('image/jpeg', 'image/png', 'image/webp')),
+  image        BYTEA NOT NULL
+                 -- 4 MiB, under the proxy's 10 MB body buffer so a body the route reads is always a whole one.
+                 CONSTRAINT trip_covers_image_size CHECK (octet_length(image) BETWEEN 1 AND 4194304),
+  uploaded_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  version      BIGINT NOT NULL DEFAULT nextval('trip_cover_version_seq')
+);
+
+ALTER SEQUENCE trip_cover_version_seq OWNED BY trip_covers.version;

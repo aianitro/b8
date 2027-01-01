@@ -572,7 +572,9 @@ describe('trip suggestions (TR1b)', () => {
       // TV1a: every trip payload also carries the travel-item keys (plan/tasks/TV1-travel-unify/CONTRACT.md).
       'went', 'needsConfirm', 'places', 'memberIds',
       // PL4: and the item's cities, beside its places (plan/tasks/PL4-travel-cities/CONTRACT.md).
-      'cities'].sort();
+      'cities',
+      // TR1ag: and the cover photo's token (plan/tasks/TR1ag-trip-cover-photo/CONTRACT.md).
+      'coverVersion'].sort();
     for (const tab of ['upcoming', 'past']) {
       const r = await api.list(tab);
       const trips = apiSuccessResponseSchema(TripListResponseSchema).parse(r.body).data.trips;

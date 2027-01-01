@@ -196,6 +196,11 @@ interface TripRow {
   line_count: number;
   actual: string;
   charge_count: number;
+  /**
+   * TR1ag: `trip_covers.version` of the item's photo, or NULL when it has none. BIGINT, so `pg` hands it over as text; it
+   * is a sequence value far below 2^53, so `Number` is exact (the contract caps it at `MAX_SAFE_INTEGER` as well).
+   */
+  cover_version: string | null;
 }
 
 /**
@@ -222,6 +227,8 @@ function coreOf(r: TripRow, today: string) {
     chargeCount: r.charge_count,
     budget: r.budget,
     budgetDifference: budgetDifferenceOf(r.budget, r.actual),
+    // TR1ag: null exactly when no row exists, never 0 (the sequence starts at 1).
+    coverVersion: r.cover_version === null ? null : Number(r.cover_version),
   };
 }
 
@@ -243,6 +250,12 @@ const CITIES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_obje
                     ORDER BY p.parent_kind COLLATE "C", p.place_code COLLATE "C", p.place_name COLLATE "C"), '[]'::json)
              FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind = 'city')`;
 const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = ${idExpr})`;
+/**
+ * TR1ag: the cover photo's cache token of trip `idExpr`, or NULL when it has none. A scalar subquery on the primary key, so
+ * it adds one column to the trip row and can never multiply or drop a row of the money aggregates beside it. It reads the
+ * `version` column ONLY: the image bytes stay in the table and travel solely through `GET /api/v1/trips/[id]/cover`.
+ */
+const COVER_OF = (idExpr: string) => `(SELECT cv.version FROM trip_covers cv WHERE cv.trip_id = ${idExpr})`;
 
 /**
  * Every trip (or the one `id`) with its estimate, line count, actual and charge count, in ONE query:
@@ -253,7 +266,7 @@ async function tripRows(viewer: GiftViewer, id: number | null, q: Queryable = db
   const r = await q.query<TripRow>(`
     SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text, tr.went, tr.needs_confirm,
            ${PLACES_OF('tr.id')} AS places, ${CITIES_OF('tr.id')} AS cities, ${MEMBERS_OF('tr.id')} AS member_ids,
-           tr.budget::text AS budget,
+           tr.budget::text AS budget, ${COVER_OF('tr.id')}::text AS cover_version,
            ${money('COALESCE(l.estimate, 0)')} AS estimate, COALESCE(l.n, 0)::int AS line_count,
            ${money('COALESCE(c.actual, 0)')} AS actual, COALESCE(c.n, 0)::int AS charge_count
       FROM trips tr
