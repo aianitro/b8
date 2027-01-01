@@ -194,23 +194,17 @@ describe('#20: the file input', () => {
 
 // ─── #21, #22: the list ────────────────────────────────────────────────────────────────────────
 
-describe('#21: a row with a photo shows a lazy thumbnail; one without shows none', () => {
+describe('#21: no row shows a thumbnail, with or without a photo (owner 2027-01-01, supersedes TR1ag D2)', () => {
   const html = list([ROW(41, null), ROW(42, 7)]);
-  it('the photo row has exactly one lazy thumbnail at the versioned URL', () => {
+  it('the photo row has no image and no cover URL', () => {
     const row = rowOf(html, 42);
-    expect(count(row, 'data-cover-thumb=""')).toBe(1);
-    expect(count(row, '<img')).toBe(1);
-    const img = tagWith(row, 'data-cover-thumb=""');
-    expect(img).toContain('loading="lazy"');
-    expect(img).toMatch(/src="\/api\/v1\/trips\/42\/cover\?v=7"/);
-    // Still the same row: its link and name are there beside the picture.
-    expect(row).toContain('href="/travel/42"');
-  });
-  it('the row without a photo has no thumbnail and no image', () => {
-    const row = rowOf(html, 41);
     expect(row).not.toContain('data-cover-thumb');
     expect(row).not.toContain('<img');
     expect(row).not.toContain('/cover');
+    expect(row).toContain('href="/travel/42"');
+  });
+  it('a photo row renders exactly as the same row without a photo', () => {
+    expect(rowOf(html, 42)).toBe(rowOf(list([ROW(41, null), ROW(42, null)]), 42));
   });
 });
 

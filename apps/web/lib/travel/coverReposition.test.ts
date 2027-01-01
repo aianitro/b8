@@ -102,15 +102,12 @@ describe('#29: the hero uses the stored point', () => {
   });
 });
 
-describe('#30: the thumbnail uses the same point', () => {
-  it('a photo row has one lazy thumbnail with object-position from coverFocus and the same URL', () => {
+describe('#30: list rows draw no thumbnail (owner 2027-01-01, supersedes TR1aj D2)', () => {
+  it('a photo row with a focal point has no image', () => {
     const html = list([ROW(41, null, null), ROW(42, 7, { x: 33.33, y: 66.67 })]);
     const row = rowOf(html, 42);
-    expect(count(row, 'data-cover-thumb=""')).toBe(1);
-    const img = tagWith(row, 'data-cover-thumb=""');
-    expect(img).toContain('style="object-position:33.33% 66.67%"');
-    expect(img).toContain('loading="lazy"');
-    expect(img).toMatch(/src="\/api\/v1\/trips\/42\/cover\?v=7"/);
+    expect(row).not.toContain('data-cover-thumb');
+    expect(row).not.toContain('object-position');
   });
   it('a row with no photo is byte for byte the TR1ag-pinned row', () => {
     expect(list([ROW(41, null, null)])).toBe(PRE_CHANGE_NO_PHOTO_LIST);

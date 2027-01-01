@@ -32,12 +32,8 @@
 // household list, never the filtered rows drawn here, so a year or person filter never changes a row's line. A row with
 // nothing new, and every row when no marks are passed, renders exactly as before.
 //
-// COVER THUMBNAIL (TR1ag, plan/tasks/TR1ag-trip-cover-photo/SPEC.md, owner D2). A row whose item has a cover photo
-// (`coverVersion` not null) shows it as a small rounded square before the row's text: the same stored image, drawn small by
-// the browser, `loading="lazy"` so rows off screen fetch nothing, and its URL carries the version so a replaced photo is
-// never a stale copy. A row without a photo renders byte for byte as before: no empty slot, no placeholder box.
-// TR1aj (owner D2): the thumbnail is drawn with the SAME stored focal point as the hero (`object-position`), no per-surface
-// conversion. A square frame and a wide one show different areas of the photo for one point, and that was accepted.
+// NO COVER THUMBNAIL (owner 2027-01-01, supersedes TR1ag D2 / TR1aj D2): the cover photo shows only as the hero on
+// /travel/[id]; list rows draw no image whatever `coverVersion` is.
 
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
@@ -50,8 +46,6 @@ import type { TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
 import { newPlaceSummary, type NewPlaceMark } from '@/lib/travel/newPlaces';
-import { coverUrl } from '@/lib/travel/coverPhoto';
-import { DEFAULT_FOCUS, focusPosition } from '@/lib/travel/coverFocus';
 import { stateShape } from '@/lib/places/stateShape';
 
 export interface ListMember {
@@ -187,15 +181,7 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
     <li data-trip-id={t.id} data-pending={t.needsConfirm ? 'true' : undefined}
       style={flipRank === undefined ? undefined : ({ '--flip': flipRank } as React.CSSProperties)}
       className={`min-w-0 rounded-xl border border-gray-200 p-4 hover:bg-gray-50${flipRank === undefined ? '' : ' group-data-[sort=flipped]/sort:[order:var(--flip)]'}`}>
-      {t.coverVersion === null ? body : (
-        <div className="flex min-w-0 gap-3">
-          {/* eslint-disable-next-line @next/next/no-img-element -- an authenticated API image, not a static asset */}
-          <img src={coverUrl(t.id, t.coverVersion)} alt="" loading="lazy" data-cover-thumb=""
-            style={{ objectPosition: focusPosition(t.coverFocus ?? DEFAULT_FOCUS) }}
-            className="h-14 w-14 shrink-0 rounded-lg bg-gray-100 object-cover" />
-          <div className="min-w-0 flex-1">{body}</div>
-        </div>
-      )}
+      {body}
     </li>
   );
 }
