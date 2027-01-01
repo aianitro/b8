@@ -1,7 +1,7 @@
 'use client';
 
 // Trips (TR1a) — a trip's planned lines on /trips/[id]: kind, label, estimate, and what has been
-// charged against each, with the unplaced charges as a row of their own and the trip's totals below.
+// charged against each, and the trip's totals below (unplaced charges count only in the total).
 // Add, edit and remove a line here. Removing a line keeps its charges on the trip, unplaced. TR1w: a line is edited in
 // its row, field by field (see `LineRow`); Add keeps its form.
 //
@@ -265,10 +265,6 @@ export default function TripLines({ trip }: { trip: TripDetail }) {
             <LineRow key={l.id} trip={trip} line={l}
               onRemoved={(r) => { setUndoError(null); setUndo(r.undo === null ? null : { label: r.label, body: r.undo }); }} />
           ))}
-          <tr data-line-id="unplaced" className="border-b border-gray-100 align-top">
-            <td className="py-2 text-gray-500">Not on a planned item<p className="text-xs text-gray-400">{trip.unplaced.chargeCount} charge{trip.unplaced.chargeCount === 1 ? '' : 's'}</p></td>
-            <Figures estimate={null} actual={trip.unplaced.actual} difference={null} count={trip.unplaced.chargeCount} planned={false} />
-          </tr>
         </tbody>
         <tfoot>
           <tr data-line-id="total" className="font-semibold">

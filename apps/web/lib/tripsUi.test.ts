@@ -164,7 +164,8 @@ describe('trips UI', () => {
     const row = (id: string) => html.slice(html.indexOf(`data-line-id="${id}"`), html.indexOf('</tr>', html.indexOf(`data-line-id="${id}"`)));
     expect(textOf(row('1'))).toContain('— +');
     expect(textOf(row('2'))).toMatch(/60\.00 \+.190\.00$/);
-    expect(textOf(row('unplaced'))).toMatch(/— — —$/);
+    expect(html).not.toContain('data-line-id="unplaced"');
+    expect(html).not.toContain('Not on a planned item');
   });
 
   it('T1A-UI6: deleting a trip is behind a confirmation; the first control only asks', () => {
