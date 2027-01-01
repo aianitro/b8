@@ -44,7 +44,7 @@ import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
 import type { TripSummary } from '@b8/contracts/trips';
-import { cityText, comparePastItems, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
+import { cityFlag, cityText, comparePastItems, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
 import type { TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
@@ -60,7 +60,8 @@ export interface ListMember {
 
 /**
  * The item's places as up to four lines, each comma-joined and in this order: countries (territories count as countries,
- * TR1q), states by their two-letter code ("CA, NV", owner 2026-12-31), cities (PL4 cities, plus any older typed place "Name, Parent"), national parks. An empty line is left out,
+ * TR1q), states by full name, cities (PL4 cities, plus any older typed place "Name, Parent"; a US state parent reads as its
+ * two-letter code, "Atlanta, GA", owner 2026-12-31), national parks. An empty line is left out,
  * and so is an orphan (no label). A summary always carries `cities`; the key is optional so a caller holding places alone
  * still reads the same.
  */
@@ -74,12 +75,12 @@ export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly
     if (label === null) continue;
     const flag = placeFlag(p);
     const text = flag === null ? label : `${flag} ${label}`;
-    if ('name' in p && p.name !== undefined) cities.push(text);
-    else if (p.kind === 'state') states.push(p.code);
+    if ('name' in p && p.name !== undefined) cities.push(p.kind === 'state' ? `${flag ?? ''} ${p.name}, ${p.code}`.trim() : text);
+    else if (p.kind === 'state') states.push(text);
     else if (p.kind === 'park') parks.push(text);
     else countries.push(text);
   }
-  for (const c of t.cities ?? []) cities.push(cityText(c));
+  for (const c of t.cities ?? []) cities.push(c.parentKind === 'state' ? `${cityFlag(c) ?? ''} ${c.name}, ${c.code}`.trim() : cityText(c));
   return [countries, states, cities, parks].filter((l) => l.length > 0).map((l) => l.join(', '));
 }
 
