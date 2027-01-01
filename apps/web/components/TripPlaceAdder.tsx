@@ -80,12 +80,12 @@ export interface NewPlaceContext {
   colors?: NewPlaceColors;
 }
 
-/** One first-time mark (TR1ae R7): a small chip in the flow in the members' pin colours, named by its identity in `data-new-place`. */
+/** One first-time mark (TR1ae R7): a small soft chip in the flow, washed in the members' pin colours, named by its identity in `data-new-place`. */
 export function NewPlaceTag({ identity, text, memberIds, colors, className = '' }: {
   identity: string; text: string; memberIds?: readonly number[]; colors?: NewPlaceColors; className?: string;
 }) {
   return <span data-new-place={identity} style={newPlaceChipStyle(memberIds, colors)}
-    className={`min-w-0 break-words rounded-full px-1.5 py-px text-xs font-medium leading-5 box-decoration-clone${className === '' ? '' : ` ${className}`}`}>{text}</span>;
+    className={`min-w-0 break-words rounded-full px-1.5 text-[11px] font-medium leading-4 tracking-wide box-decoration-clone${className === '' ? '' : ` ${className}`}`}>{text}</span>;
 }
 
 export default function TripPlaceAdder({ busy, onAddPlace, onAddCity, newPlaces }: {
