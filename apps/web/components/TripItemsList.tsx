@@ -43,6 +43,7 @@ import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { placeFlag } from '@/lib/places/flag';
+import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import type { TripSummary } from '@b8/contracts/trips';
 import { cityFlag, comparePastItems, shortTownLabel, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
 import type { TripCity } from '@b8/contracts/travelCities';
@@ -66,6 +67,14 @@ export interface ListMember {
  * still reads the same.
  */
 export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): string[] {
+  return placesGroups(t).map((g) => g.items.join(', '));
+}
+
+/**
+ * The lines of `placesLines` before joining, each tagged with its kind so a row can draw a fir tree before every park.
+ * A park reads "<name> NP" (owner 2026-12-31), as on the map tooltip.
+ */
+export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonly TripCity[] }): { kind: 'countries' | 'states' | 'cities' | 'parks'; items: string[] }[] {
   const countries: string[] = [];
   const states: string[] = [];
   const cities: string[] = [];
@@ -79,11 +88,17 @@ export function placesLines(t: Pick<TripSummary, 'places'> & { cities?: readonly
       if (p.kind === 'state') { const town = shortTownLabel({ name: p.name, parentKind: 'state', code: p.code }); cities.push(flag === null ? town : `${flag} ${town}`); } else cities.push(text);
     }
     else if (p.kind === 'state') states.push(text);
-    else if (p.kind === 'park') parks.push(text);
+    else if (p.kind === 'park') parks.push(`${text} NP`);
     else countries.push(text);
   }
   for (const c of t.cities ?? []) { const f = cityFlag(c); const town = shortTownLabel(c); cities.push(f === null ? town : `${f} ${town}`); }
-  return [countries, states, cities, parks].filter((l) => l.length > 0).map((l) => l.join(', '));
+  const groups = [
+    { kind: 'countries' as const, items: countries },
+    { kind: 'states' as const, items: states },
+    { kind: 'cities' as const, items: cities },
+    { kind: 'parks' as const, items: parks },
+  ];
+  return groups.filter((g) => g.items.length > 0);
 }
 
 /** The same places as one comma-joined line, in the order of `placesLines`. */
@@ -110,7 +125,7 @@ export function flippedRanks(tab: TravelTab, dated: readonly TripSummary[]): Map
 }
 
 function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number; newSummary?: string }) {
-  const places = placesLines(t);
+  const places = placesGroups(t);
   const body = (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -124,7 +139,18 @@ function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; member
         <div className="mt-1 flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
           {places.length > 0 ? (
             <div data-item-places="" className="min-w-0 break-words text-sm text-gray-600">
-              {places.map((line, i) => <p key={i} data-item-places-line="">{line}</p>)}
+              {places.map((g) => (
+                <p key={g.kind} data-item-places-line="">
+                  {g.kind === 'parks'
+                    ? g.items.map((name, i) => (
+                      <span key={i}>
+                        {i > 0 ? ', ' : null}
+                        <span className="whitespace-nowrap"><svg data-park-tree="" aria-hidden="true" width={9} height={12} viewBox="0 0 24 33" className="mr-1 inline-block align-[-1px] text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>{name}</span>
+                      </span>
+                    ))
+                    : g.items.join(', ')}
+                </p>
+              ))}
             </div>
           ) : null}
           {t.memberIds.length > 0 ? (

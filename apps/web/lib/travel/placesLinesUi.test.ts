@@ -22,7 +22,7 @@ describe('TR1ah: places on a list row as four lines', () => {
     expect(lines[0]).toBe(`${flag('US')} United States, ${flag('CW')} Curaçao`);
     expect(lines[1]).toBe('California, Nevada');
     expect(lines[2]).toBe(`${flag('US')} Zqtown, CA`);
-    expect(lines[3]).toMatch(/^Yosemite/);
+    expect(lines[3]).toMatch(/^Yosemite.* NP$/);
   });
 
   it('leaves empty lines out', () => {
