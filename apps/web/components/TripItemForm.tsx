@@ -35,6 +35,13 @@
 // (`blankStaleDates`, the server's own rule), so a Save never sends a stored date the server would refuse. Clearing a
 // field means no date (`null`). A place removed and added again starts with an empty field, as any new place does.
 //
+// FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R11, R12). Given the household history, the form
+// marks each chip whose place would be a member's first visit (`newPlacesForDraft`) and the adder badges such a place before
+// it is picked. The draft is the form as typed: the ticked "Who went" members, the first day of the typed period, and its
+// chips; it has no id (an edited item's own id is left out of the history). While "No date" is ticked, the period is not
+// complete and valid, or nobody is ticked, nothing is marked (unknown is neither new nor old). Every tick, period change and
+// pick re-marks at once, with no request. Without a history the form renders exactly as before.
+//
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every button `min-h-11` on a phone.
 
 import { useState, useTransition } from 'react';
@@ -48,7 +55,8 @@ import {
   removeFormCity, removeFormPlace, samePlaces, setCityDate, setPlaceDate, type TravelItemFormValue,
 } from '@/lib/travel/travelPage';
 import TripPeriodFields from './TripPeriodFields';
-import TripPlaceAdder from './TripPlaceAdder';
+import TripPlaceAdder, { NewPlaceTag } from './TripPlaceAdder';
+import { markLines, newMarkText, newPlacesForDraft, type NewPlaceDraft, type NewPlaceItem, type NewPlaceLine } from '@/lib/travel/newPlaces';
 import { placeFlag } from '@/lib/places/flag';
 import { CITY_UNRESOLVED_TEXT, cityText, sameCities, type FormCity } from '@/lib/travel/travelPage';
 import { cityLabel } from '@b8/contracts/travelCities';
@@ -80,7 +88,7 @@ function formPeriodEnd(v: TravelItemFormValue): string | null {
   }
 }
 
-export default function TripItemForm({ item, members, today, onDone, initialPlaces }: {
+export default function TripItemForm({ item, members, today, onDone, initialPlaces, history = null }: {
   /** The item being edited; `null` for Add. */
   item: TripDetail | null;
   /** Add only: places already on the new item ("Plan a trip" from the map, owner 2026-12-29). */
@@ -89,6 +97,8 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   /** Postgres's today, 'YYYY-MM-DD', read by the page. */
   today: string;
   onDone: () => void;
+  /** TR1ae: the household's travel items, slimmed; `null` (or absent) draws no first-time mark or badge. */
+  history?: readonly NewPlaceItem[] | null;
 }) {
   const router = useRouter();
   const [v, setV] = useState<TravelItemFormValue>(() => {
@@ -118,6 +128,16 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   // or Save would send a one-unit period that the shown place dates were never judged against. A day To may stay blank.
   const endPending = v.dated && v.precision !== 'day' && spans && v.end === '';
   const ready = v.name.trim() !== '' && (!v.dated || v.start !== '') && !endPending;
+  // TR1ae: the marks of the draft, placed once per identity over the chips (places first, then cities, as drawn).
+  const draft: NewPlaceDraft = { id: item?.id ?? null, dated: v.dated, precision: v.precision, start: v.start, end: v.end, memberIds: v.memberIds, places: v.places, cities: v.cities };
+  const chipLines: NewPlaceLine[] = [...v.places.map((place): NewPlaceLine => ({ type: 'place', place })), ...v.cities.map((city): NewPlaceLine => ({ type: 'city', city }))];
+  const placed = history === null ? null : markLines(chipLines, newPlacesForDraft(history, draft));
+  const names = new Map(members.map((m) => [m.id, m.displayName]));
+  const markAt = (i: number) => {
+    const at = placed?.[i] ?? null;
+    if (at === null) return null;
+    return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, v.memberIds, names, { category: at.category })} />;
+  };
 
   // The adder (`TripPlaceAdder`) refuses a blank typed town name itself; the form refuses a place or city already on it.
   function addPlace(place: TripItemPlaceKey): string | null {
@@ -180,6 +200,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
             {v.places.map((p, i) => (
               <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
                 <span className="min-w-0 break-words">{placeFlag(p) !== null ? <span aria-hidden="true" className="mr-1">{placeFlag(p)}</span> : null}{travelPlaceLabel(p) ?? p.code}</span>
+                {markAt(i)}
                 {/* The date and the remove button stay together, so a narrow chip wraps after its label. */}
                 <span className="flex items-center gap-1">
                   <input type="date" data-place-date="" value={p.visitedOn ?? ''} min={bounds.min} max={bounds.max} disabled={busy}
@@ -203,6 +224,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
                   {cityText(c)}
                   {c.source === 'unresolved' ? <span className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
                 </span>
+                {markAt(v.places.length + i)}
                 {/* The date and the remove button stay together, so a narrow chip wraps after its label. */}
                 <span className="flex items-center gap-1">
                   <input type="date" data-place-date="" value={c.visitedOn ?? ''} min={bounds.min} max={bounds.max} disabled={busy}
@@ -217,7 +239,7 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
             ))}
           </ul>
         ) : null}
-        <TripPlaceAdder busy={busy} onAddPlace={addPlace} onAddCity={addCity} />
+        <TripPlaceAdder busy={busy} onAddPlace={addPlace} onAddCity={addCity} newPlaces={history === null ? null : { history, draft, names }} />
       </fieldset>
 
       <fieldset className="min-w-0">

@@ -25,6 +25,12 @@
 // flipped order (`flippedRanks`) as a CSS `order`, applied only while the page's date-order icon is on. The list is a
 // flex column with `gap` (not `space-y`, whose margins follow source order). The "Date unknown" group has no date and
 // never moves.
+//
+// FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R8). A row whose item holds a country, state or
+// park that is someone's first visit carries one small line, "New: 1 country, 2 states, 1 park" (`newPlaceSummary`: distinct
+// places, a territory counted as a country, no member named, no zero count). The page computes the marks over the WHOLE
+// household list, never the filtered rows drawn here, so a year or person filter never changes a row's line. A row with
+// nothing new, and every row when no marks are passed, renders exactly as before.
 
 import Link from 'next/link';
 import { PIN_PALETTE, type PinColor } from '@b8/contracts/places';
@@ -35,6 +41,7 @@ import { cityText, comparePastItems, showsMoney, yearEmptySentence, type TravelL
 import type { TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
+import { newPlaceSummary, type NewPlaceMark } from '@/lib/travel/newPlaces';
 
 export interface ListMember {
   id: number;
@@ -76,7 +83,7 @@ export function flippedRanks(tab: TravelTab, dated: readonly TripSummary[]): Map
   return new Map(sorted.map((t, i) => [t.id, i]));
 }
 
-function Row({ t, members, flipRank }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number }) {
+function Row({ t, members, flipRank, newSummary = '' }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number; newSummary?: string }) {
   const places = placesLine(t);
   return (
     <li data-trip-id={t.id} data-pending={t.needsConfirm ? 'true' : undefined}
@@ -105,20 +112,24 @@ function Row({ t, members, flipRank }: { t: TripSummary; members: ReadonlyMap<nu
           ) : null}
         </div>
       ) : null}
+      {newSummary !== '' ? <p data-new-summary="" className="mt-1 min-w-0 break-words text-xs font-medium text-emerald-700">{newSummary}</p> : null}
       {t.needsConfirm ? <TripItemAnswer id={t.id} /> : null}
       {showsMoney(t) ? <div data-item-money="" className="hidden group-data-[money=shown]/money:block"><TripMoneyBlock t={t} /></div> : null}
     </li>
   );
 }
 
-export default function TripItemsList({ groups, tab, members, year = null }: {
+export default function TripItemsList({ groups, tab, members, year = null, newPlaces }: {
   groups: TravelListGroups<TripSummary>;
   tab: TravelTab;
   members: readonly ListMember[];
   /** The year the groups were filtered to, or `null` (and omitted) for All years. Only the empty sentence reads it. */
   year?: number | null;
+  /** TR1ae: each item's first-time places by id, computed over the whole household list; absent draws no summary. */
+  newPlaces?: ReadonlyMap<number, readonly NewPlaceMark[]>;
 }) {
   const byId = new Map(members.map((m) => [m.id, m]));
+  const summaryOf = (id: number) => newPlaceSummary(newPlaces?.get(id) ?? []);
   const flips = flippedRanks(tab, groups.dated);
   if (groups.dated.length === 0 && groups.undated.length === 0) {
     if (year !== null) return <p className="text-sm text-gray-400">{yearEmptySentence(tab, year)}</p>;
@@ -128,14 +139,14 @@ export default function TripItemsList({ groups, tab, members, year = null }: {
     <div data-items={tab}>
       {groups.dated.length > 0 ? (
         <ul className="flex flex-col gap-3">
-          {groups.dated.map((t) => <Row key={t.id} t={t} members={byId} flipRank={flips.get(t.id)} />)}
+          {groups.dated.map((t) => <Row key={t.id} t={t} members={byId} flipRank={flips.get(t.id)} newSummary={summaryOf(t.id)} />)}
         </ul>
       ) : null}
       {groups.undated.length > 0 ? (
         <section data-undated="" aria-labelledby="undated-heading" className="mt-6">
           <h2 id="undated-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400">Date unknown</h2>
           <ul className="space-y-3">
-            {groups.undated.map((t) => <Row key={t.id} t={t} members={byId} />)}
+            {groups.undated.map((t) => <Row key={t.id} t={t} members={byId} newSummary={summaryOf(t.id)} />)}
           </ul>
         </section>
       ) : null}

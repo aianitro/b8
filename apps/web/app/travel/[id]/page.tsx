@@ -25,6 +25,13 @@ export const dynamic = 'force-dynamic';
 // log line and NO fare block at all (never a Watch fares button over an unknown watch); the rest of the page renders.
 // A failed members read leaves the head without names (its places still show) rather than failing the page.
 //
+// FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R9, R10, R13). The Places box marks a country,
+// state or park that is a member's first visit, which needs every earlier item of the household, so the page reads both
+// lists exactly as /travel does (`listTrips` for Upcoming and for Past, the store calls `GET /api/v1/trips` makes), whole and
+// unfiltered, and hands them down only through `newPlaceHistory` (ids, first days, tabs, members and held places; no name,
+// note or money). Each read failing is one fixed log line and a `null` history: the head then draws no mark and no badge and
+// says nothing about it, because an unknown history read as an empty one would call every place new.
+//
 // TEXT-BEARING for the gift surface check: charges and candidates carry ledger labels, read through `visibleTransactions`
 // for this viewer (`pageViewer`), so a charge masked from the viewer is neither listed nor counted. H26 of
 // `scripts/gifts-surface-check.mjs` proves it over real HTTP.
@@ -32,13 +39,15 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import db from '@/lib/db';
 import { pageViewer } from '@/lib/giftViewer';
-import { candidates, suggestions, tripDetail } from '@/lib/tripsStore';
+import { candidates, listTrips, suggestions, tripDetail } from '@/lib/tripsStore';
 import { loadTravelMemberNames, type TravelMemberName } from '@/lib/travelStore';
 import { loadFareSettings, loadTripFareSummary } from '@/lib/fareWatchStore';
 import { fareServerFacts } from '@/lib/fareWatch';
 import { showsMoney, tripFareBlock } from '@/lib/travel/travelPage';
 import { TripIdSchema } from '@b8/contracts/trips';
 import type { FareSettingsResponse, FareSummary } from '@b8/contracts/fares';
+import type { TripListResponse } from '@b8/contracts/trips';
+import { newPlaceHistory } from '@/lib/travel/newPlaces';
 import TripItemHeader from '@/components/TripItemHeader';
 import FareWatchSummary from '@/components/FareWatchSummary';
 import TripFigures from '@/components/TripFigures';
@@ -67,7 +76,7 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
   ]);
   if (!trip || !near.ok) notFound();
   // `undefined` is a failed read (no fare block at all), `null` an item with no watch; the two are never confused.
-  const [members, fare, fareSettings] = await Promise.all([
+  const [members, fare, fareSettings, upcoming, past] = await Promise.all([
     loadTravelMemberNames().catch((err: unknown): TravelMemberName[] => { logFailure('travel members load failed', err); return []; }),
     trip.tab === 'upcoming'
       ? loadTripFareSummary(id).catch((err: unknown): FareSummary | null | undefined => { logFailure('trip fare load failed', err); return undefined; })
@@ -75,11 +84,14 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
     trip.tab === 'upcoming'
       ? loadFareSettings(fareServerFacts()).catch((err: unknown): FareSettingsResponse | undefined => { logFailure('fare settings load failed', err); return undefined; })
       : Promise.resolve(undefined),
+    listTrips(viewer, 'upcoming').catch((err: unknown): TripListResponse | null => { logFailure('travel history load failed', err); return null; }),
+    listTrips(viewer, 'past').catch((err: unknown): TripListResponse | null => { logFailure('travel history load failed', err); return null; }),
   ]);
+  const history = upcoming === null || past === null ? null : newPlaceHistory([...upcoming.trips, ...past.trips]);
   const fareState = fare === undefined || fareSettings === undefined ? 'none' : tripFareBlock(trip, today, fare !== null);
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
-      <TripItemHeader trip={trip} members={members} today={today} />
+      <TripItemHeader trip={trip} members={members} today={today} history={history} />
       {fare !== undefined && fareSettings !== undefined ? (
         <FareWatchSummary tripId={id} name={trip.name} state={fareState} summary={fare} settings={fareSettings} />
       ) : null}

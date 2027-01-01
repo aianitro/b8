@@ -22,6 +22,12 @@
 // PLACE DATES (TR1u, SPEC.md R7). A place or city with a visit date shows it beside its label as '14 Mar 2026' (the
 // contract's `tripPlaceDateLabel`, the one copy of that format), and the list runs dated lines first by date, then the
 // rest in the old order (`itemPlaceLines`). A line with no date gets no date span and no placeholder text.
+//
+// FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R10, R13). The page hands in the household history
+// (`newPlaceHistory` over both lists; `null` when either read failed). The marks are derived here from the SHOWN item, not
+// the stored one: the history leaves this item's id out and the live places, members and dates stand in for it, so an inline
+// edit re-marks the Places box at once, before and after the save settles. A `null` history draws no mark and no badge:
+// unknown is never "everything is new".
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -36,6 +42,7 @@ import {
   placeRemove, placeUndo, wentSave,
 } from '@/lib/travel/inlineEdit';
 import { useTripSaves } from '@/lib/travel/useTripSaves';
+import { newPlacesForDraft, type NewPlaceDraft, type NewPlaceItem } from '@/lib/travel/newPlaces';
 import TripItemAnswer from './TripItemAnswer';
 import TripNameEdit from './TripNameEdit';
 import TripNoteEdit from './TripNoteEdit';
@@ -52,7 +59,13 @@ export interface HeaderMember {
 
 const CHIP = 'text-xs px-2 py-0.5 rounded-full font-medium';
 
-export default function TripItemHeader({ trip, members, today }: { trip: TripDetail; members: readonly HeaderMember[]; today: string }) {
+export default function TripItemHeader({ trip, members, today, history = null }: {
+  trip: TripDetail;
+  members: readonly HeaderMember[];
+  today: string;
+  /** TR1ae: the household's travel items as `newPlaceHistory` slims them; `null` (or absent) when they could not be read. */
+  history?: readonly NewPlaceItem[] | null;
+}) {
   const router = useRouter();
   const { shown, server, fields, save, clear } = useTripSaves(trip);
   const [menu, setMenu] = useState(false);
@@ -62,6 +75,15 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
   const moreButton = useRef<HTMLButtonElement>(null);
   const household = members.map((m) => m.id);
   const hasPlaces = shown.places.length > 0 || shown.cities.length > 0;
+  // The live item as the draft of the rule (R10): its own stored copy is left out of the history by id.
+  const draft: NewPlaceDraft = {
+    id: shown.id, dated: shown.precision !== null, precision: shown.precision ?? 'day', start: shown.start ?? '', end: shown.end ?? '',
+    memberIds: shown.memberIds, places: shown.places, cities: shown.cities,
+  };
+  const newPlaces = history === null ? undefined : {
+    marks: newPlacesForDraft(history, draft),
+    context: { history, draft, names: new Map(members.map((m) => [m.id, m.displayName])) },
+  };
 
   useEffect(() => {
     if (!menu) return;
@@ -160,7 +182,7 @@ export default function TripItemHeader({ trip, members, today }: { trip: TripDet
             <h2 className="text-xs font-medium text-gray-400">Places</h2>
             <FieldTick state={fields.places ?? fields.cities} />
           </div>
-          <TripPlacesEdit trip={shown} today={today}
+          <TripPlacesEdit trip={shown} today={today} newPlaces={newPlaces}
             onRemove={(e) => save(placeField(e), (b) => (e.type === 'place' ? placeRemove(b, e.place) : cityRemove(b, e.city)), (t) => without(t, e))}
             onRestore={(e) => { void save(placeField(e), (b) => (e.type === 'place' ? placeUndo(b, e.place) : cityUndo(b, e.city))); }}
             onDate={(e, day) => { void save(placeField(e), (b) => (e.type === 'place' ? placeDate(b, e.place, day, today) : cityDate(b, e.city, day, today)), (t) => withDate(t, e, day)); }}

@@ -28,6 +28,13 @@
 //
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every row `min-h-11` on a phone, and every
 // row wraps inside its box (`min-w-0`, `break-words`), so nothing pushes a 390 px page sideways.
+//
+// FIRST-TIME BADGES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R12). When the caller passes `newPlaces` (the
+// household history and the draft the pick would land on), a catalog row whose place would be a first time for a selected
+// member carries `New` or `New for <names>` inside its name, computed by `wouldBeNew` exactly as the chip or line will be
+// marked after the pick. City rows and the "+ Add …" row never carry one: a city is not a kind of its own. Without the prop
+// every row renders as before, byte for byte. `NewPlaceTag` is the one markup of a mark, shared by the form's chips and the
+// item page's lines: text in the flow, never a control, wrapping (`min-w-0`, `break-words`) rather than widening a phone row.
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { MapPin } from 'lucide-react';
@@ -40,6 +47,7 @@ import { countryFlag } from '@/lib/places/flag';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import { mergePlaceResults, nextActive, type PlaceSearchRow } from '@/lib/places/placeSearch';
 import { cityFlag, type FormCity } from '@/lib/travel/travelPage';
+import { newMarkText, wouldBeNew, type NewPlaceDraft, type NewPlaceItem, type NewPlaceNames } from '@/lib/travel/newPlaces';
 import { CityTypedFields, typedCity } from './CityPlacePicker';
 
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
@@ -61,12 +69,26 @@ function rowKind(row: PlaceOptionRow): 'country' | 'state' | 'park' | 'city' | '
 }
 const KIND_WORD = { country: 'Country', state: 'US state', park: 'National park', city: 'City' } as const;
 
-export default function TripPlaceAdder({ busy, onAddPlace, onAddCity }: {
+/** What the first-time badges need: the household history, the draft a pick lands on, and the members' names (TR1ae). */
+export interface NewPlaceContext {
+  history: readonly NewPlaceItem[];
+  draft: NewPlaceDraft;
+  names: NewPlaceNames;
+}
+
+/** One first-time mark (TR1ae R7): muted green small text in the flow, named by its identity in `data-new-place`. */
+export function NewPlaceTag({ identity, text, className = '' }: { identity: string; text: string; className?: string }) {
+  return <span data-new-place={identity} className={`min-w-0 break-words text-xs font-medium leading-5 text-emerald-700${className === '' ? '' : ` ${className}`}`}>{text}</span>;
+}
+
+export default function TripPlaceAdder({ busy, onAddPlace, onAddCity, newPlaces }: {
   busy: boolean;
   /** `null` when the place was taken, else the sentence to show. */
   onAddPlace: (place: TripItemPlaceKey) => string | null;
   /** `null` when the city was taken, else the sentence to show. */
   onAddCity: (city: FormCity) => string | null;
+  /** TR1ae: the history and draft for the first-time badges; absent (or a failed history) draws none. */
+  newPlaces?: NewPlaceContext | null;
 }) {
   const baseId = useId();
   const fieldRef = useRef<HTMLInputElement>(null);
@@ -165,6 +187,7 @@ export default function TripPlaceAdder({ busy, onAddPlace, onAddCity }: {
   }
 
   const searchError = current?.error ?? null;
+  const badges = newPlaces ?? null;
   return (
     <div data-place-search="" className="mt-2 min-w-0 space-y-2">
       <div className="min-w-0">
@@ -178,7 +201,10 @@ export default function TripPlaceAdder({ busy, onAddPlace, onAddCity }: {
       {listShown ? (
         <PlaceSearchResults id={listId}>
           {rows.map((r, i) => (
-            <PlaceSearchOption key={r.key} row={r} id={optionId(r.key)} active={i === activeIndex} busy={busy} onPick={pick} />
+            <PlaceSearchOption key={r.key} row={r} id={optionId(r.key)} active={i === activeIndex} busy={busy} onPick={pick}
+              {...(badges !== null && r.type === 'catalog'
+                ? { newFor: wouldBeNew(badges.history, badges.draft, { kind: r.kind, code: r.code }), newOf: { memberIds: badges.draft.memberIds, names: badges.names } }
+                : {})} />
           ))}
         </PlaceSearchResults>
       ) : null}
@@ -203,12 +229,20 @@ export function PlaceSearchResults({ id, children }: { id?: string; children?: R
   );
 }
 
-/** One row: the icon slot, the name, the muted kind word (none on the "+ Add …" row). 44 px tall on a phone. */
-export function PlaceSearchOption({ row, id, active, busy, onPick }: {
+/**
+ * One row: the icon slot, the name, the muted kind word (none on the "+ Add …" row). 44 px tall on a phone. TR1ae: `newFor`
+ * (the members the place would be new for) with `newOf` (the draft's members and their names) adds the badge inside the
+ * name, on a catalog row only and only when `newFor` is not empty.
+ */
+export function PlaceSearchOption({ row, id, active, busy, onPick, newFor, newOf }: {
   row: PlaceOptionRow; id: string; active: boolean; busy: boolean; onPick: (row: PlaceOptionRow) => void;
+  newFor?: readonly number[]; newOf?: { memberIds: readonly number[]; names: NewPlaceNames };
 }) {
   const kind = rowKind(row);
   const name = row.type === 'catalog' ? row.name : row.type === 'city' ? row.city.label : `+ Add “${row.text}” as a new place…`;
+  const badge = row.type === 'catalog' && newFor !== undefined && newFor.length > 0 && newOf !== undefined
+    ? <NewPlaceTag identity={`${row.kind}:${row.code}`} text={newMarkText({ category: row.kind === 'territory' ? 'country' : row.kind, memberIds: [...newFor] }, newOf.memberIds, newOf.names)} className="ml-2" />
+    : null;
   return (
     <li role="presentation" className="min-w-0">
       <button type="button" role="option" id={id} data-place-result={row.key} data-place-result-kind={kind} aria-selected={active}
@@ -219,7 +253,7 @@ export function PlaceSearchOption({ row, id, active, busy, onPick }: {
         <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
           <OptionIcon row={row} />
         </span>
-        <span className="min-w-0 flex-1 break-words">{name}</span>
+        <span className="min-w-0 flex-1 break-words">{name}{badge}</span>
         {kind !== 'new' ? <span className="shrink-0 text-xs text-gray-400">{KIND_WORD[kind]}</span> : null}
       </button>
     </li>

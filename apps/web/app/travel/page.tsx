@@ -33,6 +33,13 @@ export const dynamic = 'force-dynamic';
 // household's and is never filtered. The list is re-grouped by `groupForTab` (Past by start day, Q4); the API's own
 // order is unchanged.
 //
+// FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R8, R9, R13). Each row says how many countries,
+// states and parks on it are someone's first visit, and the Add form badges a place that would be. Both are derived from
+// `list.trips`, the household's WHOLE list of both tabs as loaded, before any `who`, year or tab narrowing: an item hidden by
+// a filter is still an earlier visit, so computing on the drawn rows would let a filter change the marks. The form gets the
+// list only through `newPlaceHistory` (no names, notes or money). A failed list is its own sentence, and the form then gets
+// no history and draws no badge.
+//
 // NUMERIC-ONLY for the gift surface check: item names, places and members, the household's own estimates and the actual
 // figures this viewer may see (through the store's eligible charges), never a ledger row's text. The map reads no ledger.
 //
@@ -54,6 +61,7 @@ import {
   groupForTab, itemsForTab, itemsForWho, itemsForYear, legacyMilesTarget, listViewFor, resolveTravelParams, resolveTravelWho, showsMoney, yearChoices, type TravelSearchParams,
 } from '@/lib/travel/travelPage';
 import { travelMembers, travelVisits } from '@/lib/travel/travelMap';
+import { firstTimePlaces, newPlaceHistory } from '@/lib/travel/newPlaces';
 import PlacesMap from '@/components/PlacesMap';
 import PlacesMembers from '@/components/PlacesMembers';
 import { PlacesMapSwitch } from '@/components/PlacesTabs';
@@ -106,6 +114,9 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
       : rollup(view.year).catch((err: unknown): TripRollupResponse | null => { logFailure('travel rollup load failed', err); return null; }),
     loadFareSettings(fareServerFacts()).catch((err: unknown): FareSettingsResponse | null => { logFailure('fare settings load failed', err); return null; }),
   ]);
+  // Over the whole loaded list (R9), never `forWho` / `forYear` / the tab's rows.
+  const newMarks = list === null ? undefined : firstTimePlaces(list.trips);
+  const history = list === null ? null : newPlaceHistory(list.trips);
   const members = mapData === null ? [] : travelMembers(mapData.map, mapData.names);
   const who = resolveTravelWho(params, members.map((m) => m.id));
   const listMembers = mapData === null ? [] : mapData.names;
@@ -149,14 +160,14 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
         <PlacesMap beside={memberChips} view={view.map} members={members} visits={travelVisits(mapData.map.facts)} who={who} facts={mapData.map.facts} cityFacts={mapData.map.cityFacts} />
       )}
       <TravelMoneyScope newestFirst={servedNewestFirst(listView.tab)} initialOrder={rememberedOrder}>
-      <TripItemAddControl members={listMembers} today={today} moneyToggle={roll !== null || (forYear !== null && forYear.some(showsMoney))}
+      <TripItemAddControl members={listMembers} today={today} history={history} moneyToggle={roll !== null || (forYear !== null && forYear.some(showsMoney))}
         sortToggle={listGroups !== null && listGroups.dated.length >= 2 ? { newestFirst: servedNewestFirst(listView.tab) } : null} />
       {/* The year's roll-up follows the same budgets icon as the rows (owner 2026-12-31): hidden until it is pressed. */}
       {roll !== null ? <div data-rollup-money="" className="hidden group-data-[money=shown]/money:block"><TripRollup r={roll} tab={view.tab} map={view.map} who={who} /></div> : null}
       {forYear === null ? (
         <p data-list-error="" className="mb-4 text-red-500 text-sm">The list could not be loaded. Reload the page to try again.</p>
       ) : (
-        <TripItemsList groups={listGroups ?? groupForTab(listView.tab, [])} tab={listView.tab} members={listMembers} year={view.year} />
+        <TripItemsList groups={listGroups ?? groupForTab(listView.tab, [])} tab={listView.tab} members={listMembers} year={view.year} newPlaces={newMarks} />
       )}
       </TravelMoneyScope>
     </div>

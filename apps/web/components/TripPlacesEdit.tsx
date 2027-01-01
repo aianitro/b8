@@ -16,6 +16,13 @@
 //
 // EVERY CHANGE IS A WHOLE-LIST SAVE, BUILT BY THE HEAD from the latest item the server confirmed (`inlineEdit.ts`). This
 // component only says what was asked for; "+ Add place" opens the shared pickers (`TripPlaceAdder`) under the list.
+//
+// FIRST-TIME MARKS (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R7, R10). The head hands in the marks of the live
+// item (`newPlacesForDraft` over the household history, this item left out and replaced by what is shown), so a removed or
+// added place, a member toggled or dates applied re-mark the list at once. Each mark sits once (`markLines`): on the catalog
+// line of its place, else on the first typed-place or city line holding it, which then names the category ("New state") so
+// it is not read as "this town is new". It follows the label in the line's flow and wraps with it. The same history reaches
+// the adder for its badges. With no marks prop (a failed history read) the list renders exactly as before.
 
 import { useEffect, useRef, useState } from 'react';
 import { CalendarPlus, Plus, X } from 'lucide-react';
@@ -27,7 +34,8 @@ import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import { CITY_UNRESOLVED_TEXT, cityFlag, itemPlaceLines, type FormCity } from '@/lib/travel/travelPage';
 import { storedDateBounds } from '@/lib/travel/inlineEdit';
 import type { SaveResult } from '@/lib/travel/useTripSaves';
-import TripPlaceAdder from './TripPlaceAdder';
+import { markLines, newMarkText, type NewPlaceMark } from '@/lib/travel/newPlaces';
+import TripPlaceAdder, { NewPlaceTag, type NewPlaceContext } from './TripPlaceAdder';
 
 /** How long "Removed … · Undo" stays (SPEC Q3). */
 const UNDO_MS = 5000;
@@ -37,7 +45,7 @@ const LINE_CONTROL = 'flex min-h-11 min-w-11 shrink-0 items-center justify-cente
 /** A place or a city of the list, as one thing the controls act on. */
 export type PlaceEntry = { type: 'place'; place: TripItemPlace } | { type: 'city'; city: TripCity };
 
-export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDate, onAddPlace, onAddCity }: {
+export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDate, onAddPlace, onAddCity, newPlaces }: {
   trip: TripDetail;
   today: string;
   onRemove: (entry: PlaceEntry) => Promise<SaveResult>;
@@ -45,6 +53,8 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   onDate: (entry: PlaceEntry, day: string | null) => void;
   onAddPlace: (place: TripItemPlaceKey) => string | null;
   onAddCity: (city: FormCity) => string | null;
+  /** TR1ae: the item's first-time marks and the context for the adder's badges; absent when the history could not be read. */
+  newPlaces?: { marks: readonly NewPlaceMark[]; context: NewPlaceContext };
 }) {
   const [undo, setUndo] = useState<{ entry: PlaceEntry; label: string } | null>(null);
   const [dating, setDating] = useState<string | null>(null);
@@ -69,11 +79,18 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   }
 
   const empty = trip.places.length === 0 && trip.cities.length === 0;
+  const lines = itemPlaceLines(trip);
+  const placed = newPlaces === undefined ? null : markLines(lines, newPlaces.marks);
+  const markAt = (i: number) => {
+    const at = placed?.[i] ?? null;
+    if (at === null || newPlaces === undefined) return null;
+    return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, trip.memberIds, newPlaces.context.names, { category: at.category })} />;
+  };
   return (
     <>
       {empty ? <p className="mt-1 text-sm text-gray-400">No places yet.</p> : (
         <ul data-item-places="" className="mt-1 min-w-0 space-y-1 text-sm text-gray-700">
-          {itemPlaceLines(trip).map((line) => {
+          {lines.map((line, i) => {
             const entry: PlaceEntry = line;
             const key = line.type === 'place' ? `${line.place.kind}-${line.place.code}-${line.place.name ?? ''}` : `city-${line.city.parentKind}-${line.city.code}-${line.city.name}`;
             const label = line.type === 'place' ? travelPlaceLabel(line.place) ?? line.place.code : cityLabel(line.city) ?? line.city.name;
@@ -106,6 +123,7 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
                 <li key={key} data-item-place={p.kind} className="group flex min-w-0 items-center gap-2 sm:items-start">
                   <PlaceIcon flag={placeFlag(p)} park={p.kind === 'park'} />
                   <span className="min-w-0 break-words">{label}</span>
+                  {markAt(i)}
                   {controls}
                 </li>
               );
@@ -118,6 +136,7 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
                   {label}
                   {c.source === 'unresolved' ? <span data-city-unresolved="" className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
                 </span>
+                {markAt(i)}
                 {controls}
               </li>
             );
@@ -136,7 +155,7 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
         <div data-place-adder="" role="group" aria-label="Add a place"
           onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); closeAdder(); } }}
           className="mt-2 min-w-0 rounded-lg border border-gray-200 p-3">
-          <TripPlaceAdder busy={false} onAddPlace={onAddPlace} onAddCity={onAddCity} />
+          <TripPlaceAdder busy={false} onAddPlace={onAddPlace} onAddCity={onAddCity} newPlaces={newPlaces?.context} />
           <button type="button" onClick={closeAdder} className="mt-2 min-h-11 text-sm text-gray-500 hover:text-gray-800 sm:min-h-0">Done</button>
         </div>
       ) : (
