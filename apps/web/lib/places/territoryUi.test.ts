@@ -12,6 +12,7 @@
 //
 // FABRICATED: towns "Zqtown" and "Zqville", members and items named `ZQPL5 …`.
 
+import { PLACE_COUNTRIES } from '@b8/contracts/placesCatalog';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -189,7 +190,12 @@ describe('PL5-U10: the typed-town (city) markup is byte-identical', () => {
     it(`CityTypedFields with country ${JSON.stringify(country)}`, () => {
       const html = typedFields(country);
       expect(TERRITORY_GROUP.test(html)).toBe(true);
-      expect(sha(html.replace(TERRITORY_GROUP, ''))).toBe(HEAD[`city ${JSON.stringify(country)}`]);
+      // The United States is pinned first under the placeholder; put it back in catalog order before hashing.
+      const us = /<option value="US"(?: selected="")?>[^<]*<\/option>/.exec(html)?.[0] ?? '';
+      expect(html.indexOf(us)).toBe(html.indexOf('Choose a country</option>') + 'Choose a country</option>'.length);
+      const next = PLACE_COUNTRIES[PLACE_COUNTRIES.findIndex((c) => c.code === 'US') + 1].code;
+      const catalogOrder = html.replace(us, '').replace(`<option value="${next}">`, `${us}<option value="${next}">`);
+      expect(sha(catalogOrder.replace(TERRITORY_GROUP, ''))).toBe(HEAD[`city ${JSON.stringify(country)}`]);
     });
   }
 });

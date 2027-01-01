@@ -42,6 +42,11 @@ export const TERRITORY_PARENT_PREFIX = 't:';
  * The territories offered as a typed town's parent: those the contract accepts as one, asked with a stand-in name (see the
  * header; PL6 leaves Antarctica out). Computed once, in catalog order.
  */
+/** The typed town's country choices: the United States first (most towns the owner types are there), then the rest in catalog order. */
+export const CITY_PARENT_COUNTRIES = [
+  ...PLACE_COUNTRIES.filter((c) => c.code === 'US'),
+  ...PLACE_COUNTRIES.filter((c) => c.code !== 'US'),
+];
 export const CITY_PARENT_TERRITORIES = PLACE_TERRITORIES.filter(
   (t) => TripCityTypedRequestSchema.safeParse({ parentKind: 'territory', code: t.code, name: 'Town' }).success,
 );
@@ -75,7 +80,7 @@ export function CityTypedFields({ name, country, state, busy, error, onName, onC
         <span className={LABEL}>Country</span>
         <select data-city-field="country" value={country} disabled={busy} className={FIELD} onChange={(e) => onCountry(e.target.value)}>
           <option value="">Choose a country</option>
-          {PLACE_COUNTRIES.map((c) => {
+          {CITY_PARENT_COUNTRIES.map((c) => {
             const flag = countryFlag(c.code);
             return <option key={c.code} value={c.code}>{flag === null ? c.name : `${flag} ${c.name}`}</option>;
           })}
