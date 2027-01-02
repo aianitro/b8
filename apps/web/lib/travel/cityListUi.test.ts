@@ -53,8 +53,9 @@ const T7_ROW: TripSummary = {
  * `TripItemsList` of `[T7_ROW]`, rendered on the tree BEFORE any TR1am app edit (EVIDENCE.md, T7: HEAD 57c5d5b, SHA-256
  * below). Negative control 10: a row with no hidden city is byte for byte what it was.
  */
-const T7_SHA = 'b507ead909a12fd98c01faa9118a470189be7eada34d6709ef7cdd578610d257';
-const T7_MARKUP = '<div data-items="past"><ul class="flex flex-col gap-3"><li data-trip-id="71" style="--flip:0" class="min-w-0 rounded-xl border border-gray-200 p-4 hover:bg-gray-50 group-data-[sort=flipped]/sort:[order:var(--flip)]"><div class="flex min-w-0 items-start gap-3"><div class="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-4"><span data-item-period="" class="block min-w-0 break-words text-sm text-gray-500 sm:w-40 sm:shrink-0">April 2019</span><div class="min-w-0 flex-1"><a data-item-link="71" class="min-w-0 break-words font-medium text-gray-900 hover:text-blue-600" href="/travel/71">ZQ1AM Item</a><div data-item-places="" class="min-w-0 break-words mt-1 text-sm text-gray-600"><p data-item-places-line="">🇫🇷 France</p><p data-item-places-line=""><span><span class="whitespace-nowrap"><svg data-state-shape="" aria-hidden="true" width="16" height="12" viewBox="0 0 19 32" class="mr-1 inline-block align-[-1px] text-slate-500"><path d="M2 0L10.5 2.5L8.5 11.5L18 25.5L18.5 28L17.5 28.5L17.5 29.5L16.5 30.5L17 30.5L16.5 31L17 31L17 32L10.5 31.5L10.5 29.5L9 27L8.5 27.5L8 26L7 26L6 24.5L3.5 23.5L4 21.5L3.5 21.5L3 19L2 18L2.5 15.5L2.5 16L1.5 15L2 13L2.5 14.5L2.5 12L2 12L2 13L1 12L1.5 11.5L1 11.5L1.5 11.5L0 9L0.5 9L0 4L1 3.5L2 0Z" fill="currentColor"></path></svg>California</span></span></p><p data-item-places-line="">Zqtown, IL, 🇫🇷 Zqville, France, 🇺🇸 Zqburg, CA</p><p data-item-places-line=""><span><span class="whitespace-nowrap"><svg data-park-tree="" aria-hidden="true" width="9" height="12" viewBox="0 0 24 33" class="mr-1 inline-block align-[-1px] text-emerald-600"><path d="M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z" fill="currentColor"></path></svg>Yosemite NP</span></span></p></div></div></div><span data-item-members="" class="flex min-w-0 flex-wrap mt-1 max-w-[5rem] shrink-0 items-center justify-end gap-1"><span data-item-member="1" role="img" aria-label="ZQ1AM Ann" title="ZQ1AM Ann" style="background-color:#2563eb;color:#ffffff" class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold leading-none ring-1 ring-white">Z</span></span></div></li></ul></div>';
+// Re-pinned 2027-01-01 (states implied by cities): the typed Zqtown, IL now also lists Illinois on the States line.
+const T7_SHA = '2158059ab11c7efbf8e225fff53d22e76ca240d373a571d3a918665b5e0eba5c';
+const T7_MARKUP = '<div data-items="past"><ul class="flex flex-col gap-3"><li data-trip-id="71" style="--flip:0" class="min-w-0 rounded-xl border border-gray-200 p-4 hover:bg-gray-50 group-data-[sort=flipped]/sort:[order:var(--flip)]"><div class="flex min-w-0 items-start gap-3"><div class="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-4"><span data-item-period="" class="block min-w-0 break-words text-sm text-gray-500 sm:w-40 sm:shrink-0">April 2019</span><div class="min-w-0 flex-1"><a data-item-link="71" class="min-w-0 break-words font-medium text-gray-900 hover:text-blue-600" href="/travel/71">ZQ1AM Item</a><div data-item-places="" class="min-w-0 break-words mt-1 text-sm text-gray-600"><p data-item-places-line="">🇫🇷 France</p><p data-item-places-line=""><span><span class="whitespace-nowrap"><svg data-state-shape="" aria-hidden="true" width="16" height="12" viewBox="0 0 19 32" class="mr-1 inline-block align-[-1px] text-slate-500"><path d="M2 0L10.5 2.5L8.5 11.5L18 25.5L18.5 28L17.5 28.5L17.5 29.5L16.5 30.5L17 30.5L16.5 31L17 31L17 32L10.5 31.5L10.5 29.5L9 27L8.5 27.5L8 26L7 26L6 24.5L3.5 23.5L4 21.5L3.5 21.5L3 19L2 18L2.5 15.5L2.5 16L1.5 15L2 13L2.5 14.5L2.5 12L2 12L2 13L1 12L1.5 11.5L1 11.5L1.5 11.5L0 9L0.5 9L0 4L1 3.5L2 0Z" fill="currentColor"></path></svg>California</span></span><span>, <span class="whitespace-nowrap"><svg data-state-shape="" aria-hidden="true" width="16" height="12" viewBox="0 0 18 32" class="mr-1 inline-block align-[-1px] text-slate-500"><path d="M0.5 13L0.5 12L2 10.5L1.5 7L4 6.5L5.5 3.5L5 3.5L5 2.5L4 2.5L4 1.5L3 0.5L15 0L14.5 1L15.5 2L16 4L16.5 4L17.5 16L17 19.5L18 20L17.5 20.5L18 21.5L17.5 21.5L17.5 22.5L16 24.5L16.5 25L16 25L16.5 25L16 26.5L15.5 26.5L16 26.5L15.5 27.5L16 29L15 29L15 29.5L14.5 29L14 30L14.5 31L12 30.5L11.5 32L9.5 30.5L10 30L9.5 28.5L10 28.5L5.5 25L5.5 24L6.5 23L6 22.5L6.5 21.5L6 21L4.5 21.5L3.5 19L0.5 17L1 16.5L0.5 16.5L0 15L0 13Z" fill="currentColor"></path></svg>Illinois</span></span></p><p data-item-places-line="">Zqtown, IL, 🇫🇷 Zqville, France, 🇺🇸 Zqburg, CA</p><p data-item-places-line=""><span><span class="whitespace-nowrap"><svg data-park-tree="" aria-hidden="true" width="9" height="12" viewBox="0 0 24 33" class="mr-1 inline-block align-[-1px] text-emerald-600"><path d="M12 1l6 9h-3l5 7h-3l5 8h-8.5v6h-3v-6H2l5-8H4l5-7H6z" fill="currentColor"></path></svg>Yosemite NP</span></span></p></div></div></div><span data-item-members="" class="flex min-w-0 flex-wrap mt-1 max-w-[5rem] shrink-0 items-center justify-end gap-1"><span data-item-member="1" role="img" aria-label="ZQ1AM Ann" title="ZQ1AM Ann" style="background-color:#2563eb;color:#ffffff" class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold leading-none ring-1 ring-white">Z</span></span></div></li></ul></div>';
 const list = (rows: TripSummary[]) =>
   renderToStaticMarkup(createElement(TripItemsList, { groups: groupForTab('past', rows), tab: 'past', members: MEMBERS }));
 
@@ -126,10 +127,10 @@ describe('TRAM-U1: a hidden city leaves the list text, and only it', () => {
     const after = placesGroups(row);
     expect(after.map((g) => g.kind)).toEqual(shown.map((g) => g.kind));
     expect(after.filter((g) => g.kind !== 'cities')).toEqual(shown.filter((g) => g.kind !== 'cities'));
-    expect(placesLines(row)).toEqual([`${flag('FR')} France`, 'California', `Zqtown, IL, ${flag('FR')} Zqville, France`, 'Yosemite NP']);
+    expect(placesLines(row)).toEqual([`${flag('FR')} France`, 'California, Illinois', `Zqtown, IL, ${flag('FR')} Zqville, France`, 'Yosemite NP']);
   });
   it('hiding the other city keeps the "Atlanta, GA" code form of the shown one', () => {
-    expect(placesLines({ places: [], cities: [hidden(ZQVILLE), ZQBURG] })).toEqual([`${flag('US')} Zqburg, CA`]);
+    expect(placesLines({ places: [], cities: [hidden(ZQVILLE), ZQBURG] })).toEqual(['California', `${flag('US')} Zqburg, CA`]);
   });
   it('the rendered row no longer names the hidden city and still names the shown one', () => {
     const html = list([{ ...T7_ROW, cities: [ZQVILLE, hidden(ZQBURG)] }]);
@@ -154,14 +155,15 @@ describe('TRAM-U2: only onList === false hides', () => {
   });
   it('true shows and false hides', () => {
     expect(placesLine({ places: [], cities: [ZQBURG] })).toContain('Zqburg');
-    expect(placesLine({ places: [], cities: [hidden(ZQBURG)] })).toBe('');
+    // A hidden city still names its state (states implied by cities, 2027-01-01).
+    expect(placesLine({ places: [], cities: [hidden(ZQBURG)] })).toBe('California');
   });
 });
 
 describe('TRAM-U3: an emptied group is dropped, typed places stay', () => {
   it('all cities hidden: no cities group at all, not an empty one', () => {
     const groups = placesGroups({ places: [{ kind: 'country', code: 'FR' }], cities: [hidden(ZQVILLE), hidden(ZQBURG)] });
-    expect(groups.map((g) => g.kind)).toEqual(['countries']);
+    expect(groups.map((g) => g.kind)).toEqual(['countries', 'states']);
   });
   it('placesLines has no empty string and placesLine no dangling comma or double space', () => {
     const row = { places: [{ kind: 'country' as const, code: 'FR' }, { kind: 'park' as const, code: 'yose' }], cities: [hidden(ZQVILLE)] };
@@ -170,7 +172,8 @@ describe('TRAM-U3: an emptied group is dropped, typed places stay', () => {
     expect(placesLine(row)).not.toMatch(/, ,|,\s*$|^\s*,|\s{2}/);
   });
   it('a row with only hidden cities and no members renders no places element and no empty line', () => {
-    const html = list([{ ...T7_ROW, places: [], memberIds: [], cities: [hidden(ZQVILLE), hidden(ZQBURG)] }]);
+    // Only a city under a country: a hidden US-state city would still name its state (2027-01-01).
+    const html = list([{ ...T7_ROW, places: [], memberIds: [], cities: [hidden(ZQVILLE)] }]);
     expect(html).not.toContain('data-item-places');
     expect(html).not.toContain('<p data-item-places-line=""></p>');
     expect(html).not.toContain('data-item-members');
@@ -183,7 +186,7 @@ describe('TRAM-U3: an emptied group is dropped, typed places stay', () => {
   it('a typed place still prints when a city is hidden, even one with the same name', () => {
     const sameName: TripCity = { name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'unresolved', visitedOn: null, onList: false };
     const row = { places: [{ kind: 'state' as const, code: 'IL', name: 'Zqtown' }], cities: [sameName, hidden(ZQBURG)] };
-    expect(placesLines(row)).toEqual(['Zqtown, IL']);
+    expect(placesLines(row)).toEqual(['Illinois, California', 'Zqtown, IL']);
   });
 });
 

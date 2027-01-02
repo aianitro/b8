@@ -126,7 +126,7 @@ describe('PL4-U5: label and flag for a state parent and a country parent', () =>
     expect(cityText({ name: 'Zqtown', parentKind: 'state', code: 'IL' })).toBe(`${US} Zqtown, Illinois`);
     expect(cityText({ name: 'Zqville', parentKind: 'country', code: 'FR' })).toBe(`${FRANCE} Zqville, France`);
     expect(cityFlag({ parentKind: 'country', code: 'IL' })).toBe(String.fromCodePoint(0x1f1ee, 0x1f1f1));
-    expect(placesLine(DETAIL)).toBe(`${String.fromCodePoint(0x1f1ef, 0x1f1f5)} Japan, ${FRANCE} Zqville, France, ${US} Zqtown, IL`);
+    expect(placesLine(DETAIL)).toBe(`${String.fromCodePoint(0x1f1ef, 0x1f1f5)} Japan, Illinois, ${FRANCE} Zqville, France, ${US} Zqtown, IL`);
   });
 });
 

@@ -61,7 +61,7 @@ export interface ListMember {
 
 /**
  * The item's places as up to four lines, each comma-joined and in this order: countries (territories count as countries,
- * TR1q), states by full name, cities (PL4 cities, plus any older typed place "Name, Parent"; a US state parent reads as its
+ * TR1q), states by full name (with every state a city sits in, added or not), cities (PL4 cities, plus any older typed place "Name, Parent"; a US state parent reads as its
  * two-letter code, "Atlanta, GA", owner 2026-12-31), national parks. An empty line is left out,
  * and so is an orphan (no label). A summary always carries `cities`; the key is optional so a caller holding places alone
  * still reads the same.
@@ -105,6 +105,19 @@ export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonl
     if (c.onList === false) continue;
     const f = cityFlag(c); const town = shortTownLabel(c); cities.push(f === null ? town : `${f} ${town}`);
     cityHolds.push({ type: 'city', city: { parentKind: c.parentKind, code: c.code } });
+  }
+  // A state a city (or an older typed place) sits in is listed on the States line without being added by hand (owner
+  // 2027-01-01), once, after the states added directly. A city hidden from the list still names its state: the state was
+  // still visited. As a catalog line it also takes the state's first-time chip (`markLines`).
+  const implied = [
+    ...(t.cities ?? []).filter((c) => c.parentKind === 'state').map((c) => c.code),
+    ...t.places.filter((p) => p.kind === 'state' && 'name' in p && p.name !== undefined).map((p) => p.code),
+  ];
+  for (const code of implied) {
+    if (stateCodes.includes(code)) continue;
+    const label = travelPlaceLabel({ kind: 'state', code });
+    if (label === null) continue;
+    states.push(label); stateCodes.push(code); stateHolds.push({ type: 'place', place: { kind: 'state', code } });
   }
   const groups = [
     { kind: 'countries' as const, items: countries, holds: countryHolds },
