@@ -17,6 +17,13 @@
 // stop at that point with its number, flag or tree, name and own date. A mouse shows it by hovering a dot; a finger by
 // tapping, which takes the nearest dot within `TAP_REACH`. Zooming, panning, Escape, leaving the map or tapping elsewhere
 // hides it. The tip holds no link and is hidden from assistive technology: the legend under the map says the same.
+//
+// EDGE MARKS (TR1as3, plan/tasks/TR1as3-route-focus/SPEC.md F9, Z2). A focused Route also draws an edge mark where a leg
+// leaves the crop (`[data-route-edge]`, its far point's stop numbers in `data-stops`). It is counter-scaled like a dot, about
+// its glyph (`[data-edge-glyph]`, which sits on the crop's border) rather than about the glyph and label together, so the
+// glyph stays on the end of its arc; and it shows the far point's tip on hover or tap, keyed by `data-stops`. Two marks can
+// share a key (two inside stops toward one far point), so the tip is placed at the mark that was hovered or tapped. The
+// locator inset is HTML after the svg and is never collected: the first svg is the map.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
@@ -69,6 +76,15 @@ function collect(root: HTMLElement): Marks | null {
     const at = m ? p.matrixTransform(m) : p;
     pinned.push({ el, cx: at.x, cy: at.y, orig: el.getAttribute('transform') });
   }
+  for (const g of svg.querySelectorAll<SVGGraphicsElement>('[data-route-edge]')) {
+    const glyph = g.querySelector<SVGGraphicsElement>('[data-edge-glyph]');
+    if (!glyph) continue;
+    const b = glyph.getBBox();
+    const m = glyph.transform.baseVal.consolidate()?.matrix;
+    const p = new DOMPoint(b.x + b.width / 2, b.y + b.height / 2);
+    const at = m ? p.matrixTransform(m) : p;
+    pinned.push({ el: g, cx: at.x, cy: at.y, orig: g.getAttribute('transform') });
+  }
   return { svg, base: { x: vb[0], y: vb[1], w: vb[2], h: vb[3] }, widths, dashes, pinned };
 }
 
@@ -80,6 +96,8 @@ export default function TripRouteZoom({ children, tips }: { children: ReactNode;
   const [zoom, setZoom] = useState(1);
   const tipBox = useRef<HTMLDivElement>(null);
   const [tipKey, setTipKey] = useState<string | null>(null);
+  /** TR1as3: the edge mark last hovered or tapped, so a tip shared by two marks opens at the right one. */
+  const edgeAt = useRef<Element | null>(null);
   const tip = tipKey === null ? undefined : tips[tipKey];
 
   const apply = useCallback((z: number, x: number, y: number) => {
@@ -129,7 +147,9 @@ export default function TripRouteZoom({ children, tips }: { children: ReactNode;
   // Above the dot, or below it when there is no room, kept within the map's width.
   useLayoutEffect(() => {
     const el = tipBox.current;
-    const dot = tipKey === null ? null : dotOf(marks.current?.svg, tipKey);
+    const edge = edgeAt.current;
+    const dot = tipKey === null ? null
+      : edge !== null && edge.getAttribute('data-stops') === tipKey ? edge : dotOf(marks.current?.svg, tipKey);
     if (!el || !dot || !box.current) return;
     const b = box.current.getBoundingClientRect();
     const r = dot.getBoundingClientRect();
@@ -150,7 +170,11 @@ export default function TripRouteZoom({ children, tips }: { children: ReactNode;
       const r = svg.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
-    const keyOf = (el: Element | null) => el?.closest('[data-route-dot]')?.querySelector('text')?.textContent ?? null;
+    const keyOf = (el: Element | null) => {
+      const edge = el?.closest('[data-route-edge]') ?? null;
+      if (edge !== null) { edgeAt.current = edge; return edge.getAttribute('data-stops'); }
+      return el?.closest('[data-route-dot]')?.querySelector('text')?.textContent ?? null;
+    };
     const pointers = new Map<number, { x: number; y: number }>();
     let mouse = true;
 
@@ -162,7 +186,7 @@ export default function TripRouteZoom({ children, tips }: { children: ReactNode;
       if (mouse) return;
       let nearest: Element | null = null;
       let reach = TAP_REACH;
-      for (const dot of svg.querySelectorAll('[data-route-dot]')) {
+      for (const dot of svg.querySelectorAll('[data-route-dot],[data-route-edge]')) {
         const r = dot.getBoundingClientRect();
         const d = Math.hypot(e.clientX - (r.left + r.right) / 2, e.clientY - (r.top + r.bottom) / 2);
         if (d <= reach) { reach = d; nearest = dot; }

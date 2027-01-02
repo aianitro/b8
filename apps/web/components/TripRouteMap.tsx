@@ -30,6 +30,15 @@
 // ZOOM AND TOOLTIPS (owner 2027-01-01). The svg is wrapped in `TripRouteZoom`, a client component that finds it in the DOM
 // and zooms its viewBox; this file still draws the whole svg on the server and hands the wrapper only the per-dot tips
 // (`routeTips`: each stop's number, name, icon and date), never a coordinate.
+//
+// FOCUS (TR1as3, plan/tasks/TR1as3-route-focus/SPEC.md F3 to F10, L1 to L5). When the model carries `focus`, the section
+// gains `data-route-focus`, the svg draws only the crop's dots and arcs, then each edge arc (`data-route-edge-arc`) in the
+// arcs group and each edge mark (`data-route-edge`, keyed by the far point's `data-stops`) after the planes: a plane or a
+// chevron without the `data-route-plane` / `data-route-dir` of a real arc's mark, and the far stop's short name with a white
+// halo. Inside a mark every stroke width is a style, not an attribute: the zoom wrapper counter-scales the whole mark about
+// its glyph and divides every `stroke-width` attribute by the zoom, and both at once would thin the halo twice. The locator
+// inset is HTML after the svg (the wrapper takes the first svg, so the inset is never zoomed), pointer-events none, 20 % of
+// the width, in the corner the model chose. Without `focus` none of this is rendered and the bytes are TR1as's.
 
 import Link from 'next/link';
 import { PLACE_MAP_LAND_FILL } from '@b8/contracts/places';
@@ -40,10 +49,13 @@ import { routeAriaLabel, routeShown, type RouteHint, type RouteStop } from '@/li
 /** The route's one colour (slate-700), for the dots, arcs and direction marks. */
 export const ROUTE_HEX = '#334155';
 
+/** TR1as3 L4: the inset's corner; the margin is a percentage MARGIN, so it is 2 % of the width on every side. */
+const INSET_CORNER = { bl: 'bottom-0 left-0', br: 'bottom-0 right-0', tl: 'left-0 top-0' } as const;
+
 export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop[]; map: RouteMapModel | null }) {
   if (map === null || !routeShown(stops)) return null;
   return (
-    <section data-trip-route="" data-route-frame={map.frame} className="mb-6 min-w-0">
+    <section data-trip-route="" data-route-frame={map.frame} data-route-focus={map.focus !== undefined ? '' : undefined} className="mb-6 min-w-0">
       <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-400">Route</h2>
       <TripRouteZoom tips={routeTips(stops, map)}>
       <svg role="img" aria-label={routeAriaLabel(stops)} viewBox={map.viewBox} className="block h-auto w-full max-w-[480px] rounded-lg border border-gray-100 bg-white">
@@ -58,6 +70,9 @@ export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop
               ? <path key={`a${i}`} data-route-arc="" d={d} />
               : <path key={`a${i}`} data-route-arc="" data-route-flight="" d={d} strokeDasharray={flight.dash} />;
           })}
+          {map.focus?.edges.map((e, i) => e.dash === null
+            ? <path key={`e${i}`} data-route-arc="" data-route-edge-arc="" d={e.d} />
+            : <path key={`e${i}`} data-route-arc="" data-route-edge-arc="" data-route-flight="" d={e.d} strokeDasharray={e.dash} />)}
           {map.chevrons.map((d, i) => <path key={`c${i}`} data-route-dir="" d={d} />)}
         </g>
         {map.flights !== undefined ? (
@@ -65,6 +80,15 @@ export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop
             {map.flights.map((f) => <path key={`p${f.arc}`} data-route-plane="" data-heading={f.plane.heading} transform={f.plane.transform} d={f.plane.d} />)}
           </g>
         ) : null}
+        {map.focus !== undefined ? map.focus.edges.map((e, i) => (
+          <g key={`m${i}`} data-route-edge="" data-stops={e.stops} aria-hidden="true">
+            {e.plane !== null
+              ? <path data-edge-glyph="" transform={e.plane.transform} d={e.plane.d} fill={ROUTE_HEX} stroke="#ffffff" style={{ strokeWidth: 1 }} />
+              : <path data-edge-glyph="" d={e.chevron ?? ''} fill="none" stroke={ROUTE_HEX} strokeLinecap="round" strokeLinejoin="round" style={{ strokeWidth: Number(map.strokeWidth) }} />}
+            <text x={e.label.x} y={e.label.y} fontSize={map.focus?.labelSize} fontWeight={600} fill={ROUTE_HEX} textAnchor={e.label.anchor}
+              dominantBaseline="central" stroke="#ffffff" strokeLinejoin="round" paintOrder="stroke" style={{ strokeWidth: Number(map.focus?.halo) }}>{e.label.text}</text>
+          </g>
+        )) : null}
         <g aria-hidden="true">
           {map.dots.map((d) => (
             <g key={d.text} data-route-dot="" data-stops={d.stops ?? undefined}>
@@ -74,6 +98,17 @@ export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop
           ))}
         </g>
       </svg>
+      {map.focus?.inset ? (
+        <div data-route-inset="" data-corner={map.focus.inset.corner} aria-hidden="true"
+          className={`pointer-events-none absolute ${INSET_CORNER[map.focus.inset.corner]} m-[2%] w-[20%] overflow-hidden rounded border border-gray-200 bg-white`}>
+          <svg viewBox={map.focus.inset.viewBox} className="block h-auto w-full">
+            <path d={map.focus.inset.land} fill={PLACE_MAP_LAND_FILL} />
+            {map.focus.inset.dots.map((d, i) => <circle key={i} data-inset-dot="" cx={d.cx} cy={d.cy} r={map.focus?.inset?.r} fill={ROUTE_HEX} />)}
+            <rect data-inset-focus="" x={map.focus.inset.rect.x} y={map.focus.inset.rect.y} width={map.focus.inset.rect.width} height={map.focus.inset.rect.height}
+              fill="none" stroke={ROUTE_HEX} strokeWidth={map.focus.inset.strokeWidth} />
+          </svg>
+        </div>
+      ) : null}
       </TripRouteZoom>
     </section>
   );
@@ -83,8 +118,10 @@ export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop
 function routeTips(stops: readonly RouteStop[], map: RouteMapModel): Record<string, RouteTipStop[]> {
   const byN = new Map(stops.map((s) => [s.n, s]));
   const tips: Record<string, RouteTipStop[]> = {};
-  for (const d of map.dots) {
-    tips[d.text] = d.text.split(',').flatMap((t) => {
+  // TR1as3 F9: an edge mark's tip is keyed by its far point's `data-stops`, the same text a dot there would have drawn.
+  const keys = [...map.dots.map((d) => d.text), ...(map.focus?.edges.map((e) => e.stops) ?? [])];
+  for (const key of keys) {
+    tips[key] = key.split(',').flatMap((t) => {
       const s = byN.get(Number(t));
       return s === undefined ? [] : [{
         n: s.n, label: s.label, dateLabel: s.dateLabel,

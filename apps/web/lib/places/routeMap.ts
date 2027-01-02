@@ -45,6 +45,18 @@
 // end belong to no real flight, so `routeStops` marks them (`bookendFlight`: 'out' on the start, 'in' on the end) where R9 draws
 // them as flights. Such an arc is drawn exactly as a flight arc (dash, plane, no chevron) and listed in `flights` like one. No
 // untyped or Car stop carries the mark, so their models are unchanged.
+//
+// FOCUS ON THE GROUND TRIP (TR1as3, plan/tasks/TR1as3-route-focus/SPEC.md G1 to G4, F1 to F10, L1 to L5). A west-coast start,
+// a flight east and a road trip of close East Coast stops used to stretch the crop to the whole US frame, where the fixed-size
+// dots of the road trip sat on top of each other. The stops are split into ground groups wherever a leg is drawn as a flight
+// (`isFlightLeg`, the one predicate the dashing also uses); the group with the most stops is G. Only when there are two or
+// more groups, G has two or more stops, and the whole route's crop is at least 5 times as wide as G's (width, not area; 5x
+// rather than the ~4x first proposed because an existing Alpha fixture measures about 3.5x and must not move), the map is
+// cropped to G. Far stops then get no dot; a leg with one end in view is a straight edge arc toward the far stop's TRUE
+// point, ending at the crop's border in a plane or chevron and the far stop's short name, and a small inset in a free corner
+// shows the whole route with a rectangle for the crop. Stop numbers stay the trip's. Otherwise nothing of this runs: the
+// model has no `focus` key and is HEAD's byte for byte. Zoom never reaches outside the crop; the inset alone is the overview,
+// so no outline set for the whole route is sent at full detail.
 
 import { mapUs } from './mapUs';
 import { mapWorld } from './mapWorld';
@@ -117,6 +129,60 @@ export interface RouteMapModel {
   strokeWidth: string;
   /** The hairline between land outlines in viewBox units (0.5u). */
   landStrokeWidth: string;
+  /**
+   * TR1as3: present only when the focus rule fired (G3), last so every other key keeps its place; absent, the model is
+   * TR1as's and TR1at's exactly. When present, `viewBox`, `box`, `land`, `arcs`, `chevrons`, `flights` and `dots` describe
+   * the focused crop: only arcs with both ends inside, only dots inside.
+   */
+  focus?: RouteFocusModel;
+}
+
+/** TR1as3 F5, F6: one arc that leaves or enters the focused crop, with the mark at the crop's border. */
+export interface RouteEdgeMark {
+  /** The straight segment from the inside dot's centre to the exit point: `M P L B`, each number rounded once. */
+  d: string;
+  /** `6u 5u` when the leg is drawn as a flight (G1), else null (a solid segment). */
+  dash: string | null;
+  /** The far point's stop numbers, ascending, joined by `,`: what a dot there would carry, and the tooltip's key. */
+  stops: string;
+  /** The side of the inner rectangle R that the exit point lies on; a corner counts as left or right (F7). */
+  side: 'left' | 'right' | 'top' | 'bottom';
+  /** The unrounded exit point B, for the tests. */
+  exit: { x: number; y: number };
+  /** A flight leg's plane at B, pointing along the direction of travel; null for a ground leg. */
+  plane: RoutePlaneMark | null;
+  /** A ground leg's chevron at B (`M a L tip L b`), pointing along the direction of travel; null for a flight leg. */
+  chevron: string | null;
+  /** The far stop's short name (at most 12 code points) and where it is written, already shifted inside the viewBox. */
+  label: { text: string; x: string; y: string; anchor: 'start' | 'middle' | 'end' };
+}
+
+/** TR1as3 L1: the locator inset: the whole-trip view, one tiny dot per distinct point, and the focused crop as a rectangle. */
+export interface RouteInsetMark {
+  /** The free corner it sits in (L4); the top right belongs to the zoom buttons. */
+  corner: 'bl' | 'br' | 'tl';
+  /** The whole-trip view F: the viewBox HEAD would have drawn. */
+  viewBox: string;
+  /** Every land ring in F, coarsely simplified (L2), as one path. */
+  land: string;
+  dots: { cx: string; cy: string }[];
+  r: string;
+  /** The focused crop, in the same frame coordinates. */
+  rect: { x: string; y: string; width: string; height: string };
+  strokeWidth: string;
+}
+
+/** TR1as3: what a fired focus adds to the model. */
+export interface RouteFocusModel {
+  /** The chosen ground group G's stop numbers, in order. */
+  group: number[];
+  /** Deduplicated (F8), in the order of the lowest arc index each one stands for. */
+  edges: RouteEdgeMark[];
+  /** Null when no candidate corner is clear of the dots and marks (L4): the inset is omitted, never drawn overlapping. */
+  inset: RouteInsetMark | null;
+  /** The edge labels' font size (14u) and their white halo's width (3u). */
+  labelSize: string;
+  halo: string;
 }
 
 /** A number written once, to 2 decimals, with no negative zero. */
@@ -418,6 +484,15 @@ export function isFlightArc(a: Pick<RouteStop, 'flightOut'>, b: Pick<RouteStop, 
 }
 
 /**
+ * TR1as3 G1: whether the leg from `a` to `b` is DRAWN as a flight: one real flight (TR1at) or an Air item's own outbound or
+ * return leg (TR1aw R9). The drawing loop dashes an arc by this and the focus rule splits the ground groups by it; it is one
+ * function so the two can never disagree (an Air item whose bookend legs did not split would have one group and never focus).
+ */
+export function isFlightLeg(a: RouteStop, b: RouteStop): boolean {
+  return isFlightArc(a, b) || a.bookendFlight === 'out' || b.bookendFlight === 'in';
+}
+
+/**
  * The Route map of a set of numbered stops, or null when fewer than two (the section is not drawn). Deterministic: the same
  * stops give the same model, byte for byte.
  */
@@ -425,6 +500,13 @@ export function routeMap(stops: readonly RouteStop[]): RouteMapModel | null {
   if (stops.length < 2) return null;
   const { frame, geo, points } = frameOf(stops);
   const box = cropBox(points, geo.width, geo.height);
+  // TR1as3 G3: a ground trip tiny next to the whole route is drawn focused; every other route takes the TR1as path below,
+  // untouched, so its model and markup are HEAD's byte for byte (G4).
+  const group = focusGroup(stops, points);
+  if (group !== null) {
+    const gb = cropBox(group.map((i) => points[i]), geo.width, geo.height);
+    if (box.width >= ROUTE_FOCUS_RATIO * gb.width) return focusedMap(stops, frame, geo, points, box, gb, group);
+  }
   const u = box.width / ROUTE_DRAWN_WIDTH;
   // A1: the simplification tolerance, 0.4u, is about 0.4 CSS px at the drawn width, under what the eye can see.
   const eps = 0.4 * u;
@@ -448,7 +530,7 @@ export function routeMap(stops: readonly RouteStop[]): RouteMapModel | null {
     const c = arcControl(p0, p1);
     arcs.push(`M${pt(p0)}Q${pt(c)} ${pt(p1)}`);
     // TR1at D3: a flight arc has its plane instead of the chevron; a place arc keeps its chevron.
-    if (isFlightArc(stops[i], stops[i + 1]) || stops[i].bookendFlight === 'out' || stops[i + 1].bookendFlight === 'in') {
+    if (isFlightLeg(stops[i], stops[i + 1])) {
       flights.push({ arc: i, dash: `${num(6 * u)} ${num(5 * u)}`, plane: planeMark(p0, c, p1, u) });
       continue;
     }
@@ -476,5 +558,289 @@ export function routeMap(stops: readonly RouteStop[]): RouteMapModel | null {
     dots,
     strokeWidth: num(2 * u),
     landStrokeWidth: num(0.5 * u),
+  };
+}
+
+// ─── TR1as3: focus on the ground trip ────────────────────────────────────────────────────────
+
+/** G3: the whole route's crop must be at least this many times as wide as the chosen ground group's for focus to fire. */
+export const ROUTE_FOCUS_RATIO = 5;
+
+/**
+ * G1: the stops' indexes split into ground groups: maximal runs joined by legs that are not drawn as flights. Counted in
+ * stops after the S5 collapse, so a point visited twice in one run counts twice.
+ */
+function groupIndexes(stops: readonly RouteStop[]): number[][] {
+  const groups: number[][] = [[0]];
+  for (let i = 0; i + 1 < stops.length; i++) {
+    if (isFlightLeg(stops[i], stops[i + 1])) groups.push([i + 1]);
+    else groups[groups.length - 1].push(i + 1);
+  }
+  return groups;
+}
+
+/** G1, for the tests and the reader: the ground groups as stop numbers. */
+export function routeGroups(stops: readonly RouteStop[]): number[][] {
+  return groupIndexes(stops).map((g) => g.map((i) => stops[i].n));
+}
+
+/** The larger side of the points' own bounding box, unrounded (G2's first tie-break). */
+function spanOf(points: readonly Pt[]): number {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of points) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return Math.max(maxX - minX, maxY - minY);
+}
+
+/**
+ * G2: the group with the most stops; on a tie the larger projected span; on a tie again the earlier one (groups come in
+ * route order and only a strictly better one replaces the best so far). Null when there is only one group, or when no group
+ * has two stops: a single stop is never a ground trip to focus on.
+ */
+function focusGroup(stops: readonly RouteStop[], points: readonly Pt[]): number[] | null {
+  const groups = groupIndexes(stops);
+  if (groups.length < 2) return null;
+  let best: number[] | null = null;
+  let bestSpan = -Infinity;
+  for (const g of groups) {
+    if (g.length < 2) continue;
+    const span = spanOf(g.map((i) => points[i]));
+    if (best === null || g.length > best.length || (g.length === best.length && span > bestSpan)) {
+      best = g;
+      bestSpan = span;
+    }
+  }
+  return best;
+}
+
+/** The land of one frame that meets a box, clipped and simplified at `eps`, one entry per outline (the TR1as rule). */
+function landIn(frame: 'world' | 'us', geo: PlaceMapGeometry, box: RouteBox, eps: number): { key: string; d: string }[] {
+  const land: { key: string; d: string }[] = [];
+  for (const [key, path] of Object.entries(geo.outlines)) {
+    const d = ringsInBox(ringsOf(frame, key, path), box, eps);
+    if (d !== null) land.push({ key, d });
+  }
+  if (geo.otherLand !== undefined) {
+    const d = ringsInBox(ringsOf(frame, 'otherLand', geo.otherLand), box, eps);
+    if (d !== null) land.push({ key: 'otherLand', d });
+  }
+  return land;
+}
+
+interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+const overlaps = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+/** F6: a label of at most 12 code points; a longer name keeps its first 11 and an ellipsis. */
+export function edgeLabel(short: string): string {
+  const cps = [...short];
+  return cps.length <= 12 ? short : `${cps.slice(0, 11).join('')}…`;
+}
+
+/** F7's width estimate of a label: 0.65 of the font size per character. */
+const LABEL_CHAR = 0.65;
+
+/**
+ * F5: where the ray from P (inside R) toward the far point T leaves R, and which side it leaves by. T is the true projected
+ * point, unrounded, however far outside the frame it lies, so the segment keeps the true direction. A ray leaving through a
+ * corner exactly is given to the left or right side (F7).
+ */
+export function edgeExit(p: Pt, t: Pt, r: Rect): { b: Pt; side: RouteEdgeMark['side'] } {
+  const dx = t[0] - p[0];
+  const dy = t[1] - p[1];
+  const tx = dx > 0 ? (r.x1 - p[0]) / dx : dx < 0 ? (r.x0 - p[0]) / dx : Infinity;
+  const ty = dy > 0 ? (r.y1 - p[1]) / dy : dy < 0 ? (r.y0 - p[1]) / dy : Infinity;
+  if (tx <= ty) return { b: [dx > 0 ? r.x1 : r.x0, p[1] + tx * dy], side: dx > 0 ? 'right' : 'left' };
+  return { b: [p[0] + ty * dx, dy > 0 ? r.y1 : r.y0], side: dy > 0 ? 'bottom' : 'top' };
+}
+
+/**
+ * The focused model (F1 to F9, L1 to L5): the crop is G's box; dots and arcs are kept by whether their ends lie inside R,
+ * the crop inset by 12u (a dot there is drawn whole, r = 12u); an arc with one end inside becomes an edge arc toward its far
+ * stop, one with neither end inside is not drawn. The frame is the whole trip's, so the projection, and every point, is
+ * the one HEAD computed.
+ */
+function focusedMap(
+  stops: readonly RouteStop[],
+  frame: 'world' | 'us',
+  geo: PlaceMapGeometry,
+  points: readonly Pt[],
+  whole: RouteBox,
+  box: RouteBox,
+  group: readonly number[],
+): RouteMapModel {
+  const u = box.width / ROUTE_DRAWN_WIDTH;
+  const land = landIn(frame, geo, box, 0.4 * u);
+  const pad = 12 * u;
+  const r: Rect = { x0: box.x + pad, y0: box.y + pad, x1: box.x + box.width - pad, y1: box.y + box.height - pad };
+  // Inclusive, on unrounded points: a dot exactly on R's edge still lies wholly in the viewBox.
+  const inside = points.map(([x, y]) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1);
+  const allDots = routeDots(stops);
+  // The stop numbers drawn at each stop's point (a dot's `text`), so an edge mark carries every visit of its far point.
+  const numbersAt = new Map<number, string>();
+  for (const d of allDots) for (const n of d.numbers) numbersAt.set(n - 1, d.numbers.join(','));
+  const dash = `${num(6 * u)} ${num(5 * u)}`;
+
+  const arcs: string[] = [];
+  const chevrons: string[] = [];
+  const flights: RouteFlightMark[] = [];
+  // F8: one edge per (inside point, far point), in the order of its lowest arc index; a flight among them dashes it.
+  const edgeLegs = new Map<string, { inner: number; far: number; outward: boolean; flight: boolean }>();
+  for (let i = 0; i + 1 < points.length; i++) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    const flight = isFlightLeg(stops[i], stops[i + 1]);
+    if (inside[i] && inside[i + 1]) {
+      // F4: both ends inside: the TR1as / TR1at arc, unchanged.
+      const c = arcControl(p0, p1);
+      arcs.push(`M${pt(p0)}Q${pt(c)} ${pt(p1)}`);
+      if (flight) {
+        flights.push({ arc: arcs.length - 1, dash, plane: planeMark(p0, c, p1, u) });
+        continue;
+      }
+      const { tip, a, b } = chevronPoints(p0, c, p1, u);
+      chevrons.push(`M${pt(a)}L${pt(tip)}L${pt(b)}`);
+      continue;
+    }
+    if (!inside[i] && !inside[i + 1]) continue;
+    const inner = inside[i] ? i : i + 1;
+    const far = inside[i] ? i + 1 : i;
+    const key = `${points[inner][0]},${points[inner][1]}|${points[far][0]},${points[far][1]}`;
+    const hit = edgeLegs.get(key);
+    if (hit !== undefined) { hit.flight = hit.flight || flight; continue; }
+    edgeLegs.set(key, { inner, far, outward: inside[i], flight });
+  }
+
+  const labelW = LABEL_CHAR * 14 * u;
+  // The label's height is taken as a 1.2 line box, a little more than the font size, so the fit is never optimistic.
+  const labelHalfH = 0.6 * 14 * u;
+  const obstacles: Rect[] = [];
+  const edges: RouteEdgeMark[] = [];
+  for (const leg of edgeLegs.values()) {
+    const P = points[leg.inner];
+    const T = points[leg.far];
+    const { b: B, side } = edgeExit(P, T, r);
+    // The direction of TRAVEL: out of the crop toward B when the inside stop is the leg's origin, back toward P otherwise.
+    const len = Math.hypot(T[0] - P[0], T[1] - P[1]);
+    const s = leg.outward ? 1 : -1;
+    const v: Pt = [(s * (T[0] - P[0])) / len, (s * (T[1] - P[1])) / len];
+    const before: Pt = [B[0] - v[0], B[1] - v[1]];
+    const after: Pt = [B[0] + v[0], B[1] + v[1]];
+    let chevron: string | null = null;
+    let plane: RoutePlaneMark | null = null;
+    if (leg.flight) plane = planeMark(before, B, after, u);
+    else {
+      const { tip, a, b } = chevronPoints(before, B, after, u);
+      chevron = `M${pt(a)}L${pt(tip)}L${pt(b)}`;
+    }
+    const text = edgeLabel(stops[leg.far].short);
+    const w = labelW * [...text].length;
+    let anchor: 'start' | 'middle' | 'end';
+    let lx = B[0];
+    let ly = B[1];
+    if (side === 'right') { anchor = 'end'; lx -= 10 * u; }
+    else if (side === 'left') { anchor = 'start'; lx += 10 * u; }
+    else { anchor = 'middle'; ly += side === 'top' ? 16 * u : -16 * u; }
+    // F7: shift the estimated box inward until it lies wholly inside the viewBox.
+    const left = () => (anchor === 'start' ? lx : anchor === 'end' ? lx - w : lx - w / 2);
+    if (left() < box.x) lx += box.x - left();
+    if (left() + w > box.x + box.width) lx -= left() + w - (box.x + box.width);
+    if (ly - labelHalfH < box.y) ly = box.y + labelHalfH;
+    if (ly + labelHalfH > box.y + box.height) ly = box.y + box.height - labelHalfH;
+    obstacles.push({ x0: B[0] - 7 * u, y0: B[1] - 7 * u, x1: B[0] + 7 * u, y1: B[1] + 7 * u });
+    obstacles.push({ x0: left(), y0: ly - labelHalfH, x1: left() + w, y1: ly + labelHalfH });
+    edges.push({
+      d: `M${pt(P)}L${pt(B)}`,
+      dash: leg.flight ? dash : null,
+      stops: numbersAt.get(leg.far) ?? String(stops[leg.far].n),
+      side,
+      exit: { x: B[0], y: B[1] },
+      plane,
+      chevron,
+      label: { text, x: num(lx), y: num(ly), anchor },
+    });
+  }
+
+  const dots: RouteDotMark[] = [];
+  for (const d of allDots) {
+    if (!inside[d.numbers[0] - 1]) continue;
+    const [cx, cy] = points[d.numbers[0] - 1];
+    const text = d.numbers.join(',');
+    const many = d.numbers.length > 1;
+    dots.push({ cx: num(cx), cy: num(cy), r: num(12 * u), text, fontSize: num((many ? 10 : 14) * u), stops: many ? text : null });
+    obstacles.push({ x0: cx - 12 * u, y0: cy - 12 * u, x1: cx + 12 * u, y1: cy + 12 * u });
+  }
+
+  return {
+    frame,
+    viewBox: `${num(box.x)} ${num(box.y)} ${num(box.width)} ${num(box.height)}`,
+    box,
+    land,
+    arcs,
+    chevrons,
+    ...(flights.length > 0 ? { flights } : {}),
+    dots,
+    strokeWidth: num(2 * u),
+    landStrokeWidth: num(0.5 * u),
+    focus: {
+      group: group.map((i) => stops[i].n),
+      edges,
+      inset: insetOf(frame, geo, points, whole, box, allDots, obstacles),
+      labelSize: num(14 * u),
+      halo: num(3 * u),
+    },
+  };
+}
+
+/**
+ * L1 to L4: the locator inset, or null when no corner is free. Its svg draws the whole-trip view F at a coarse tolerance
+ * (half a CSS px at a 90 px inset), so the overview costs a few KB, not the whole outline set. It is 20 % of the main svg's
+ * width, with a 2 %-of-width margin; a candidate corner must clear every drawn dot and edge mark by a further 1 %.
+ */
+function insetOf(
+  frame: 'world' | 'us',
+  geo: PlaceMapGeometry,
+  points: readonly Pt[],
+  whole: RouteBox,
+  box: RouteBox,
+  allDots: ReturnType<typeof routeDots>,
+  obstacles: readonly Rect[],
+): RouteInsetMark | null {
+  const iw = 0.2 * box.width;
+  const ih = (iw * whole.height) / whole.width;
+  const m = 0.02 * box.width;
+  const c = 0.01 * box.width;
+  const left = box.x + m;
+  const right = box.x + box.width - m - iw;
+  const top = box.y + m;
+  const bottom = box.y + box.height - m - ih;
+  const candidates: [RouteInsetMark['corner'], number, number][] = [['bl', left, bottom], ['br', right, bottom], ['tl', left, top]];
+  let corner: RouteInsetMark['corner'] | null = null;
+  for (const [name, x, y] of candidates) {
+    const area: Rect = { x0: x - c, y0: y - c, x1: x + iw + c, y1: y + ih + c };
+    if (obstacles.every((o) => !overlaps(area, o))) { corner = name; break; }
+  }
+  if (corner === null) return null;
+  const land = landIn(frame, geo, whole, (0.5 * whole.width) / 90).map((l) => l.d).join('');
+  return {
+    corner,
+    viewBox: `${num(whole.x)} ${num(whole.y)} ${num(whole.width)} ${num(whole.height)}`,
+    land,
+    dots: allDots.map((d) => {
+      const [cx, cy] = points[d.numbers[0] - 1];
+      return { cx: num(cx), cy: num(cy) };
+    }),
+    r: num(whole.width / 60),
+    rect: { x: num(box.x), y: num(box.y), width: num(box.width), height: num(box.height) },
+    strokeWidth: num(whole.width / 90),
   };
 }
