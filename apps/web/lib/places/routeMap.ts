@@ -1,6 +1,6 @@
 // Travel (TR1as, plan/tasks/TR1as-trip-route-map/SPEC.md F1 to F5, D1 to D4, owner decision D3) — the geometry of a travel
 // item's Route map: which frame, which crop, which outline rings, and where the dots, arcs and direction marks go. Server
-// only, like `stateShape.ts`: it is the one module besides `PlacesMap` and `stateShape` that reads the bundled outlines
+// only: it is the one module besides `PlacesMap` that reads the bundled outlines
 // (PL1-UI7, PL2-UI7), and `TripRouteMap` receives the finished model, never the geometry. The projection is the runtime one
 // in `projection.ts` with each geometry module's own parameters, so a dot sits where the /travel map would put a pin.
 //

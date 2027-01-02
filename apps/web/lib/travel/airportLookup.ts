@@ -3,7 +3,7 @@
 // (OurAirports, large and medium airports with an IATA code; provenance in AIRPORT_SOURCES.md), and THIS FILE IS ITS ONLY
 // IMPORTER, so there is one place that decides what "an airport we know" means.
 //
-// SERVER ONLY, like `routeMap.ts` and `stateShape.ts`: no client component may import this or the table (acceptance #13
+// SERVER ONLY, like `routeMap.ts`: no client component may import this or the table (acceptance #13
 // and #14 grep for it). The page looks up the item's own airports and hands the Flights list and the Route
 // prepared labels and points, so the few hundred kilobytes of the table never reach a client bundle, and the HTML carries
 // the airports of this item only.

@@ -51,7 +51,7 @@ import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
 import { markLines, newMarkText, type NewPlaceLine, type NewPlaceMark } from '@/lib/travel/newPlaces';
 import { newPlaceChipStyle } from '@/lib/travel/newPlaceChip';
-import { stateShape } from '@/lib/places/stateShape';
+import { stateFlagSrc } from '@/lib/places/stateFlag';
 
 export interface ListMember {
   id: number;
@@ -196,11 +196,14 @@ function Row({ t, members, flipRank, marks = [] }: { t: TripSummary; members: Re
                       ))
                       : g.kind === 'states'
                         ? g.items.map((name, i) => {
-                          const shape = stateShape(g.codes?.[i] ?? '');
+                          const flag = stateFlagSrc(g.codes?.[i] ?? '');
                           return (
                             <span key={i}>
                               {i > 0 ? ', ' : null}
-                              <span className="whitespace-nowrap">{shape === null ? null : <svg data-state-shape="" aria-hidden="true" width={16} height={12} viewBox={shape.viewBox} className="mr-1 inline-block align-[-1px] text-slate-500"><path d={shape.d} fill="currentColor" /></svg>}{name}</span>{chips[gi]?.[i]}
+                              <span className="whitespace-nowrap">{flag === null ? null : (
+                                // eslint-disable-next-line @next/next/no-img-element -- a 12 px bundled flag; next/image adds nothing here
+                                <img data-state-flag="" src={flag} alt="" aria-hidden="true" loading="lazy" decoding="async" className="mr-1 inline-block h-3 w-auto align-[-1px] ring-1 ring-black/10" />
+                              )}{name}</span>{chips[gi]?.[i]}
                             </span>
                           );
                         })

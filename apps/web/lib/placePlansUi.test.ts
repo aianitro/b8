@@ -244,7 +244,7 @@ describe('place plans UI (PL2-UI1 to UI8)', () => {
     };
     for (const d of ['app', 'components', 'lib']) scan(join(WEB, d));
     // TR1al: the state icon builder reads the US outlines too, on the server only.
-    expect(files.filter((f) => /from '[^']*\/map(World|Us)'/.test(read(f)))).toEqual(['components/PlacesMap.tsx', 'lib/places/routeMap.ts', 'lib/places/stateShape.ts']);
+    expect(files.filter((f) => /from '[^']*\/map(World|Us)'/.test(read(f)))).toEqual(['components/PlacesMap.tsx', 'lib/places/routeMap.ts']);
     for (const f of [...COMPONENTS, 'lib/places/planPins.ts']) expect(read(f)).not.toMatch(/mapWorld|mapUs/);
   });
 
