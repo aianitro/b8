@@ -28,11 +28,16 @@
 // city, an air trip with no departure airport or one the airport table has no point for) gets one short sentence saying what
 // to set (`TripRouteHint`, `data-route-hint`), in the Route section's place and drawn even when no Route is. It is its own
 // component beside this one, so the Route section itself (and an untyped item's markup) is unchanged byte for byte (R14).
+//
+// ZOOM AND TOOLTIPS (owner 2027-01-01). The svg is wrapped in `TripRouteZoom`, a client component that finds it in the DOM
+// and zooms its viewBox; this file still draws the whole svg on the server and hands the wrapper only the per-dot tips
+// (`routeTips`: each stop's number, name, icon and date, the legend's own facts), never a coordinate.
 
 import Link from 'next/link';
 import { PLACE_MAP_LAND_FILL } from '@b8/contracts/places';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import type { RouteMapModel } from '@/lib/places/routeMap';
+import TripRouteZoom, { type RouteTipStop } from '@/components/TripRouteZoom';
 import { routeAriaLabel, routeShown, type RouteHint, type RouteStop } from '@/lib/travel/routeStops';
 
 /** The route's one colour (slate-700), for the dots, arcs and direction marks. */
@@ -43,6 +48,7 @@ export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop
   return (
     <section data-trip-route="" data-route-frame={map.frame} className="mb-6 min-w-0">
       <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-400">Route</h2>
+      <TripRouteZoom tips={routeTips(stops, map)}>
       <svg role="img" aria-label={routeAriaLabel(stops)} viewBox={map.viewBox} className="block h-auto w-full max-w-[480px] rounded-lg border border-gray-100 bg-white">
         <g fill={PLACE_MAP_LAND_FILL} stroke="#ffffff" strokeWidth={map.landStrokeWidth} strokeLinejoin="round">
           {/* Index keys: the RSC payload carries React keys, and the outline names are the server's business, not the page's. */}
@@ -71,6 +77,7 @@ export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop
           ))}
         </g>
       </svg>
+      </TripRouteZoom>
       <ol data-route-legend="" className="mt-3 space-y-1 text-sm text-gray-700">
         {stops.map((s) => (
           <li key={s.n} data-route-stop={s.n} className="flex min-w-0 items-start gap-2">
@@ -83,6 +90,22 @@ export default function TripRouteMap({ stops, map }: { stops: readonly RouteStop
       </ol>
     </section>
   );
+}
+
+/** One tooltip per dot, keyed by its drawn text ("3", or "1,5" for a point visited twice): the stops drawn there. */
+function routeTips(stops: readonly RouteStop[], map: RouteMapModel): Record<string, RouteTipStop[]> {
+  const byN = new Map(stops.map((s) => [s.n, s]));
+  const tips: Record<string, RouteTipStop[]> = {};
+  for (const d of map.dots) {
+    tips[d.text] = d.text.split(',').flatMap((t) => {
+      const s = byN.get(Number(t));
+      return s === undefined ? [] : [{
+        n: s.n, label: s.label, dateLabel: s.dateLabel,
+        flag: s.icon.type === 'flag' ? s.icon.flag : null, tree: s.icon.type === 'tree',
+      }];
+    });
+  }
+  return tips;
 }
 
 /** The fixed-width icon slot: the flag, the park's fir tree (the map pins' own path), or empty for a US state. */

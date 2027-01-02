@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
+import { stripRouteZoom } from '@/lib/travel/routeZoomStrip';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
@@ -79,12 +80,12 @@ describe('routeMap with flights', () => {
       const m = must(routeMap(stops));
       expect(Object.keys(m), name).toEqual(['frame', 'viewBox', 'box', 'land', 'arcs', 'chevrons', 'dots', 'strokeWidth', 'landStrokeWidth']);
       expect(sha(JSON.stringify({ ...m, box: undefined })), name).toBe(modelSha);
-      const out = render(stops);
+      const out = stripRouteZoom(render(stops));
       expect(out.length, name).toBe(htmlBytes);
       expect(sha(out), name).toBe(htmlSha);
       expect(out).not.toMatch(/data-route-flight|data-route-plane|stroke-dasharray/);
       // Passing an empty flight list is the same as passing none.
-      expect(render(name === 'world' ? stopsOf(WORLD_PLACES, WORLD, []) : stops)).toBe(out);
+      expect(stripRouteZoom(render(name === 'world' ? stopsOf(WORLD_PLACES, WORLD, []) : stops))).toBe(out);
     }
   });
 

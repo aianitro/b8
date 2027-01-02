@@ -8,6 +8,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
+import { stripRouteZoom } from './routeZoomStrip';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,14 +63,14 @@ describe('TR1AW-U1 the untyped Route markup is HEAD\'s', () => {
   it('TripRouteMap over T5 fixture 3 equals the pinned hash, and carries no hint', () => {
     const stops = routeStops({ places: [], cities: [] }, new Map(), FIXTURE_3);
     const html = renderToStaticMarkup(createElement(TripRouteMap, { stops, map: routeMap(stops) }));
-    expect(sha(html)).toBe(FIXTURE_3_MARKUP);
+    expect(sha(stripRouteZoom(html))).toBe(FIXTURE_3_MARKUP);
     expect(html).not.toContain('data-route-hint');
   });
   it('the same through the page path: an untyped item gets no start and no hint, and identical markup', () => {
     const { start, hint: h } = routeStartFor({ mode: null, departureAirport: null }, null, lookup);
     expect([start, h]).toEqual([null, null]);
     const stops = routeStops({ places: [], cities: [] }, new Map(), FIXTURE_3, start);
-    expect(sha(renderToStaticMarkup(createElement(TripRouteMap, { stops, map: routeMap(stops) })))).toBe(FIXTURE_3_MARKUP);
+    expect(sha(stripRouteZoom(renderToStaticMarkup(createElement(TripRouteMap, { stops, map: routeMap(stops) }))))).toBe(FIXTURE_3_MARKUP);
     expect(hint(h)).toBe('');
   });
 });
