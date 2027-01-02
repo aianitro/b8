@@ -32,7 +32,7 @@
 // FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R8; owner 2027-01-01 supersedes the row's
 // "New: 1 country, 2 states" line). A place that is someone's first visit carries the same "New" chip as on the item page,
 // right after its name: placed by `markLines` (the catalog line, else the first city or typed place holding it, which then
-// names the category, "New state"), worded by `newMarkText` ("New for Ann" when not new for everyone), coloured by
+// names the category, "New state"), worded by `newMarkText` as plain "New" (the colour says for whom; "New for Ann" is its title), coloured by
 // `newPlaceChipStyle`. The page computes the marks over the WHOLE household list, never the filtered rows drawn here, so a
 // year or person filter never changes a row's chips. A group with no chip renders exactly as before.
 //
@@ -162,8 +162,10 @@ function initialOf(name: string): string {
 }
 
 /** The first-time chip after a place's name: the item page's `NewPlaceTag` markup, drawn here on the server. */
-function NewChip({ identity, text, memberIds, colors }: { identity: string; text: string; memberIds: readonly number[]; colors: ReadonlyMap<number, PinColor> }) {
-  return <span data-new-place={identity} style={newPlaceChipStyle(memberIds, colors)}
+// Owner 2027-01-01: on the list the chip's colour says whose place it is, so it reads just "New" ("New state"); the
+// "New for <names>" words stay as its title and accessible name.
+function NewChip({ identity, text, label, memberIds, colors }: { identity: string; text: string; label: string; memberIds: readonly number[]; colors: ReadonlyMap<number, PinColor> }) {
+  return <span data-new-place={identity} style={newPlaceChipStyle(memberIds, colors)} title={label === text ? undefined : label} aria-label={label === text ? undefined : label}
     className="ml-1 min-w-0 break-words rounded-full px-1.5 text-[11px] font-medium leading-4 tracking-wide box-decoration-clone">{text}</span>;
 }
 
@@ -176,7 +178,7 @@ function Row({ t, members, flipRank, marks = [] }: { t: TripSummary; members: Re
   let at = 0;
   const chips = places.map((g) => g.items.map(() => {
     const p = placed[at++] ?? null;
-    return p === null ? null : <NewChip identity={`${p.mark.kind}:${p.mark.code}`} text={newMarkText(p.mark, t.memberIds, names, { category: p.category })} memberIds={p.mark.memberIds} colors={colors} />;
+    return p === null ? null : <NewChip identity={`${p.mark.kind}:${p.mark.code}`} text={newMarkText(p.mark, p.mark.memberIds, names, { category: p.category })} label={newMarkText(p.mark, t.memberIds, names, { category: p.category })} memberIds={p.mark.memberIds} colors={colors} />;
   }));
   const body = (
     <>

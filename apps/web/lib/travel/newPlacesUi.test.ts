@@ -134,13 +134,14 @@ describe('NP-W1: the list row chips (owner 2027-01-01, supersedes the summary li
     expect(marks(row)).toEqual(['country:NZ | New', 'territory:PF | New', 'state:WY | New']);
     expect(html).not.toContain('data-new-summary');
   });
-  it('names the member when the place is not new for everyone; the state of a city takes the chip on the States line', () => {
+  it('a place not new for everyone reads New, the member named in its title; the state of a city takes the chip on the States line', () => {
     const two = [
       SUMMARY(5, { memberIds: [1], tab: 'past', went: true, periodStart: '2080-01-01', start: '2080-01', end: '2080-01', places: [{ kind: 'state', code: 'VT' }] }),
       SUMMARY(6, { memberIds: [1, 2], places: [{ kind: 'country', code: 'NZ' }], cities: [{ name: 'Zqtown', parentKind: 'state', code: 'VT', source: 'unresolved', visitedOn: null, onList: true }] }),
     ];
     const row = rowOf(keep(list(two, firstTimePlaces(two))), 6);
-    expect(marks(row)).toEqual([`country:NZ | New`, `state:VT | New for ${NAMES.get(2)}`]);
+    expect(marks(row)).toEqual([`country:NZ | New`, `state:VT | New`]);
+    expect(row).toContain(`title="New for ${NAMES.get(2)}" aria-label="New for ${NAMES.get(2)}"`);
   });
   it('a row with nothing new has no summary and is byte-identical to the render with no marks at all', () => {
     const withMarks = keep(list(items, marked));

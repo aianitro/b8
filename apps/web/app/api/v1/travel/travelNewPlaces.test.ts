@@ -145,9 +145,9 @@ afterAll(async () => {
 
 const NP_P1 = (): [number, string[]][] => [
   [A, ['country:NZ | New']],
-  [B, ['country:NZ | New for ZQNP Bob', 'state:WY | New']],
+  [B, ['country:NZ | New', 'state:WY | New']],
   [C, []],
-  [D, ['country:IS | New for ZQNP Ann, ZQNP Bob', 'country:NZ | New for ZQNP Cy', 'state:VT | New state', 'territory:PF | New']],
+  [D, ['country:IS | New', 'country:NZ | New', 'state:VT | New state', 'territory:PF | New']],
   [E, ['territory:PF | New']],
 ];
 
