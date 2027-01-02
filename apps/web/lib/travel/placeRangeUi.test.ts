@@ -38,6 +38,7 @@ import {
 } from './inlineEdit';
 import { routeStops, type RouteAirport, type RouteFlight, type RoutePoint } from './routeStops';
 import { cityIdentity } from '@b8/contracts/travelCities';
+import { stripRegions } from '@/lib/travel/regionsStrip';
 
 const TODAY = '2030-06-15';
 const WEB = fileURLToPath(new URL('../../', import.meta.url));
@@ -118,7 +119,7 @@ const RANGED: TripDetail = {
   cities: [{ name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2026-03-15', visitedUntil: '2026-03-16', onList: true }],
 };
 
-const header = (trip: TripDetail) => renderToStaticMarkup(createElement(TripItemHeader, { trip, members: MEMBERS, today: TODAY }));
+const header = (trip: TripDetail) => stripRegions(renderToStaticMarkup(createElement(TripItemHeader, { trip, members: MEMBERS, today: TODAY })));
 const form = (trip: TripDetail | null) => renderToStaticMarkup(createElement(TripItemForm, { item: trip, members: MEMBERS, today: TODAY, onDone: () => {} }));
 const placesList = (html: string) => html.match(/<ul data-item-places=""[\s\S]*?<\/ul>/)?.[0] ?? '';
 const lines = (html: string) => [...placesList(html).matchAll(/<li [^>]*>([\s\S]*?)<\/li>/g)].map((m) => {

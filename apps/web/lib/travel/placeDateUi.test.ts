@@ -28,6 +28,7 @@ import { mapUs } from '@/lib/places/mapUs';
 import { layoutPlanPins } from '@/lib/places/planPins';
 import { outlineTips } from '@/lib/places/outlineTips';
 import { travelHollowPins, travelPinTips, travelVisits } from '@/lib/travel/travelMap';
+import { stripRegions } from '@/lib/travel/regionsStrip';
 import {
   blankStaleDates, createItemBody, editItemBody, formValueOf, itemPlaceLines, placeDateBounds, removeFormPlace, setCityDate,
   setPlaceDate, type TravelItemFormValue,
@@ -96,7 +97,7 @@ const DATED: TripDetail = {
   ],
 };
 
-const header = (trip: TripDetail) => renderToStaticMarkup(createElement(TripItemHeader, { trip, members: MEMBERS, today: TODAY }));
+const header = (trip: TripDetail) => stripRegions(renderToStaticMarkup(createElement(TripItemHeader, { trip, members: MEMBERS, today: TODAY })));
 const form = (trip: TripDetail | null) => renderToStaticMarkup(createElement(TripItemForm, { item: trip, members: MEMBERS, today: TODAY, onDone: () => {} }));
 /** The `<ul data-item-places>` of a rendered header. */
 const placesList = (html: string) => html.match(/<ul data-item-places=""[\s\S]*?<\/ul>/)?.[0] ?? '';

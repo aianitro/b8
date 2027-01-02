@@ -27,6 +27,7 @@ import { placesLine } from '@/components/TripItemsList';
 import { countryFlag, placeFlag } from './flag';
 import { countsText, mapLabel } from './pins';
 import { mergePlaceResults, searchCatalog } from './placeSearch';
+import { stripRegions } from '@/lib/travel/regionsStrip';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -143,7 +144,7 @@ describe('PL6-U7: an item page lists Antarctica among the territories', () => {
       cities: [], memberIds: [], estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
       lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
     };
-    const html = renderToStaticMarkup(createElement(TripItemHeader, { trip, members: [], today: '2050-01-01' }));
+    const html = stripRegions(renderToStaticMarkup(createElement(TripItemHeader, { trip, members: [], today: '2050-01-01' })));
     const text = html.replace(/<[^>]+>/g, '|');
     const order = ['Chile', 'Yosemite', 'Antarctica', 'Falkland'].map((n) => text.indexOf(n));
     expect(order.every((i) => i >= 0)).toBe(true);

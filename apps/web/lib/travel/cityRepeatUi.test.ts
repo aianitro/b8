@@ -37,6 +37,7 @@ import {
   withCityOnList,
 } from './inlineEdit';
 import { markLines, newPlacesForDraft, type NewPlaceItem } from './newPlaces';
+import { stripRegions } from '@/lib/travel/regionsStrip';
 
 const WEB = fileURLToPath(new URL('../../', import.meta.url));
 const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
@@ -63,7 +64,7 @@ const placesList = (html: string) => html.match(/<ul data-item-places=""[\s\S]*?
 function renderUnique() {
   const stops = routeStops(UNIQUE, POINTS);
   const numbers = routePlaceNumbers(stops, routeShown(stops), false);
-  const header = renderToStaticMarkup(createElement(TripItemHeader, { trip: UNIQUE, members: MEMBERS, today: TODAY, stopNumbers: numbers }));
+  const header = stripRegions(renderToStaticMarkup(createElement(TripItemHeader, { trip: UNIQUE, members: MEMBERS, today: TODAY, stopNumbers: numbers })));
   const route = renderToStaticMarkup(createElement(TripRouteMap, { stops, map: routeMap(stops) }));
   return { header, places: placesList(header), route, numbers, stops: stops.map((s) => `${s.n}:${s.label}:${s.dateLabel ?? ''}`) };
 }
@@ -85,7 +86,7 @@ const PARIS_A: TripCity = { ...ZQPARIS };
 const PARIS_B: TripCity = { ...ZQPARIS, visitedOn: '2026-03-22', visitedUntil: null };
 const LOOP: TripDetail = { ...UNIQUE, id: 82, places: [{ kind: 'country', code: 'FR', visitedOn: '2026-03-12' }], cities: [ZQLYON, PARIS_A, PARIS_B] };
 const header = (trip: TripDetail, stopNumbers?: Record<string, number>) =>
-  renderToStaticMarkup(createElement(TripItemHeader, { trip, members: MEMBERS, today: TODAY, ...(stopNumbers ? { stopNumbers } : {}) }));
+  stripRegions(renderToStaticMarkup(createElement(TripItemHeader, { trip, members: MEMBERS, today: TODAY, ...(stopNumbers ? { stopNumbers } : {}) })));
 const lineTexts = (html: string) => [...placesList(html).matchAll(/<li [^>]*>([\s\S]*?)<\/li>/g)].map((m) => textOf(m[1]));
 const lineTags = (html: string) => [...placesList(html).matchAll(/<li [^>]*>/g)].map((m) => m[0]);
 

@@ -91,6 +91,8 @@ import TripDatesEdit from './TripDatesEdit';
 import TripPlacesEdit, { type PlaceEntry } from './TripPlacesEdit';
 import TripMembersEdit from './TripMembersEdit';
 import TripModeFields from './TripModeFields';
+import TripDetectedRegions from './TripDetectedRegions';
+import { detectedRegions } from '@/lib/travel/detectedRegions';
 import { FieldError, FieldTick } from './TripFieldStatus';
 import { CoverAddButton, CoverFileInput, CoverHero, CoverMenuItems, CoverRemoveConfirm, type CoverDragHandlers } from './TripCoverControls';
 
@@ -412,6 +414,7 @@ export default function TripItemHeader({ trip, members, today, history = null, h
       {coverBusy && photo && !moving ? <p data-cover-busy="" aria-live="polite" className="mt-2 text-sm text-gray-500">Saving photo…</p> : null}
       {coverError ? <p data-cover-error="" role="alert" className="mt-2 text-sm text-red-500">{coverError}</p> : null}
       {trip.needsConfirm ? <TripItemAnswer id={trip.id} afterRemove="list" /> : null}
+      <TripDetectedRegions {...detectedRegions(shown)} />
       <section data-item-where="" aria-label="Places and who went" className="mt-4 grid min-w-0 gap-3 rounded-xl border border-gray-200 p-4 sm:grid-cols-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
