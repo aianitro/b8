@@ -76,7 +76,8 @@ const NO_DATES: TripDetail = {
 // TR1aw re-pin (plan/tasks/TR1aw-trip-mode/EVIDENCE.md): the head now holds the Trip type control (R11); with that control
 // cut out the markup equals the value pinned before (measured and recorded there).
 // Trip type icon switch re-pin (owner 2027-01-01): only the Trip type radiogroup changed; cut out, the bytes equal the TR1aw values.
-const T6_SHA = '91f4cef04c4f969f9841cbb378b5356a198506565497ed1a9c323c3315bbedad';
+// Trip type moved under Who went (owner 2027-01-01): a pure move of the mode block (plus mt-2 to mt-3), re-pinned.
+const T6_SHA = '76bbd747533bb70c43ccdeddfda2c2c41c55a32b931b283e4094a82d1d6429fe';
 
 /** The same item with dates: a later-sorting place on an earlier day, an undated place between dated ones, ties, a city first. */
 const DATED: TripDetail = {

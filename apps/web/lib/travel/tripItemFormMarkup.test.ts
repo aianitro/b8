@@ -113,9 +113,10 @@ const CASES = {
 // TR1aw re-pin (plan/tasks/TR1aw-trip-mode/EVIDENCE.md): the two Add cases now hold the Trip type control (R12); with it cut
 // out they equal the HEAD 108f020 values (measured and recorded there). The Edit cases draw no control and are unchanged.
 // Trip type icon switch re-pin (owner 2027-01-01): only the Trip type radiogroup changed; cut out, the bytes equal the TR1aw values.
+// Trip type moved below Who went (owner 2027-01-01): a pure move of the Trip type block; Edit cases unchanged.
 const HASHES: Record<keyof typeof CASES, string> = {
-  addBlank: 'e9b35194f3615cc811112c98c96e627d200b4803bc673506cafd88345a440ca2',
-  addWithPlaces: 'c12e4f2122417938f8989c910b2be9a78236df2ffb255569e53776ebf993588a',
+  addBlank: 'fa9ecd72bf6e3d4b0ba253e42eb6befbdf80a8804c76813c60fb335b32eae03d',
+  addWithPlaces: '550b8669700e83e5b26b14492f57198b49b34734bbaed06987229cd00535d6d8',
   editDated: '594a669e0bfecf9d98e91b69c964eb51b3205698213e1a240e4a5c0654928d7d',
   editPending: 'a7e4f0eb5cf9c57c592957fbc88b7358e6b5a4c7173eb187ca69f9f4705c2017',
   editUndated: '2b630e679016ec8d09f0b1904a1ab6f4ffc845986ce70df14de018071b8a7d18',

@@ -233,16 +233,6 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
 
       <TripPeriodFields v={v} spans={spans} busy={busy} noDate={noDate} onPeriod={setPeriod} onSpans={setSpans} />
 
-      {item === null ? (
-        <div className="min-w-0">
-          <span className={LABEL}>Trip type</span>
-          <div className="mt-1">
-            <TripModeFields name="trip-mode-new" mode={v.mode ?? null} airport={v.departureAirport ?? null} offered={airports ?? null} disabled={busy}
-              onMode={chooseMode} onAirport={(code) => set({ departureAirport: code })} />
-          </div>
-        </div>
-      ) : null}
-
       <fieldset className="min-w-0">
         <legend className={LABEL}>Places</legend>
         {v.places.length > 0 ? (
@@ -315,6 +305,16 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
         )}
         {(v.places.length > 0 || v.cities.length > 0) && v.memberIds.length === 0 ? <p data-no-member-note="" className="mt-1 text-xs text-gray-500">{NO_MEMBER_NOTE}</p> : null}
       </fieldset>
+
+      {item === null ? (
+        <div className="min-w-0">
+          <span className={LABEL}>Trip type</span>
+          <div className="mt-1">
+            <TripModeFields name="trip-mode-new" mode={v.mode ?? null} airport={v.departureAirport ?? null} offered={airports ?? null} disabled={busy}
+              onMode={chooseMode} onAirport={(code) => set({ departureAirport: code })} />
+          </div>
+        </div>
+      ) : null}
 
       {went ? (
         <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-0">

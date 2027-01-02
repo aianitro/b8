@@ -96,9 +96,10 @@ const DATED: TripDetail = {
 // Full hashes changed; with that control cut out the markup equals the HEAD 03adb59 values (measured and recorded there).
 // Trip type icon switch re-pin (owner 2027-01-01): only the Trip type radiogroup changed; cut out, the bytes equal the TR1aw values.
 const T6 = {
-  noDatesFull: 'efe18d92fdc6409fcbe76b5535c98ca686704b51234b53b6d54e10e037250001',
+  // Trip type moved under Who went (owner 2027-01-01): a pure move of the mode block (plus mt-2 to mt-3), re-pinned.
+  noDatesFull: '3967fa4d40bca82f2afe0dc27fa65c509125f054cea7aaa460a53e1151768bba',
   noDatesPlaces: '4c192bc2c4fd558d737b957ee8c74dae95afe5524f2a2f50c7da98ace09bd1ff',
-  datedFull: 'b3d45ee7cbc0d244c114507c3f0d87b00de65fdbe2ef686ebd287dd05c70fbb9',
+  datedFull: '36cd2afd211703c61e268742baf857e8777998b607a43d0881d7ebaf2d5f7d36',
   datedPlaces: '49c7536ac2b9fc11a7e737d5a027041f5e3c85752b78bcb7c00c4ad141076ae1',
 };
 

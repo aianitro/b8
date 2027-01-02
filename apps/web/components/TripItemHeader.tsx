@@ -348,12 +348,6 @@ export default function TripItemHeader({ trip, members, today, history = null, h
       <TripNoteEdit note={shown.note} onSave={saveNote} onEdit={() => clear('note')} />
       <FieldTick state={fields.note} />
       <FieldError field="note" state={fields.note} />
-      <div data-item-mode="" className="mt-2 flex min-w-0 items-center gap-2">
-        <TripModeFields name="trip-mode" mode={shown.mode} airport={shown.departureAirport} offered={homeAirports}
-          onMode={saveMode} onAirport={saveAirport} />
-        <FieldTick state={fields.mode} />
-      </div>
-      <FieldError field="mode" state={fields.mode} />
     </>
   );
   const actions = (
@@ -449,6 +443,12 @@ export default function TripItemHeader({ trip, members, today, history = null, h
           <TripMembersEdit members={members} memberIds={shown.memberIds}
             onToggle={(id) => { void save('members', (b) => memberToggle(b, id, household), (t) => ({ ...t, memberIds: t.memberIds.includes(id) ? t.memberIds.filter((m) => m !== id) : [...t.memberIds, id] })); }} />
           <FieldError field="members" state={fields.members} />
+          <div data-item-mode="" className="mt-3 flex min-w-0 items-center gap-2">
+            <TripModeFields name="trip-mode" mode={shown.mode} airport={shown.departureAirport} offered={homeAirports}
+              onMode={saveMode} onAirport={saveAirport} />
+            <FieldTick state={fields.mode} />
+          </div>
+          <FieldError field="mode" state={fields.mode} />
         </div>
         {hasPlaces && shown.memberIds.length === 0 ? <p data-no-member-note="" className="text-xs text-gray-500 sm:col-span-2">{NO_MEMBER_NOTE}</p> : null}
       </section>
