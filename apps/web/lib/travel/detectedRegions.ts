@@ -8,9 +8,15 @@
 // state of each city and typed place, and the one state of a single-state national park (PL7's `parkOnlyState` rule; a park
 // across several states marks none). A code outside the catalog is skipped. Hidden cities (TR1am) still count: they were
 // visited. Each list is sorted by name.
+//
+// THE US CHIP (owner 2027-01-02). A trip inside the US shows its states, not a "United States" chip beside them: the page drops
+// the US unless `usFirstVisit` finds the item is someone's first US visit. That reuses the TR1ae rule (earlier Past items
+// the member went on) with one change: an item that touches the US here, through a state, a US city or a single-state park,
+// holds the US for the rule too. An item with the US and no state keeps the chip, since it would show nothing else.
 
 import { isPlaceInCatalog, placeLookup } from '@b8/contracts/places';
 import { travelPlaceLabel } from '@b8/contracts/travel';
+import { newPlacesForDraft, type NewPlaceDraft, type NewPlaceItem } from './newPlaces';
 
 export interface DetectedRegion { code: string; name: string }
 
@@ -37,6 +43,26 @@ export function detectedRegions(item: {
   if (stateList.length > 0 && !countries.has('US')) countries.set('US', 'country');
   const countryList = named([...countries].filter(([code, kind]) => isPlaceInCatalog(kind, code)).map(([code, kind]) => ({ kind, code })));
   return { countries: countryList, states: stateList };
+}
+
+/** The item with the United States added as a held country when it touches the US through a state. */
+function withUs<T extends { places: readonly { kind: string; code: string; name?: string }[]; cities?: readonly { parentKind: string; code: string }[] }>(item: T): T {
+  const touches = detectedRegions(item).countries.some((c) => c.code === 'US');
+  if (!touches || item.places.some((p) => p.kind === 'country' && p.code === 'US' && p.name === undefined)) return item;
+  return { ...item, places: [...item.places, { kind: 'country', code: 'US' }] };
+}
+
+/** The members (ascending) for whom the draft is their first US visit, or `[]`; a `null` history is unknown, so `[]`. */
+export function usFirstVisit(history: readonly NewPlaceItem[] | null, draft: NewPlaceDraft): number[] {
+  if (history === null) return [];
+  const mark = newPlacesForDraft(history.map(withUs), withUs(draft)).find((m) => m.kind === 'country' && m.code === 'US');
+  return mark === undefined ? [] : mark.memberIds;
+}
+
+/** The regions the strip shows: the US chip goes when states are shown, unless it is someone's first US visit. */
+export function stripRegions(regions: { countries: DetectedRegion[]; states: DetectedRegion[] }, usIsNew: boolean): { countries: DetectedRegion[]; states: DetectedRegion[] } {
+  if (usIsNew || regions.states.length === 0) return regions;
+  return { countries: regions.countries.filter((c) => c.code !== 'US'), states: regions.states };
 }
 
 function named(keys: { kind: string; code: string }[]): DetectedRegion[] {

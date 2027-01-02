@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { detectedRegions } from './detectedRegions';
+import { detectedRegions, stripRegions, usFirstVisit } from './detectedRegions';
+import type { NewPlaceDraft, NewPlaceItem } from './newPlaces';
 
 describe('detectedRegions', () => {
   it('derives states from cities, typed places and single-state parks, and adds the US', () => {
@@ -19,5 +20,28 @@ describe('detectedRegions', () => {
   it('skips codes outside the catalog and keeps territories as countries', () => {
     const r = detectedRegions({ places: [{ kind: 'country', code: 'ZZ' }, { kind: 'territory', code: 'PF' }, { kind: 'state', code: 'QQ' }] });
     expect(r).toEqual({ countries: [{ code: 'PF', name: expect.any(String) }], states: [] });
+  });
+
+  const past = (id: number, start: string, memberIds: number[], state: string): NewPlaceItem => ({
+    id, periodStart: start, tab: 'past', memberIds, places: [{ kind: 'state', code: state }], cities: [],
+  });
+  const draft = (memberIds: number[], cities: NewPlaceDraft['cities'], places: NewPlaceDraft['places'] = []): NewPlaceDraft => ({
+    id: 9, dated: true, precision: 'day', start: '2026-05-01', end: '', memberIds, places, cities,
+  });
+
+  it('finds a first US visit through a state or a US city, per member', () => {
+    const history = [past(1, '2025-03-01', [1], 'NV')];
+    expect(usFirstVisit(history, draft([1, 2], [{ parentKind: 'state', code: 'CA' }]))).toEqual([2]);
+    expect(usFirstVisit(history, draft([1], [{ parentKind: 'state', code: 'CA' }]))).toEqual([]);
+    expect(usFirstVisit(history, draft([1], [], [{ kind: 'country', code: 'JP' }]))).toEqual([]);
+    expect(usFirstVisit(null, draft([2], [{ parentKind: 'state', code: 'CA' }]))).toEqual([]);
+  });
+
+  it('drops the US chip beside states unless the US is new; keeps it when no state is shown', () => {
+    const r = detectedRegions({ places: [{ kind: 'country', code: 'MX' }], cities: [{ parentKind: 'state', code: 'CA' }] });
+    expect(stripRegions(r, false).countries.map((c) => c.code)).toEqual(['MX']);
+    expect(stripRegions(r, true).countries.map((c) => c.code)).toEqual(['MX', 'US']);
+    const only = detectedRegions({ places: [{ kind: 'country', code: 'US' }] });
+    expect(stripRegions(only, false).countries.map((c) => c.code)).toEqual(['US']);
   });
 });
