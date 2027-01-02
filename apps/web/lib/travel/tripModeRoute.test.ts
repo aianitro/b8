@@ -40,6 +40,9 @@ const AIRPORTS: Record<string, RouteAirport> = {
 const lookup = (code: string): RouteAirport | null => AIRPORTS[code] ?? null;
 const fl = (id: number, date: string, origin: string, destination: string): RouteFlight => ({ id, date, origin: lookup(origin), destination: lookup(destination) });
 const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+// `box` holds the crop's unrounded floats, which differ between platforms (the TRF-M1 precedent), so it is left out of the
+// pinned hash; every other field of the model is rounded and compared byte for byte.
+const noBox = (m: ReturnType<typeof routeMap>) => (m === null ? null : { ...m, box: undefined });
 
 /** The six T5 baseline fixtures (SPEC TR1AW-R1), as `[trip, points, flights]`. */
 const BASELINE = [
@@ -60,13 +63,13 @@ const BASELINE = [
   { ...item([], [{ name: 'Zqlyon', parentKind: 'country', code: 'FR', visitedOn: '2087-06-01', point: { lat: 45.76, lon: 4.84 } }]), flights: [] as RouteFlight[] },
 ];
 
-/** Measured on HEAD b4a5b163af598c482a0d8445c1ec481225976c3f before any edit (EVIDENCE.md, T5). */
+/** Measured on HEAD b4a5b163af598c482a0d8445c1ec481225976c3f before any edit (EVIDENCE.md, T5), re-pinned without `box` (A4). */
 const BASELINE_SHA: string[] = [
-  'f6fc7d723d003382c42c51fb78c34563283c23575fcfbc11ef4682e720e24ad9',
-  'a82f14ab06d69c77b69c1bcd9a56a0153439bfbf1ab3a9ff00ee4ea1ce1bec01',
-  'f0ce1653dfacfb5444872023a24ec98694db5a96a7c3ecb4ca6bba91b93d084f',
-  '818236e6f266b539dc0a5d136ada2ca753beba3d74737798291e0d3777b39755',
-  'defb822dff8eb81b66b23b64b666c45c87ea7d4d799a00f4ac0f24a0c27b84ba',
+  '39a900da9485fa9584701603b7e8a2d2ff97c2409e2c619e2f6a986e1e17a90f',
+  '8f8a5db1d250f1069726bca3f7a5ddf42428fd9ae72f3afe1833a49e17d015ac',
+  'ffd1a0e008f5107c069fb08b72581000e761221080edfca55e157d4aaadb1e47',
+  '38c11b4618936a3409262fd50cc7bed5b22d4ce6376977e3498c8e02a14e6d9c',
+  'fe1ae44e0a2d7bfc4c15b9c8a1ffa78de2449d1d6dd377a836e1d2ad20ad628d',
   'f878f4803e8c932ff0d8547bed587b35659a0161a53a7f32aee428bce21fe847',
 ];
 
@@ -74,12 +77,12 @@ describe('TR1AW-R1 untyped Route baseline', () => {
   BASELINE.forEach((f, i) => {
     it(`TR1AW-R1 fixture ${i + 1}: start absent gives the pinned bytes`, () => {
       const stops = routeStops(f.trip, f.points, f.flights);
-      const h = sha({ stops, model: routeMap(stops) });
+      const h = sha({ stops, model: noBox(routeMap(stops)) });
       expect(h).toBe(BASELINE_SHA[i]);
     });
     it(`TR1AW-R1 fixture ${i + 1}: start null gives the same pinned bytes`, () => {
       const stops = routeStops(f.trip, f.points, f.flights, null);
-      expect(sha({ stops, model: routeMap(stops) })).toBe(BASELINE_SHA[i]);
+      expect(sha({ stops, model: noBox(routeMap(stops)) })).toBe(BASELINE_SHA[i]);
     });
   });
 });

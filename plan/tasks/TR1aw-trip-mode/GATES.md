@@ -57,3 +57,6 @@ G1.sha256 all OK. tsc apps/web exit 0. lint exit 0 (5 warnings, untouched files)
 
 ## G4 — PASS
 2027-01-01. Awaiting the owner's go-ahead to commit and push (deploy carries migration `1796100000000_trip_mode_home`).
+
+## Post-push — A4 (orchestrator, 2027-01-01 [TOOL])
+Pushed `99ab621` on the owner's go-ahead; CI failed on TR1AW-R1 fixture 1 only: the model's `box` carries unrounded crop floats that differ between macOS and Linux (PL6 A4 / TRF-M1 precedent). Fix: TR1AW-R1 hashes `{ stops, model }` with `box` left out. Soundness: on macOS the box-inclusive hashes still equalled the T5 literals measured at `b4a5b16` (12 pass) immediately before the change, so the box-free hashes of this tree are HEAD's. Five literals re-pinned (fixture 6 has no model, unchanged); file 110 pass.
