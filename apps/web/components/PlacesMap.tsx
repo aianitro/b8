@@ -107,7 +107,7 @@ import {
 import { CITY_ZOOMS } from '@/lib/places/zoomRules';
 import { PIN_PX, PIN_STEP_PX, OPEN_PARK_FILL, farParksVisited, openParkTipKey, openParkTips, openParks, rowPosition } from '@/lib/places/pins';
 import { drawsHollowPin, layoutPlanPins } from '@/lib/places/planPins';
-import { FILL_RAMP, LEGEND_PREFIX, mapFill } from '@/lib/places/fill';
+import { FILL_RAMP, LEGEND_PREFIX, PLAN_STRIPE_HEX, mapFill, plannedRegions, type PlannedPlace } from '@/lib/places/fill';
 import PlacesMapZoom from '@/components/PlacesMapZoom';
 import type { TravelMapFact } from '@b8/contracts/travel';
 import { pinnedVisits, travelHollowPins, travelPinTips } from '@/lib/travel/travelMap';
@@ -196,14 +196,21 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
   const fill = mapFill(view, members, visits, who);
   const rows = layoutPlanPins(geo, pinnedVisits(fill.pinned, facts, geo.outlines), travelHollowPins(facts, who, geo.outlines));
   const cityRows = layoutCityPins(geo, cityFacts, who);
-  const planned = drawsHollowPin(rows);
   const byId = new Map(members.map((m) => [m.id, m]));
+  // Owner 2027-01-01: a country / territory / US state someone plans and nobody shown has visited is striped.
+  const plannedFacts: PlannedPlace[] = [];
+  for (const f of facts) if (f.status === 'planned') plannedFacts.push({ memberId: f.memberId, kind: f.kind, code: f.code });
+  const striped = plannedRegions(plannedFacts, [...byId.keys()], view, who, fill.regions);
+  const hollowPins = drawsHollowPin(rows);
+  const planned = hollowPins || striped.size > 0;
   // A park nobody shown has been to or planned: a muted grey tree, drawn under the coloured pins (owner 2026-12-29).
   // Its tip names the park and offers "Plan a trip" (owner 2026-12-30).
   const open = openParks(geo, rows, new Set(byId.keys()));
   const far = view === 'us' ? farParksVisited(fill.shown) : [];
   const focused = who === null ? undefined : byId.get(who);
   const focusHex = (PIN_PALETTE.find((c) => c.key === focused?.pinColor) ?? PIN_PALETTE[0]).hex;
+  const stripeHex = who === null ? PLAN_STRIPE_HEX : focusHex;
+  const hatchId = `plan-hatch-${view}`;
   const tiers = citiesByLevel(citiesClearOfPins((view === 'us' ? mapUsCities : mapWorldCities).cities,
     drawnRows([...rows, ...cityRows], new Set(byId.keys())), CITY_ZOOMS, PIN_PX, PIN_STEP_PX));
   return (
@@ -213,13 +220,22 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
         className="relative overflow-hidden rounded-xl border border-gray-200">
         <div data-zoom-layer="" className="relative origin-top-left">
         <svg viewBox={geo.viewBox} aria-hidden="true" className="block h-auto w-full [&_path]:[stroke-width:calc(0.5px/var(--map-z,1))]">
+          {striped.size > 0 ? (
+            <defs>
+              <pattern id={hatchId} data-plan-hatch="" patternUnits="userSpaceOnUse" width={4} height={4} patternTransform="rotate(45)">
+                <rect width={4} height={4} fill={PLACE_MAP_LAND_FILL} />
+                <rect width={1.6} height={4} fill={stripeHex} />
+              </pattern>
+            </defs>
+          ) : null}
           {geo.otherLand ? <path d={geo.otherLand} fill={PLACE_MAP_LAND_FILL} stroke={PLACE_MAP_PAGE_BACKGROUND} strokeWidth={0.5} /> : null}
           {Object.entries(geo.outlines).map(([code, path]) => {
             const region = fill.regions.get(code);
             const ramp = region && region.step !== 'member' ? FILL_RAMP[region.step - 1] : undefined;
+            const hatched = striped.has(code);
             return (
-              <path key={code} data-outline={code} d={path}
-                fill={ramp ? undefined : region ? focusHex : PLACE_MAP_LAND_FILL}
+              <path key={code} data-outline={code} d={path} data-planned={hatched ? '' : undefined}
+                fill={ramp ? undefined : region ? focusHex : hatched ? `url(#${hatchId})` : PLACE_MAP_LAND_FILL}
                 stroke={PLACE_MAP_PAGE_BACKGROUND} strokeWidth={0.5}
                 data-visited={region ? region.visited : 0} data-fill-step={region ? region.step : 0}
                 className={ramp?.fillClass} />
@@ -312,7 +328,11 @@ export default function PlacesMap({ view, members, visits, who = null, facts = [
             ) : null}
             {planned ? (
               <p data-plan-legend="" className="inline-flex items-center gap-1 text-xs text-gray-500">
-                <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full border-2 border-gray-500" />
+                {hollowPins ? <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full border-2 border-gray-500" /> : null}
+                {striped.size > 0 ? (
+                  <span data-plan-swatch="" aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-sm"
+                    style={{ backgroundImage: `repeating-linear-gradient(45deg, ${stripeHex} 0 1.5px, ${PLACE_MAP_LAND_FILL} 1.5px 3.5px)` }} />
+                ) : null}
                 Planned
               </p>
             ) : null}

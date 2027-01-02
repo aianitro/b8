@@ -207,3 +207,34 @@ export function mapFill(
     label: focusMapLabel(view, members, who),
   };
 }
+
+/** A planned fact as the fill reads it: a member planning a place (the travel map's `planned` facts). */
+export interface PlannedPlace {
+  memberId: number;
+  kind: PlaceKind;
+  code: string;
+}
+
+/**
+ * The outlines drawn striped as planned (owner 2027-01-01): a country or territory (World) or a US state (US) some member
+ * has a planned fact for, only `who`'s when focused, and only where `filled` has no entry, because a visited fill always
+ * wins. A pinless planned fact (a city's parent) stripes its region too, as a pinless visited fact shades it. A member not
+ * in `memberIds` and a code outside the catalog stripe nothing, the same guards as `regionFills`.
+ */
+export function plannedRegions(
+  planned: readonly PlannedPlace[], memberIds: readonly number[], view: PlaceMapView, who: number | null,
+  filled: ReadonlyMap<string, RegionFill>,
+): Set<string> {
+  const members = new Set(memberIds);
+  const kinds = FILL_KINDS[view];
+  const out = new Set<string>();
+  for (const p of planned) {
+    if (!kinds.includes(p.kind) || !members.has(p.memberId) || !isPlaceInCatalog(p.kind, p.code)) continue;
+    if (who !== null && p.memberId !== who) continue;
+    if (!filled.has(p.code)) out.add(p.code);
+  }
+  return out;
+}
+
+/** The stripe colour of a planned outline in Everyone view: Tailwind v4 slate-400, the ramp's lightest step. */
+export const PLAN_STRIPE_HEX = '#90a1b9';
