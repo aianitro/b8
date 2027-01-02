@@ -94,10 +94,11 @@ const DATED: TripDetail = {
  */
 // TR1aw re-pin (plan/tasks/TR1aw-trip-mode/EVIDENCE.md): the whole header now holds the Trip type control (R11), so the two
 // Full hashes changed; with that control cut out the markup equals the HEAD 03adb59 values (measured and recorded there).
+// Trip type icon switch re-pin (owner 2027-01-01): only the Trip type radiogroup changed; cut out, the bytes equal the TR1aw values.
 const T6 = {
-  noDatesFull: 'e7f69d80a3b84f65657af3bacc3beba768eced68dac650089ef4a8b5f4904282',
+  noDatesFull: 'efe18d92fdc6409fcbe76b5535c98ca686704b51234b53b6d54e10e037250001',
   noDatesPlaces: '4c192bc2c4fd558d737b957ee8c74dae95afe5524f2a2f50c7da98ace09bd1ff',
-  datedFull: '940c92f02c5c746b3ebd639f7a7e4e61cf884741a90f00f9bd7bbc5d361034db',
+  datedFull: 'b3d45ee7cbc0d244c114507c3f0d87b00de65fdbe2ef686ebd287dd05c70fbb9',
   datedPlaces: '49c7536ac2b9fc11a7e737d5a027041f5e3c85752b78bcb7c00c4ad141076ae1',
 };
 

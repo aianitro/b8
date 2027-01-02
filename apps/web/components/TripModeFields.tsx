@@ -6,8 +6,9 @@
 // `createItemBody`), so this file builds no body and makes no request.
 //
 // THE TYPE. A radio group named "Trip type" (`data-trip-mode`) with None, Air and Car (`data-trip-mode-option`), drawn as the
-// app's toggle (active gray-900, inactive gray-100). The radios are real inputs (visually hidden, the label is the target),
-// so arrow keys and a screen reader work as for any radio group.
+// compact rounded icon switch of the map's World | US control (owner 2027-01-01): a slashed circle, a plane, a car; the word
+// is an sr-only span and the label's title. The radios are real inputs (visually hidden, the label is the target), so arrow
+// keys and a screen reader work as for any radio group.
 //
 // THE AIRPORT, only while the type is Air. Its options are the household's fare-watch home airports in their stored order,
 // plus the item's stored code when it is not among them (`airportOptions`, DQ4). With neither, no select is drawn and one line
@@ -16,13 +17,16 @@
 //
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom) and `min-h-11` on a phone.
 
+import type { ReactNode } from 'react';
+import { Ban, Car, Plane } from 'lucide-react';
 import type { TripMode } from '@b8/contracts/trips';
 import { airportOptions } from '@/lib/travel/travelPage';
 
-const OPTIONS: { value: 'none' | TripMode; label: string }[] = [
-  { value: 'none', label: 'None' },
-  { value: 'air', label: 'Air' },
-  { value: 'car', label: 'Car' },
+const ICON = 'h-4 w-4';
+const OPTIONS: { value: 'none' | TripMode; label: string; icon: ReactNode }[] = [
+  { value: 'none', label: 'None', icon: <Ban className={ICON} strokeWidth={1.75} aria-hidden /> },
+  { value: 'air', label: 'Air', icon: <Plane className={ICON} strokeWidth={1.75} aria-hidden /> },
+  { value: 'car', label: 'Car', icon: <Car className={ICON} strokeWidth={1.75} aria-hidden /> },
 ];
 
 /** The line shown for an Air item when there is no airport to offer. */
@@ -42,15 +46,16 @@ export default function TripModeFields({ name, mode, airport, offered, disabled 
   const options = offered === null ? null : airportOptions(offered, airport);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <div role="radiogroup" aria-label="Trip type" data-trip-mode="" className="inline-flex shrink-0 rounded-lg bg-gray-100 p-0.5">
+      <div role="radiogroup" aria-label="Trip type" data-trip-mode="" className="inline-grid shrink-0 grid-cols-3 gap-0.5 rounded-full bg-gray-100 p-0.5">
         {OPTIONS.map((o) => {
           const checked = (mode ?? 'none') === o.value;
           return (
-            <label key={o.value} data-trip-mode-option={o.value}
-              className={`flex min-h-11 cursor-pointer items-center rounded-md px-3 text-base sm:min-h-8 sm:text-sm focus-within:ring-2 focus-within:ring-gray-400 ${checked ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-200'}${disabled ? ' opacity-50' : ''}`}>
+            <label key={o.value} data-trip-mode-option={o.value} title={o.label}
+              className={`flex min-h-11 w-11 cursor-pointer items-center justify-center rounded-full text-base transition-colors sm:min-h-7 sm:w-9 sm:text-sm focus-within:ring-2 focus-within:ring-gray-400 ${checked ? `bg-white shadow-sm ring-1 ring-black/5 ${o.value === 'none' ? 'text-gray-500' : 'text-gray-900'}` : 'text-gray-400 hover:text-gray-900'}${disabled ? ' opacity-50' : ''}`}>
               <input type="radio" name={name} value={o.value} checked={checked} disabled={disabled} className="sr-only text-base sm:text-sm"
                 onChange={() => onMode(o.value === 'none' ? null : o.value)} />
-              {o.label}
+              {o.icon}
+              <span className="sr-only">{o.label}</span>
             </label>
           );
         })}

@@ -83,9 +83,9 @@ describe('TR1AW-U2 the item header\'s Trip type control', () => {
     const html = header({ ...ITEM, mode, departureAirport: mode === 'air' ? 'ZQA' : null });
     expect(html).toContain('role="radiogroup" aria-label="Trip type" data-trip-mode=""');
     expect([...html.matchAll(/data-trip-mode-option="(\w+)"/g)].map((m) => m[1])).toEqual(['none', 'air', 'car']);
-    expect(html).toMatch(/data-trip-mode-option="none"[^>]*><input[^>]*>None<\/label>/);
-    expect(html).toMatch(/data-trip-mode-option="air"[^>]*><input[^>]*>Air<\/label>/);
-    expect(html).toMatch(/data-trip-mode-option="car"[^>]*><input[^>]*>Car<\/label>/);
+    expect(html).toMatch(/data-trip-mode-option="none" title="None"[^>]*><input[^>]*><svg[^>]*>.*?<\/svg><span class="sr-only">None<\/span><\/label>/);
+    expect(html).toMatch(/data-trip-mode-option="air" title="Air"[^>]*><input[^>]*><svg[^>]*>.*?<\/svg><span class="sr-only">Air<\/span><\/label>/);
+    expect(html).toMatch(/data-trip-mode-option="car" title="Car"[^>]*><input[^>]*><svg[^>]*>.*?<\/svg><span class="sr-only">Car<\/span><\/label>/);
     expect(checkedOption(html)).toBe(checked);
   });
   it.each(['upcoming', 'past'] as const)('a %s item draws the control too', (tab) => {
@@ -202,7 +202,7 @@ describe('TR1AW-U5 inline save bodies', () => {
 describe('TR1AW-U6 field sizes on a phone', () => {
   it('each option and the select are text-base sm:text-sm and min-h-11', () => {
     const html = fields('air', 'ZQA', ['ZQA']);
-    const labels = [...html.matchAll(/<label data-trip-mode-option="\w+" class="([^"]+)"/g)].map((m) => m[1]);
+    const labels = [...html.matchAll(/<label data-trip-mode-option="\w+" title="\w+" class="([^"]+)"/g)].map((m) => m[1]);
     expect(labels).toHaveLength(3);
     for (const c of labels) expect(c.split(' ')).toEqual(expect.arrayContaining(['min-h-11', 'text-base', 'sm:text-sm']));
     const select = html.match(/<select[^>]*class="([^"]+)"/)?.[1] ?? '';
