@@ -46,7 +46,7 @@ import { placeFlag } from '@/lib/places/flag';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import type { TripSummary } from '@b8/contracts/trips';
 import { cityFlag, comparePastItems, shortTownLabel, showsMoney, yearEmptySentence, type TravelListGroups, type TravelTab } from '@/lib/travel/travelPage';
-import type { TripCity } from '@b8/contracts/travelCities';
+import { cityIdentity, type TripCity } from '@b8/contracts/travelCities';
 import { TripMoneyBlock } from './TripsList';
 import TripItemAnswer from './TripItemAnswer';
 import { markLines, newMarkText, type NewPlaceLine, type NewPlaceMark } from '@/lib/travel/newPlaces';
@@ -101,8 +101,13 @@ export function placesGroups(t: Pick<TripSummary, 'places'> & { cities?: readonl
   }
   // TR1am R5: a city the owner hid from the list (`onList === false`, exactly: an absent key is shown) is left out of this
   // text and nothing else. An older typed place above is never a city row, so it is never left out.
+  // TR1ay R8: a city held more than once (one copy per visit) is named once, where its identity sorts; the copies share
+  // their flag, so the first decides.
+  const named = new Set<string>();
   for (const c of t.cities ?? []) {
     if (c.onList === false) continue;
+    if (named.has(cityIdentity(c))) continue;
+    named.add(cityIdentity(c));
     const f = cityFlag(c); const town = shortTownLabel(c); cities.push(f === null ? town : `${f} ${town}`);
     cityHolds.push({ type: 'city', city: { parentKind: c.parentKind, code: c.code } });
   }

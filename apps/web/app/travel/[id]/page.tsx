@@ -81,7 +81,7 @@ import { airportByCode } from '@/lib/travel/airportLookup';
 import { listFlights } from '@/lib/tripFlightsStore';
 import type { TripFlight } from '@b8/contracts/tripFlights';
 import TripRouteMap, { TripRouteHint } from '@/components/TripRouteMap';
-import { routePlaceNumbers } from '@/lib/travel/routeNumbers';
+import { repeatedCityLineKeys, routePlaceNumbers } from '@/lib/travel/routeNumbers';
 import { loadHomeCity } from '@/lib/travelHomeStore';
 import type { BundledCity } from '@/lib/places/cityList';
 import TripFlights from '@/components/TripFlights';
@@ -146,7 +146,8 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
   const stops = routePoints === undefined ? [] : routeStops(trip, routePoints);
   const route = routePoints === undefined ? null : routeMap(stops);
   // One list (owner 2027-01-01): the Places box carries each line's stop number; the Route draws no list of its own.
-  const stopNumbers = routePlaceNumbers(stops, route !== null && routeShown(stops), start !== null);
+  // TR1ay: a city held more than once is numbered per visit (`repeatedCityLineKeys`), so an absorbed visit shows none.
+  const stopNumbers = routePlaceNumbers(stops, route !== null && routeShown(stops), start !== null, repeatedCityLineKeys(trip.cities));
   const history = upcoming === null || past === null ? null : newPlaceHistory([...upcoming.trips, ...past.trips]);
   const fareState = fare === undefined || fareSettings === undefined ? 'none' : tripFareBlock(trip, today, fare !== null);
   return (

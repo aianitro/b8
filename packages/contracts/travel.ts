@@ -69,6 +69,12 @@
 // byte-identical to TR1u. `TravelMapFact` and `TravelMapCityFact` are unchanged (`label` is already a nullable string); a range
 // never changes a count, a fill, a pin, the chosen item or Past/Upcoming.
 //
+// REPEATED CITY VISITS (TR1ay). One item may hold the same city more than once, one copy per visit (travelCities.ts, REPEATED
+// VISITS). For the map a repeated city is ONE city: one city fact per (member, identity, status), one entry in `counts.cities`,
+// one pin and one tooltip line, and its `label` is that of its EARLIEST visit (an undated sole copy keeps today's label). Later
+// copies add nothing; a fixture with a repeat gives the same facts, counts, `pinless`, order and chosen item as the same city held
+// once at its earliest visit. A parent's `label` already takes the earliest start of every supporting copy, so it is unchanged.
+//
 // STRICT OBJECTS throughout: an extra key is exactly the key that must be refused.
 //
 // Layering: `zod`, `./places`, `./placePlans`, `./trips` and `./travelCities` only. No `next/*`, no `pg`, no `lib/**`.
@@ -389,8 +395,17 @@ export function deriveTravelMap(input: {
       else if (!resolved) held.plain = true;
       const identity = cityIdentity(c);
       const seen = cities.get(identity);
-      // Two entries of one identity on one item cannot be stored; if handed both, the resolved one is the one that is drawn.
-      if (seen === undefined || (seen.lat === null && resolved)) cities.set(identity, c);
+      // TR1ay: one identity may be stored once per visit. The city is ONE city here, drawn once, counted once, and its label comes
+      // from its EARLIEST visit: among copies of equal resolution the one with the earliest usable start day is kept (the first
+      // given on a tie or when neither is dated). A resolved copy still wins over an unresolved one, as before (copies of one
+      // stored city share coordinates, so this only matters for hand-built input).
+      if (
+        seen === undefined ||
+        (seen.lat === null && resolved) ||
+        ((seen.lat === null) === !resolved && usableDay(c.visitedOn) && (!usableDay(seen.visitedOn) || c.visitedOn < seen.visitedOn))
+      ) {
+        cities.set(identity, c);
+      }
     }
     // PL7: a catalog park that lies in exactly one catalog state supports that state as a typed place does (plain, never
     // pinless), merged into the same map so there is one fact per (member, kind, code, status).

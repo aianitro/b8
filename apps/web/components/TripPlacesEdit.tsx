@@ -41,11 +41,20 @@
 // answer so two taps cannot race; a failure puts the line back and says so in one sentence (`CITY_LIST_FAILED`), which the
 // next success clears. The whole-list saves of the other controls are not touched by it. The rest of the line's markup is
 // byte for byte what it was (cityListUi TRAM-U7).
+//
+// REPEATED VISITS (TR1ay, plan/tasks/TR1ay-repeat-city-visits/SPEC.md R7, R9). A city held more than once is one line per
+// visit, each with its own date, date editor, remove and Route number (`placeLineNumber`); × and Undo act on that visit only
+// (the head matches it by `isSameVisit`). The eye is the CITY's: every copy shows it, and a tap flips them all (the pending
+// flag is held by identity). Picking a city that is already on the item in "+ Add place" does not save at once: a small panel
+// under the search asks for that visit's date ("+ to" for a range), and its Add stays disabled, with one sentence in a
+// `role="alert"` (`data-city-repeat-error`), while the start is blank or the visit shares a day with another copy (the
+// contract's `cityRepeatProblem` and sentences, which never name the place or a date). A list whose cities are each held
+// once renders exactly as before: the line keys of a single copy are unchanged, and the panel is not drawn.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarPlus, Eye, EyeOff, Plus, X } from 'lucide-react';
 import { travelPlaceLabel } from '@b8/contracts/travel';
-import { cityIdentity, type TripCity } from '@b8/contracts/travelCities';
+import { cityIdentity, cityRepeatMessage, cityRepeatProblem, type TripCity } from '@b8/contracts/travelCities';
 import { tripPlaceRangeLabel, type TripDetail, type TripItemPlace, type TripItemPlaceKey } from '@b8/contracts/trips';
 import { placeFlag } from '@/lib/places/flag';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
@@ -55,7 +64,7 @@ import {
   type RangeDraft,
 } from '@/lib/travel/inlineEdit';
 import type { SaveResult } from '@/lib/travel/useTripSaves';
-import { placeLineKey } from '@/lib/travel/routeNumbers';
+import { placeLineNumber, repeatedCityLineKeys } from '@/lib/travel/routeNumbers';
 import { markLines, newMarkText, type NewPlaceMark } from '@/lib/travel/newPlaces';
 import TripPlaceAdder, { NewPlaceTag, type NewPlaceContext } from './TripPlaceAdder';
 
@@ -103,6 +112,8 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   const [undo, setUndo] = useState<{ entry: PlaceEntry; label: string } | null>(null);
   const [dating, setDating] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // TR1ay: a city picked again in "+ Add place", waiting for its own visit date (null when no such panel is open).
+  const [repeat, setRepeat] = useState<FormCity | null>(null);
   // TR1am: the flag each city is being set to while its request is out (by identity), and whether the last one failed.
   const [listing, setListing] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [listFailed, setListFailed] = useState(false);
@@ -137,7 +148,18 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
 
   function closeAdder() {
     setAdding(false);
+    setRepeat(null);
     addButton.current?.focus();
+  }
+
+  /** TR1ay: a city already on the item, picked without a date, opens the repeat panel instead of being sent (R9). */
+  function addCity(city: FormCity): string | null {
+    const again = trip.cities.some((c) => cityIdentity(c) === cityIdentity(city));
+    if (again && (typeof city.visitedOn !== 'string' || city.visitedOn === '')) {
+      setRepeat(city);
+      return null;
+    }
+    return onAddCity(city);
   }
 
   const empty = trip.places.length === 0 && trip.cities.length === 0;
@@ -149,12 +171,16 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
     return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, trip.memberIds, newPlaces.context.names, { category: at.category })} memberIds={at.mark.memberIds} colors={newPlaces.context.colors} />;
   };
   const numbered = stopNumbers !== undefined && Object.keys(stopNumbers).length > 0;
+  // TR1ay: the identities held more than once; only their lines take the visit's start day into their key.
+  const held = new Map<string, number>();
+  for (const c of trip.cities) held.set(cityIdentity(c), (held.get(cityIdentity(c)) ?? 0) + 1);
+  const repeatedKeys = repeatedCityLineKeys(trip.cities);
   // The stop number beside a line, the map dot's own look; an empty slot keeps the column when a line is not a stop.
   const numberOf = (line: PlaceEntry) => {
     if (!numbered) return null;
     const n = line.type === 'place'
-      ? (line.place.name === undefined ? stopNumbers[placeLineKey(line.place)] : undefined)
-      : stopNumbers[placeLineKey(line.city)];
+      ? (line.place.name === undefined ? placeLineNumber(stopNumbers, line.place) : undefined)
+      : placeLineNumber(stopNumbers, line.city, repeatedKeys);
     return (
       <span aria-hidden="true" data-place-stop={n ?? ''} className="flex h-5 w-5 shrink-0 items-center justify-center">
         {n !== undefined ? <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-slate-700 px-1 text-[10px] font-semibold tabular-nums text-white">{n}</span> : null}
@@ -167,7 +193,9 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
         <ul data-item-places="" className="mt-1 min-w-0 space-y-1 text-sm text-gray-700">
           {lines.map((line, i) => {
             const entry: PlaceEntry = line;
-            const key = line.type === 'place' ? `${line.place.kind}-${line.place.code}-${line.place.name ?? ''}` : `city-${line.city.parentKind}-${line.city.code}-${line.city.name}`;
+            const key = line.type === 'place'
+              ? `${line.place.kind}-${line.place.code}-${line.place.name ?? ''}`
+              : `city-${line.city.parentKind}-${line.city.code}-${line.city.name}${(held.get(cityIdentity(line.city)) ?? 0) > 1 ? `@${line.city.visitedOn ?? ''}` : ''}`;
             const label = line.type === 'place'
               ? (line.place.kind === 'state' && 'name' in line.place && line.place.name !== undefined
                 ? shortTownLabel({ name: line.place.name, parentKind: 'state', code: line.place.code })
@@ -251,7 +279,16 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
         <div data-place-adder="" role="group" aria-label="Add a place"
           onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); closeAdder(); } }}
           className="mt-2 min-w-0 rounded-lg border border-gray-200 p-3">
-          <TripPlaceAdder busy={false} onAddPlace={onAddPlace} onAddCity={onAddCity} newPlaces={newPlaces?.context} />
+          <TripPlaceAdder busy={false} onAddPlace={onAddPlace} onAddCity={addCity} newPlaces={newPlaces?.context} />
+          {repeat !== null ? (
+            <CityRepeatFields key={cityIdentity(repeat)} city={repeat} cities={trip.cities} bounds={bounds}
+              onAdd={(day, until) => {
+                const refused = onAddCity({ ...repeat, visitedOn: day, ...(until === null ? {} : { visitedUntil: until }) });
+                if (refused === null) setRepeat(null);
+                return refused;
+              }}
+              onCancel={() => setRepeat(null)} />
+          ) : null}
           <button type="button" onClick={closeAdder} className="mt-2 min-h-11 text-sm text-gray-500 hover:text-gray-800 sm:min-h-0">Done</button>
         </div>
       ) : (
@@ -311,6 +348,55 @@ function DateField({ day, until, label, bounds, onDone }: {
           onChange={(e) => setDraft((d) => ({ ...d, end: e.target.value }))} onKeyDown={keys} className="min-h-11 min-w-0 max-w-full shrink-0 rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 sm:min-h-0 sm:py-0.5" />
       ) : null}
     </span>
+  );
+}
+
+/**
+ * TR1ay (R9): the date of one more visit to a city already on the item. A start field (bounded by the stored period, as a
+ * line's own date is), "+ to" for a range, and Add, which stays disabled while the start is blank or the visit would share a
+ * day with a copy already there; the reason is one sentence in a `role="alert"` (`data-city-repeat-error`), the contract's,
+ * naming neither the place nor a date. A refusal from `onAdd` (a date outside the period) takes the same place.
+ */
+export function CityRepeatFields({ city, cities, bounds, onAdd, onCancel }: {
+  city: FormCity; cities: readonly TripCity[]; bounds: { min?: string; max?: string };
+  onAdd: (day: string, until: string | null) => string | null; onCancel: () => void;
+}) {
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [endOpen, setEndOpen] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const until = start !== '' && end !== '' && end > start ? end : null;
+  const problem = cityRepeatProblem([
+    ...cities.map((c) => ({ identity: cityIdentity(c), visitedOn: c.visitedOn, visitedUntil: c.visitedUntil })),
+    { identity: cityIdentity(city), visitedOn: start === '' ? null : start, visitedUntil: until },
+  ]);
+  const message = problem !== null ? cityRepeatMessage(problem) : refused;
+  const label = shortTownLabel(city);
+  const FIELD = 'min-h-11 min-w-0 max-w-full rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 sm:min-h-0 sm:py-0.5';
+  return (
+    <div data-city-repeat="" role="group" aria-label={`Another visit, ${label}`} className="mt-2 min-w-0 space-y-2 rounded-lg border border-gray-200 p-3">
+      <p className="min-w-0 break-words text-sm text-gray-700">{label}: another visit</p>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <input type="date" autoFocus data-city-repeat-date="" value={start} min={bounds.min} max={bounds.max} aria-label={`Visit date, ${label}`}
+          onChange={(e) => { const d = e.target.value; setStart(d); setRefused(null); if (d === '' || (end !== '' && d >= end)) { setEnd(''); setEndOpen(false); } }}
+          className={FIELD} />
+        {start !== '' && !endOpen ? (
+          <button type="button" data-city-repeat-to="" aria-label={`Add end date, ${label}`} onClick={() => setEndOpen(true)}
+            className="min-h-11 shrink-0 rounded-md px-1 text-xs text-gray-500 hover:text-gray-800 sm:min-h-0">+ to</button>
+        ) : null}
+        {start !== '' && endOpen ? (
+          <input type="date" autoFocus={end === ''} data-city-repeat-until="" value={end} min={start} max={bounds.max} aria-label={`Visit end date, ${label}`}
+            onChange={(e) => { setEnd(e.target.value); setRefused(null); }} className={FIELD} />
+        ) : null}
+      </div>
+      {message !== null ? <p data-city-repeat-error="" role="alert" className="text-sm text-red-500">{message}</p> : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" data-city-repeat-add="" disabled={problem !== null}
+          onClick={() => { if (problem === null) setRefused(onAdd(start, until)); }}
+          className="min-h-11 rounded-lg bg-gray-900 px-3 text-sm text-white hover:bg-gray-700 disabled:opacity-50 sm:min-h-0 sm:py-1">Add visit</button>
+        <button type="button" onClick={onCancel} className="min-h-11 text-sm text-gray-500 hover:text-gray-800 sm:min-h-0">Cancel</button>
+      </div>
+    </div>
   );
 }
 

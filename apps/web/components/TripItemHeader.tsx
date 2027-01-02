@@ -72,7 +72,8 @@ import { MoreHorizontal } from 'lucide-react';
 import type { PinColor } from '@b8/contracts/places';
 import type { TripCoverFocus, TripDetail } from '@b8/contracts/trips';
 import { tripRequest } from '@/lib/tripsClient';
-import { NO_MEMBER_NOTE, sameCities, samePlaces } from '@/lib/travel/travelPage';
+import { NO_MEMBER_NOTE, samePlaces } from '@/lib/travel/travelPage';
+import { isSameVisit } from '@/lib/travel/cityRepeats';
 import { removeCover, saveCoverFocus, uploadCover } from '@/lib/travel/coverPhoto';
 import { DEFAULT_FOCUS, dragFocus, nudgeFocus, overflowOf, sameFocus, type AxisPx } from '@/lib/travel/coverFocus';
 import {
@@ -309,11 +310,12 @@ export default function TripItemHeader({ trip, members, today, history = null, h
     const end = day === null || until === null || until <= day ? null : until;
     return e.type === 'place'
       ? { ...t, places: t.places.map((p) => (samePlaces([p], [e.place]) ? { ...p, visitedOn: day, visitedUntil: end } : p)) }
-      : { ...t, cities: t.cities.map((c) => (sameCities([c], [e.city]) ? { ...c, visitedOn: day, visitedUntil: end } : c)) };
+      : { ...t, cities: t.cities.map((c) => (isSameVisit(t.cities, c, e.city) ? { ...c, visitedOn: day, visitedUntil: end } : c)) };
   };
+  // TR1ay: a repeated city's line is one visit, so the shown item drops or re-dates that copy only (`isSameVisit`).
   const without = (t: TripDetail, e: PlaceEntry): TripDetail => (e.type === 'place'
     ? { ...t, places: t.places.filter((p) => !samePlaces([p], [e.place])) }
-    : { ...t, cities: t.cities.filter((c) => !sameCities([c], [e.city])) });
+    : { ...t, cities: t.cities.filter((c) => !isSameVisit(t.cities, c, e.city)) });
 
   const photo = cover !== null;
   // The name and the dates line, white on the photo and in their old greys without one.
@@ -427,9 +429,9 @@ export default function TripItemHeader({ trip, members, today, history = null, h
               return null;
             }}
             onAddCity={(c) => {
-              const out = cityAdd(shown, c);
+              const out = cityAdd(shown, c, today);
               if (out.kind === 'refused') return out.message;
-              void save('cities', (b) => cityAdd(b, c));
+              void save('cities', (b) => cityAdd(b, c, today));
               return null;
             }} />
           <FieldError field="places" state={fields.places} />

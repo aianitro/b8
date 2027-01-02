@@ -3114,11 +3114,74 @@ CREATE TABLE trip_places (
     visited_until IS NULL OR (visited_on IS NOT NULL AND visited_until > visited_on))
 );
 
--- One place once per item ('' stands for "no name"; "Kyoto" and "kyoto" are one). parent_kind is in the key so the state IL
--- and the country IL are different parents for a city; it is NULL on every non-city row, so those are unique as before. An
--- expression index, so a duplicate is SQLSTATE 23505 and ON CONFLICT cannot name it as a constraint.
+-- One place once per item for every row that is NOT a city ('' stands for "no name"; "Kyoto" and "kyoto" are one). TR1ay
+-- (migrations/1796200000000_trip_city_repeat_visits.sql has the argument) made this index PARTIAL: a CITY may now repeat on one
+-- item, once per visit, judged by the trigger below instead. An expression index, so a duplicate is SQLSTATE 23505. Because it
+-- is partial, an ON CONFLICT that infers it must repeat the predicate (`WHERE place_kind <> 'city'`), and a city INSERT must not
+-- target it at all.
 CREATE UNIQUE INDEX trip_places_trip_place_key
-  ON trip_places (trip_id, place_kind, place_code, (COALESCE(parent_kind, '')), (COALESCE(lower(place_name), '')));
+  ON trip_places (trip_id, place_kind, place_code, (COALESCE(parent_kind, '')), (COALESCE(lower(place_name), '')))
+  WHERE place_kind <> 'city';
+
+-- Serves "the places of this item" for every row (the partial index above no longer covers cities) and the trigger's group read.
+CREATE INDEX trip_places_trip_id_idx ON trip_places (trip_id);
+
+-- TR1ay, the repeat rule for CITY rows (the migration header has the full argument). For one trip and one city identity
+-- (place_code, COALESCE(parent_kind, ''), lower(place_name)) the database refuses a statement that would leave two undated rows,
+-- an undated row beside a dated one, or two rows whose INCLUSIVE day ranges [visited_on, COALESCE(visited_until, visited_on)]
+-- share a day (a NULL end is a single day, never open-ended). A city held once is unaffected. Built as a deferrable CONSTRAINT
+-- trigger, AFTER ROW, INITIALLY IMMEDIATE: a multi-row INSERT is judged once the whole statement has landed, and the store may
+-- `SET CONSTRAINTS trip_places_city_repeat DEFERRED` (then IMMEDIATE) around a period edit that passes through forbidden states.
+-- It judges the whole group and pairs rows by ctid, never "NEW against the others", because the table has no primary key and a
+-- deferred event can name a superseded row version. A transaction-scoped advisory lock on the trip stops two concurrent writers
+-- from each passing against the other's uncommitted row. SQLSTATE 23P01, constraint name trip_places_city_repeat, no place name
+-- or date in the message. No btree_gist: its availability on the production server is unconfirmed, and it cannot express "no
+-- undated row beside a dated one" anyway.
+CREATE FUNCTION trip_places_city_repeat_check() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NEW.place_kind <> 'city' THEN
+    RETURN NULL;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext('trip_places_city_repeat'), NEW.trip_id);
+
+  IF EXISTS (
+    SELECT 1
+    FROM trip_places a
+    JOIN trip_places b
+      ON b.trip_id = a.trip_id
+     AND b.place_kind = 'city'
+     AND b.place_code = a.place_code
+     AND COALESCE(b.parent_kind, '') = COALESCE(a.parent_kind, '')
+     AND lower(b.place_name) = lower(a.place_name)
+     AND b.ctid > a.ctid
+    WHERE a.trip_id = NEW.trip_id
+      AND a.place_kind = 'city'
+      AND a.place_code = NEW.place_code
+      AND COALESCE(a.parent_kind, '') = COALESCE(NEW.parent_kind, '')
+      AND lower(a.place_name) = lower(NEW.place_name)
+      AND (
+        a.visited_on IS NULL
+        OR b.visited_on IS NULL
+        OR (a.visited_on <= COALESCE(b.visited_until, b.visited_on)
+            AND b.visited_on <= COALESCE(a.visited_until, a.visited_on))
+      )
+  ) THEN
+    RAISE EXCEPTION 'a repeated city needs a separate date for every visit, and visits must not overlap'
+      USING ERRCODE = '23P01', CONSTRAINT = 'trip_places_city_repeat';
+  END IF;
+
+  RETURN NULL;
+END
+$fn$;
+
+CREATE CONSTRAINT TRIGGER trip_places_city_repeat
+  AFTER INSERT OR UPDATE OF trip_id, place_kind, place_code, place_name, parent_kind, visited_on, visited_until
+  ON trip_places
+  DEFERRABLE INITIALLY IMMEDIATE
+  FOR EACH ROW
+  EXECUTE FUNCTION trip_places_city_repeat_check();
 
 -- Definitive geocoder answers (PL4): one per (parent, lower-cased normalised name), 'found' with coordinates or 'no_match'
 -- without; a transient failure is never stored. name_key is SQL lower() of the normalised typed name. No foreign key and no

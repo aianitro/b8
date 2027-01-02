@@ -23,7 +23,7 @@
 // "Add a place" field lists catalog places and bundled cities together, and ends with a row that adds a typed town with its
 // country and, for the United States, its state. The cities are their own chips after the places, with the parent's flag
 // and label, and their own list in the request (`cities`), sent only when it changed, exactly as `places` is. A city
-// already on the item is refused here before any request.
+// already on the item was refused here before TR1ay; since then it is another visit (REPEATED VISITS below).
 //
 // TERRITORIES (PL5). A territory is found by the same field and reads as a country there (PL5a); a territory chip reads
 // its name with its own flag. A town in a territory is added as a city.
@@ -56,6 +56,13 @@
 // without an airport (the server then writes its own default). An untouched form sends exactly the body it sent before: no
 // `mode`, no `departureAirport` (`createItemBody`). The Edit path, no longer reached (TR1w), does not draw the control.
 //
+// REPEATED VISITS (TR1ay, plan/tasks/TR1ay-repeat-city-visits/SPEC.md R9, R10). A city already among the chips may be picked
+// again: it becomes one more chip (`addFormCity`), with an empty date field of its own. While any copy of a repeated city has
+// no start, or two copies share a day, one sentence says so in a `role="alert"` (`data-city-repeat-error`, the contract's
+// sentences, naming neither the place nor a date) and Add stays disabled. A copy that a period change blanked is not an error
+// but a merge: the form says how many copies merge (`data-city-merge`, the server's own predicate through `formCityRepeat`)
+// and sends the list merged as the server would (`createItemBody`), so a valid form never meets a 400.
+//
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every button `min-h-11` on a phone.
 
 import { useState, useTransition } from 'react';
@@ -75,7 +82,9 @@ import type { PinColor } from '@b8/contracts/places';
 import TripPlaceAdder, { NewPlaceTag } from './TripPlaceAdder';
 import { markLines, newMarkText, newPlacesForDraft, type NewPlaceDraft, type NewPlaceItem, type NewPlaceLine } from '@/lib/travel/newPlaces';
 import { placeFlag } from '@/lib/places/flag';
-import { CITY_UNRESOLVED_TEXT, cityText, sameCities, type FormCity } from '@/lib/travel/travelPage';
+import { CITY_UNRESOLVED_TEXT, addFormCity, cityText, formCityRepeat, type FormCity } from '@/lib/travel/travelPage';
+import { cityMergeSentence } from '@/lib/travel/cityRepeats';
+import { cityRepeatMessage } from '@b8/contracts/travelCities';
 import { cityLabel } from '@b8/contracts/travelCities';
 
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
@@ -154,7 +163,9 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   // TR1u G3 N4: a month or year form showing its own To field is not ready while that To is blank (still being typed),
   // or Save would send a one-unit period that the shown place dates were never judged against. A day To may stay blank.
   const endPending = v.dated && v.precision !== 'day' && spans && v.end === '';
-  const ready = v.name.trim() !== '' && (!v.dated || v.start !== '') && !endPending;
+  // TR1ay: a repeated city whose copies are not each dated and apart holds the Save back (R9).
+  const repeat = formCityRepeat(v);
+  const ready = v.name.trim() !== '' && (!v.dated || v.start !== '') && !endPending && repeat.problem === null;
   // TR1ae: the marks of the draft, placed once per identity over the chips (places first, then cities, as drawn).
   const draft: NewPlaceDraft = { id: item?.id ?? null, dated: v.dated, precision: v.precision, start: v.start, end: v.end, memberIds: v.memberIds, places: v.places, cities: v.cities };
   const chipLines: NewPlaceLine[] = [...v.places.map((place): NewPlaceLine => ({ type: 'place', place })), ...v.cities.map((city): NewPlaceLine => ({ type: 'city', city }))];
@@ -186,9 +197,9 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
     return null;
   }
 
+  // TR1ay: a city already on the form is added as another visit, with its own empty date field (`addFormCity`).
   function addCity(city: FormCity): string | null {
-    if (v.cities.some((c) => sameCities([c], [city]))) return 'That city is already on this item.';
-    set({ cities: [...v.cities, city] });
+    setV((cur) => addFormCity(cur, city));
     return null;
   }
 
@@ -287,6 +298,8 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
             ))}
           </ul>
         ) : null}
+        {repeat.problem !== null ? <p data-city-repeat-error="" role="alert" className="mt-1 text-sm text-red-500">{cityRepeatMessage(repeat.problem)}</p>
+          : repeat.merges > 0 ? <p data-city-merge="" className="mt-1 text-sm text-amber-600">{cityMergeSentence(repeat.merges)}</p> : null}
         <TripPlaceAdder busy={busy} onAddPlace={addPlace} onAddCity={addCity} newPlaces={history === null ? null : { history, draft, names, colors }} />
       </fieldset>
 
@@ -351,7 +364,8 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
 /** A place chip's key (its React key, and the key of its open end field). */
 const placeChipKey = (p: TripItemPlaceKey) => `${p.kind}-${p.code}-${p.name ?? ''}`;
 /** A city chip's key, likewise. */
-const cityChipKey = (c: FormCity) => `${c.parentKind}-${c.code}-${c.name.toLowerCase()}`;
+// TR1ay: a later copy of a repeated city adds its `copy` number, so each copy is its own chip.
+const cityChipKey = (c: FormCity) => `${c.parentKind}-${c.code}-${c.name.toLowerCase()}${c.copy === undefined ? '' : `-${c.copy}`}`;
 
 /**
  * TR1av (R9): the end of a chip's visit range. Nothing while the start is blank. With a start: the end field when the chip

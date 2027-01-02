@@ -10,6 +10,8 @@
 // whose To is still being typed is disabled (TR1u G3 N4). Apply sends the three period keys and nothing else
 // (`periodSave`): the server clears the visit dates the new period leaves outside it, and before Apply the panel names how
 // many that will be (`staleDateCount`, the server's rule through the form's own bounds), so nothing is cleared silently.
+// TR1ay (R10): when that clearing would leave a repeated city's copy undated beside a sibling, the server merges the copies
+// (`cityMergePlan`); the panel says how many disappear in a second sentence of its own (`cityMergeCount`), same predicate.
 //
 // "No date" is offered only where `offersNoDate` allows: never on a pending "Did you go?" item, whose undating the server
 // refuses. The panel is a `role="dialog"`: focus moves into it on open and back to the button on close.
@@ -17,7 +19,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TripDetail } from '@b8/contracts/trips';
 import { offersNoDate } from '@/lib/travel/travelPage';
-import { periodDraftOf, periodSave, staleDateCount, staleDateSentence, type PeriodDraft } from '@/lib/travel/inlineEdit';
+import { cityMergeCount, periodDraftOf, periodSave, staleDateCount, staleDateSentence, type PeriodDraft } from '@/lib/travel/inlineEdit';
+import { cityMergeSentence } from '@/lib/travel/cityRepeats';
 import TripPeriodFields from './TripPeriodFields';
 
 const BUTTON = 'min-h-11 rounded-lg px-4 text-sm disabled:opacity-50 sm:min-h-0 sm:py-1.5';
@@ -69,6 +72,8 @@ function DatesPanel({ trip, today, onClose, onApply, trigger }: {
   const panel = useRef<HTMLDivElement>(null);
   const outcome = periodSave(trip, draft, today);
   const stale = staleDateCount(trip, draft, today);
+  // TR1ay (R10): the copies of repeated cities that clearing would leave undated beside a sibling merge; said separately.
+  const merging = cityMergeCount(trip, draft, today);
 
   // The latest `onClose` without re-running the mount effect below (which would move focus back on every keystroke).
   const closeRef = useRef(onClose);
@@ -96,6 +101,7 @@ function DatesPanel({ trip, today, onClose, onApply, trigger }: {
           onPeriod={(patch) => setDraft((cur) => ({ ...cur, ...patch }))}
           onSpans={(spans) => setDraft((cur) => ({ ...cur, spans }))} />
         {stale > 0 ? <p data-stale-dates="" className="text-sm text-amber-600">{staleDateSentence(stale)}</p> : null}
+        {merging > 0 ? <p data-city-merge="" className="text-sm text-amber-600">{cityMergeSentence(merging)}</p> : null}
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" data-dates-apply="" disabled={outcome.kind === 'notReady' || outcome.kind === 'refused'}
             onClick={() => (outcome.kind === 'save' ? onApply(draft) : onClose())}

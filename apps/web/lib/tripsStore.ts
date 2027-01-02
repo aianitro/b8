@@ -108,6 +108,30 @@
 // NULL in ONE statement for every row that fails: a range whose only end falls outside loses its start too (owner decision
 // D2), and clearing the start alone would leave an end the CHECK refuses. Ranges that pass are never touched.
 //
+// ─── REPEATED CITY VISITS (TR1ay, plan/tasks/TR1ay-repeat-city-visits/SPEC.md R1 to R5) ─────────────
+//
+// One item may hold the same city (the contract's `cityIdentity`) once per visit, when every copy is dated and no two share a
+// day (the contract's `cityRepeatProblem`; the database's constraint trigger `trip_places_city_repeat` is the backstop, SQLSTATE
+// 23P01). Only cities: places keep the partial unique index `trip_places_trip_place_key` (23505, as before). No statement
+// here uses ON CONFLICT on `trip_places`, so the index's new predicate needs no inference clause anywhere in this file.
+//
+// A STORED VISIT IS FOUND BY IDENTITY AND START DAY (R1, R3, `cityBefore`). A list entry that states a start finds the copy with
+// that start; with none, it is a new visit (no end kept), except that the only entry of a city held once is still a MOVE of
+// that copy (TR1av's rule: the stale end is dropped). An entry with the start absent (an old client) finds the EARLIEST
+// copy and keeps its start, end and flag; the copies a list does not name are deleted by the wholesale replace, as before.
+// `statedDateRefusal` and `replaceCities` use the same matching, so what is judged is what is written.
+//
+// ONE NAME, ONE POSITION, ONE FLAG PER CITY. `resolveCities` writes the earliest entry's spelling, source, coordinates and key
+// on every copy of an identity (the response schema requires the copies to agree), looks each identity up at most once (a
+// repeat never costs a second geocoder call), and judges the repeat rule across forms once list keys are resolved, before any
+// outbound call. The list flag is the CITY's (R5): a whole-list write states it per entry, and the city is shown when any entry
+// states true (with none stated, the stored flag stays, or true for a city new on the item); the toggle writes every copy.
+//
+// THE PERIOD EDIT MERGES (R4, `mergeClearedCities`). After the clearing step, in the same transaction, an identity left with an
+// undated copy beside a dated one loses its undated copies, and one left with several undated copies keeps one; the survivors
+// are shown when any copy was. The clearing passes through states the rule forbids, so the constraint is DEFERRED around the
+// two steps and forced back to IMMEDIATE before the transaction goes on, so a violation still surfaces inside it.
+//
 // ─── TRIP TYPE AND DEPARTURE AIRPORT (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R1 to R4, DQ3 to DQ6) ─────────
 //
 // `trip_mode` ('air', 'car' or NULL) and `departure_airport` (three letters or NULL, only on an air item) are read in the one
@@ -145,7 +169,11 @@ import {
   itemCitiesOf, itemMemberIdsOf, itemPeriodOf, itemPickerOrder, itemPlacesOf, itemTab, sortItemsForTab,
   type StoredItemCity, type StoredItemPlace,
 } from './domain/travelItems';
-import { cityIdentity, type CityParentKind, type CitySource, type TripCity, type TripCityRequest } from '@b8/contracts/travelCities';
+import {
+  CITY_REPEAT_OVERLAP_MESSAGE, CITY_REPEAT_UNDATED_MESSAGE, cityIdentity, cityRepeatMessage, cityRepeatProblem, earliestTripCity,
+  type CityParentKind, type CitySource, type TripCity, type TripCityRequest,
+} from '@b8/contracts/travelCities';
+import { cityMergePlan } from './travel/cityRepeats';
 import { cityByKey, matchListedCity } from './places/cityList';
 import { lookupUnlistedCities } from './places/geocode';
 import { geocodeCache } from './geocodeCacheStore';
@@ -299,13 +327,14 @@ const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_obje
              FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind <> 'city')`;
 /**
  * PL4: the city rows of trip `idExpr` as one JSON array (`[]` for none), in the database's byte order (`COLLATE "C"`),
- * which `itemCitiesOf` re-applies with the contract's own comparator. The coordinates are read for the map's sake and
+ * which `itemCitiesOf` re-applies with the contract's own comparator. TR1ay: the copies of a repeated city follow one another
+ * by start day (undated first), the order `compareTripCityVisits` gives. The coordinates are read for the map's sake and
  * dropped by `itemCitiesOf` before any item response.
  */
 const CITIES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('name', p.place_name, 'parentKind', p.parent_kind, 'code', p.place_code,
                     'lat', p.lat, 'lon', p.lon, 'source', p.geo_source, 'visitedOn', p.visited_on::text,
                     'visitedUntil', p.visited_until::text, 'onList', p.on_list)
-                    ORDER BY p.parent_kind COLLATE "C", p.place_code COLLATE "C", p.place_name COLLATE "C"), '[]'::json)
+                    ORDER BY p.parent_kind COLLATE "C", p.place_code COLLATE "C", p.place_name COLLATE "C", p.visited_on NULLS FIRST), '[]'::json)
              FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind = 'city')`;
 const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = ${idExpr})`;
 /**
@@ -405,13 +434,19 @@ function fromPgError(err: unknown): TripFailure {
   // TV1a: the place key (`trip_places_trip_place_key`) is the database's own word on "one place once";
   // the contract refuses a duplicate in the body first, so this is the backstop.
   if (e?.code === '23505') return invalid(DUPLICATE_PLACE_MESSAGE);
+  // TR1ay: the repeat rule's constraint trigger. The contract and `replaceCities` refuse a repeat first; this is the backstop
+  // for a writer that slipped past both, answered with a fixed sentence that names no place and no date.
+  if (e?.code === '23P01') return invalid(CITY_REPEAT_REFUSED_MESSAGE);
   // A member deleted between the existence check and the insert: the same answer as an unknown one.
   if (e?.code === '23503') return invalid(MEMBERS_MISSING_MESSAGE);
   throw err;
 }
 
 const DUPLICATE_PLACE_MESSAGE = 'places: must not name a place twice.';
-const DUPLICATE_CITY_MESSAGE = 'cities: must not name a city twice.';
+/** TR1ay: a repeat the database refused (23P01); the two precise sentences are the contract's, used where the store judges. */
+const CITY_REPEAT_REFUSED_MESSAGE = `cities: ${CITY_REPEAT_UNDATED_MESSAGE} ${CITY_REPEAT_OVERLAP_MESSAGE}`;
+/** TR1ay: the 400 of a repeat the store judged itself (cross-form, or on the ranges the keep rule leaves). */
+const cityRepeatRefusal = (problem: 'undated' | 'overlap'): TripFailure => invalid(`cities: ${cityRepeatMessage(problem)}`);
 const UNKNOWN_CITY_KEY_MESSAGE = 'cities: is not a bundled-city key.';
 const MEMBERS_MISSING_MESSAGE = 'memberIds: every member must be a member of this household.';
 const PERIOD_INCOMPLETE_MESSAGE = 'precision: an undated item needs precision, start and end together.';
@@ -490,24 +525,62 @@ function rangeToWrite(
 }
 
 /**
- * TR1av: the stored ranges of `tripId`, inside the caller's transaction, as two maps: places keyed by `placeIdentity`, cities
- * by the contract's `cityIdentity`. Read as text. Only rows with a start are read (an end never exists without one).
+ * TR1ay: one stored copy (visit) of a city on this item, read as text: its start, the end of its range and the list flag.
+ * Several copies may share an identity; `storedCityVisits` groups them.
  */
-async function storedRanges(q: Queryable, tripId: number): Promise<{ places: Map<string, StoredRange>; cities: Map<string, StoredRange> }> {
-  const rows = (await q.query<{ kind: string; code: string; name: string | null; parentKind: CityParentKind | null; on: string; until: string | null }>(
-    `SELECT place_kind AS kind, place_code AS code, place_name AS name, parent_kind AS "parentKind",
-            visited_on::text AS on, visited_until::text AS until
-       FROM trip_places WHERE trip_id = $1 AND visited_on IS NOT NULL`, [tripId])).rows;
-  const places = new Map<string, StoredRange>();
-  const cities = new Map<string, StoredRange>();
+type StoredCityVisit = StoredRange & { onList: boolean };
+
+/**
+ * TR1ay: every stored city copy of `tripId` (dated or not), inside the caller's transaction, grouped by `cityIdentity` and each
+ * group ascending by start (an undated copy is always a group of one). Read as text.
+ */
+async function storedCityVisits(q: Queryable, tripId: number): Promise<Map<string, StoredCityVisit[]>> {
+  const rows = (await q.query<{ name: string; parentKind: CityParentKind; code: string; on: string | null; until: string | null; on_list: boolean }>(
+    `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, visited_on::text AS on,
+            visited_until::text AS until, on_list
+       FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId])).rows;
+  const out = new Map<string, StoredCityVisit[]>();
   for (const r of rows) {
-    if (r.kind === 'city') {
-      cities.set(cityIdentity({ name: r.name ?? '', parentKind: r.parentKind as CityParentKind, code: r.code }), { on: r.on, until: r.until });
-    } else {
-      places.set(placeIdentity(r.kind, r.code, r.name), { on: r.on, until: r.until });
-    }
+    const id = cityIdentity(r);
+    const visit = { on: r.on, until: r.until, onList: r.on_list };
+    const held = out.get(id);
+    if (held === undefined) out.set(id, [visit]);
+    else held.push(visit);
   }
-  return { places, cities };
+  for (const group of out.values()) group.sort((a, b) => ((a.on ?? '') < (b.on ?? '') ? -1 : (a.on ?? '') > (b.on ?? '') ? 1 : 0));
+  return out;
+}
+
+/**
+ * TR1av: the stored ranges of `tripId`, inside the caller's transaction: places keyed by `placeIdentity` (only rows with a
+ * start; an end never exists without one), and TR1ay: the city copies grouped by identity (`storedCityVisits`).
+ */
+async function storedRanges(q: Queryable, tripId: number): Promise<{ places: Map<string, StoredRange>; cities: Map<string, StoredCityVisit[]> }> {
+  const rows = (await q.query<{ kind: string; code: string; name: string | null; on: string; until: string | null }>(
+    `SELECT place_kind AS kind, place_code AS code, place_name AS name, visited_on::text AS on, visited_until::text AS until
+       FROM trip_places WHERE trip_id = $1 AND visited_on IS NOT NULL AND place_kind <> 'city'`, [tripId])).rows;
+  const places = new Map<string, StoredRange>();
+  for (const r of rows) places.set(placeIdentity(r.kind, r.code, r.name), { on: r.on, until: r.until });
+  return { places, cities: await storedCityVisits(q, tripId) };
+}
+
+/**
+ * TR1ay R3: the stored copy each requested city entry continues, parallel to `cities` (undefined = a new visit, or a city new
+ * on the item). See the header: a stated start finds the copy with that start; otherwise a stated start is a new visit, except
+ * the only entry of a city held once, which moves that copy; an absent or null start finds the earliest copy.
+ */
+function cityBefore(cities: readonly ResolvedCity[], stored: ReadonlyMap<string, readonly StoredCityVisit[]>): (StoredCityVisit | undefined)[] {
+  const named = new Map<string, number>();
+  for (const c of cities) named.set(cityIdentity(c), (named.get(cityIdentity(c)) ?? 0) + 1);
+  return cities.map((c) => {
+    const copies = stored.get(cityIdentity(c)) ?? [];
+    if (typeof c.visitedOn === 'string') {
+      const hit = copies.find((v) => v.on === c.visitedOn);
+      if (hit !== undefined) return hit;
+      return copies.length === 1 && named.get(cityIdentity(c)) === 1 ? copies[0] : undefined;
+    }
+    return earliestTripCity(copies.map((v) => ({ ...v, visitedOn: v.on })));
+  });
 }
 
 /**
@@ -567,7 +640,6 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
   type Pending = { resolved: ResolvedCity } | { unlisted: { parentKind: CityParentKind; code: string; name: string } };
   const keep = new Map(stored.filter((c) => c.lat !== null && c.lon !== null).map((c) => [cityIdentity(c), c]));
   const pending: Pending[] = [];
-  const seen = new Set<string>();
   for (const req of requests) {
     let entry: Pending;
     if ('listKey' in req) {
@@ -588,15 +660,23 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
         entry = { unlisted: { parentKind: req.parentKind, code: req.code, name: req.name } };
       }
     }
-    const identity = cityIdentity('resolved' in entry ? entry.resolved : entry.unlisted);
-    if (seen.has(identity)) return invalid(DUPLICATE_CITY_MESSAGE);
-    seen.add(identity);
     pending.push(entry);
   }
-  const unlisted = pending.flatMap((p) => ('unlisted' in p ? [p.unlisted] : []));
+  // TR1ay R2: the repeat rule once every list key has its name, so a `{ listKey }` entry and a typed entry of one city are
+  // judged as one (the contract could only compare like with like). Before any outbound call, so a refusal costs none.
+  const identities = pending.map((p) => cityIdentity('resolved' in p ? p.resolved : p.unlisted));
+  const problem = cityRepeatProblem(identities.map((identity, i) => ({ identity, visitedOn: requests[i].visitedOn, visitedUntil: requests[i].visitedUntil })));
+  if (problem !== null) return cityRepeatRefusal(problem);
+  // One lookup per unlisted IDENTITY (R3): a repeated town is asked for once and every copy takes that one answer.
+  const unlistedAt = new Map<string, number>();
+  const unlisted: { parentKind: CityParentKind; code: string; name: string }[] = [];
+  pending.forEach((p, i) => {
+    if (!('unlisted' in p) || unlistedAt.has(identities[i])) return;
+    unlistedAt.set(identities[i], unlisted.length);
+    unlisted.push(p.unlisted);
+  });
   const found = unlisted.length === 0 ? [] : await lookupUnlistedCities(unlisted, { cache: geocodeCache });
-  let next = 0;
-  const out: ResolvedCity[] = pending.map((p, i) => {
+  const resolved: ResolvedCity[] = pending.map((p, i) => {
     // TR1u: the request's date travels with the city it resolved to (request order is kept), absent stays absent.
     // TR1am: so does the list flag, by the same rule: absent stays absent, so replaceCities keeps the stored one.
     const dated = {
@@ -605,10 +685,21 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
       ...(requests[i].onList === undefined ? {} : { onList: requests[i].onList }),
     };
     if ('resolved' in p) return { ...p.resolved, ...dated };
-    const look = found[next++];
+    const look = found[unlistedAt.get(identities[i]) ?? -1];
     return look !== undefined && look.source === 'geocoded'
       ? { ...p.unlisted, lat: look.lat, lon: look.lon, source: 'geocoded', key: null, ...dated }
       : { ...p.unlisted, lat: null, lon: null, source: 'unresolved', key: null, ...dated };
+  });
+  // TR1ay: every copy of one identity carries ONE spelling, position, source and key, the earliest entry's (by start day; the
+  // first given on a tie or with none dated), so the copies agree in the response and sit together in its order.
+  const lead = new Map<string, ResolvedCity>();
+  for (const id of new Set(identities)) {
+    const copies = resolved.filter((_c, i) => identities[i] === id);
+    lead.set(id, earliestTripCity(copies) ?? copies[0]);
+  }
+  const out = resolved.map((c, i) => {
+    const l = lead.get(identities[i]) ?? c;
+    return l === c ? c : { ...c, name: l.name, lat: l.lat, lon: l.lon, source: l.source, key: l.key };
   });
   return { ok: true, value: out };
 }
@@ -625,28 +716,41 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
  * so a city the request leaves out is gone with its flag: re-adding it later reads shown.
  */
 async function replaceCities(q: Queryable, tripId: number, cities: readonly ResolvedCity[]): Promise<void> {
-  const stored = new Map((await q.query<{ name: string; parentKind: CityParentKind; code: string; visited_on: string | null; visited_until: string | null; on_list: boolean }>(
-    `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, visited_on::text AS visited_on,
-            visited_until::text AS visited_until, on_list
-       FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId])).rows
-    .map((r) => [cityIdentity(r), r]));
+  // TR1ay: the stored copies grouped by identity; each entry continues the copy `cityBefore` finds for it (R3).
+  const stored = await storedCityVisits(q, tripId);
+  const before = cityBefore(cities, stored);
+  // TR1av: the range by the same rule as a place's (`rangeToWrite`), from the same pre-delete read.
+  const ranges = cities.map((c, i) => {
+    const b = before[i];
+    return rangeToWrite(c.visitedOn, c.visitedUntil, b === undefined ? undefined : { on: b.on, until: b.until });
+  });
+  // TR1ay R2: the rule again on the ranges that will be WRITTEN (a kept end can reach a sibling the request's own days did
+  // not), before the delete, so a refusal writes nothing. The database trigger would refuse the same list; this answers it
+  // as the 400 the contract gives, instead of the backstop's sentence.
+  const problem = cityRepeatProblem(cities.map((c, i) => ({ identity: cityIdentity(c), visitedOn: ranges[i].on, visitedUntil: ranges[i].until })));
+  if (problem !== null) throw new Refusal(cityRepeatRefusal(problem));
+  // TR1ay R5: the flag is the city's. Entries that state it decide it (shown when any says true); with none stated the stored
+  // flag stays (copies agree; shown when any copy is), and a city new on the item is shown.
+  const flagOf = new Map<string, boolean>();
+  for (const id of new Set(cities.map(cityIdentity))) {
+    const stated = cities.filter((c) => cityIdentity(c) === id && c.onList !== undefined).map((c) => c.onList === true);
+    const copies = stored.get(id) ?? [];
+    flagOf.set(id, stated.length > 0 ? stated.includes(true) : copies.length > 0 ? copies.some((v) => v.onList) : true);
+  }
   await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId]);
   if (cities.length === 0) return;
+  // A plain multi-row INSERT, never ON CONFLICT: a city row no longer meets the (partial) unique index, and a duplicate visit
+  // must be an error (the trigger's 23P01), not a silently dropped row. The trigger judges after the whole statement.
   await q.query(
     `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, parent_kind, lat, lon, geo_source, city_key, visited_on, visited_until, on_list)
      SELECT $1, 'city', x.code, x.name, x.parent_kind, x.lat, x.lon, x.source, x.key, x.visited_on::date, x.visited_until::date, x.on_list
        FROM jsonb_to_recordset($2::jsonb) AS x(code text, name text, parent_kind text, lat double precision, lon double precision, source text, key text, visited_on text, visited_until text, on_list boolean)`,
-    [tripId, JSON.stringify(cities.map((c) => {
-      const before = stored.get(cityIdentity(c));
-      // TR1av: the end by the same rule as a place's (`rangeToWrite`), from the same pre-delete read.
-      const range = rangeToWrite(c.visitedOn, c.visitedUntil, before === undefined ? undefined : { on: before.visited_on, until: before.visited_until });
-      return {
-        code: c.code, name: c.name, parent_kind: c.parentKind, lat: c.lat, lon: c.lon, source: c.source, key: c.key,
-        visited_on: range.on,
-        visited_until: range.until,
-        on_list: c.onList ?? before?.on_list ?? true,
-      };
-    }))]);
+    [tripId, JSON.stringify(cities.map((c, i) => ({
+      code: c.code, name: c.name, parent_kind: c.parentKind, lat: c.lat, lon: c.lon, source: c.source, key: c.key,
+      visited_on: ranges[i].on,
+      visited_until: ranges[i].until,
+      on_list: flagOf.get(cityIdentity(c)) ?? true,
+    })))]);
 }
 
 /**
@@ -679,18 +783,22 @@ export async function setCityOnList(
               visited_on::text AS "visitedOn", visited_until::text AS "visitedUntil", on_list AS "onList"
          FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId])).rows;
     const wanted = cityIdentity(city);
-    const row = rows.find((r) => cityIdentity(r) === wanted);
+    const matching = rows.filter((r) => cityIdentity(r) === wanted);
+    const row = matching[0];
     if (row === undefined) return notFound();
+    // TR1ay R5: the flag is the CITY's, so every copy of the identity is written in this one statement (their stored
+    // spellings, which the store keeps equal; listed all the same, so an older row spelled otherwise is not missed).
     const written = await client.query<StoredItemCity>(
       `UPDATE trip_places SET on_list = $5
-        WHERE trip_id = $1 AND place_kind = 'city' AND parent_kind = $2 AND place_code = $3 AND place_name = $4
+        WHERE trip_id = $1 AND place_kind = 'city' AND parent_kind = $2 AND place_code = $3 AND place_name = ANY($4::text[])
         RETURNING place_name AS name, parent_kind AS "parentKind", place_code AS code, lat, lon, geo_source AS source,
                   visited_on::text AS "visitedOn", visited_until::text AS "visitedUntil", on_list AS "onList"`,
-      [tripId, row.parentKind, row.code, row.name, onList]);
-    const answered = itemCitiesOf(written.rows);
-    if (answered.length !== 1) throw new Refusal(notFound());
+      [tripId, row.parentKind, row.code, [...new Set(matching.map((r) => r.name))], onList]);
+    // The reply is the city's EARLIEST copy (R5), with the flag just stored.
+    const answered = earliestTripCity(itemCitiesOf(written.rows));
+    if (answered === undefined || written.rowCount !== matching.length) throw new Refusal(notFound());
     log.info('trip city list flag set', { count: 1 });
-    return { ok: true, value: answered[0] };
+    return { ok: true, value: answered };
   }).catch((err: unknown) => fromPgError(err));
 }
 
@@ -713,13 +821,16 @@ const datePeriodOf = (precision: TripPrecision | null, start: string | null, end
 function statedDateRefusal(
   places: readonly TripItemPlaceRequest[] | undefined,
   cities: readonly ResolvedCity[] | null | undefined,
-  stored: { places: Map<string, StoredRange>; cities: Map<string, StoredRange> },
+  stored: { places: Map<string, StoredRange>; cities: Map<string, StoredCityVisit[]> },
   period: DatePeriod,
   today: string,
 ): TripFailure | null {
+  // TR1ay: a city entry is judged against the copy it continues (`cityBefore`, the matching `replaceCities` writes by), so
+  // each visit of a repeated city is judged as a single copy is.
+  const cityBase = cities ? cityBefore(cities, stored.cities) : [];
   const entries = [
     ...(places ?? []).map((p) => ({ field: 'places', on: p.visitedOn, until: p.visitedUntil, before: stored.places.get(placeIdentity(p.kind, p.code, p.name)) })),
-    ...(cities ?? []).map((c) => ({ field: 'cities', on: c.visitedOn, until: c.visitedUntil, before: stored.cities.get(cityIdentity(c)) })),
+    ...(cities ?? []).map((c, i) => ({ field: 'cities', on: c.visitedOn, until: c.visitedUntil, before: cityBase[i] })),
   ];
   for (const e of entries) {
     if (typeof e.until === 'string') {
@@ -745,7 +856,7 @@ function statedDateRefusal(
  */
 async function clearStaleDates(q: Queryable, tripId: number, period: DatePeriod, today: string): Promise<void> {
   const rows = (await q.query<{ k: string; visited_on: string; visited_until: string | null }>(
-    `SELECT json_build_array(place_kind, place_code, COALESCE(parent_kind, ''), COALESCE(lower(place_name), ''))::text AS k,
+    `SELECT json_build_array(place_kind, place_code, COALESCE(parent_kind, ''), COALESCE(lower(place_name), ''), visited_on::text)::text AS k,
             visited_on::text AS visited_on, visited_until::text AS visited_until
        FROM trip_places WHERE trip_id = $1 AND visited_on IS NOT NULL`, [tripId])).rows;
   // A single day keeps TR1u's call (with no end the range predicate IS `tripPlaceDateProblem`, pinned by the contract); a
@@ -757,8 +868,33 @@ async function clearStaleDates(q: Queryable, tripId: number, period: DatePeriod,
   await q.query(
     `UPDATE trip_places SET visited_on = NULL, visited_until = NULL
       WHERE trip_id = $1
-        AND json_build_array(place_kind, place_code, COALESCE(parent_kind, ''), COALESCE(lower(place_name), ''))::text = ANY($2::text[])`,
+        AND json_build_array(place_kind, place_code, COALESCE(parent_kind, ''), COALESCE(lower(place_name), ''), visited_on::text)::text = ANY($2::text[])`,
     [tripId, stale]);
+}
+
+/**
+ * TR1ay R4 (owner decisions D3, D5): after `clearStaleDates`, in the same transaction, every city of THIS item left with an
+ * undated copy beside a sibling is merged by `cityMergePlan` (the one decision the Apply panel announces): the undated copies
+ * beside a dated one are removed, several undated copies become one, and the survivors are shown when any copy was. Rows are
+ * picked by `ctid`, read after the clearing (the table has no key, and copies may share every other column). Other items, the
+ * places and every city the plan does not name are untouched. The caller defers the repeat constraint around both steps.
+ */
+async function mergeClearedCities(q: Queryable, tripId: number): Promise<void> {
+  const rows = (await q.query<{ tid: string; name: string; parentKind: CityParentKind; code: string; visitedOn: string | null; onList: boolean }>(
+    `SELECT ctid::text AS tid, place_name AS name, parent_kind AS "parentKind", place_code AS code,
+            visited_on::text AS "visitedOn", on_list AS "onList"
+       FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'
+      ORDER BY visited_on NULLS FIRST, ctid`, [tripId])).rows;
+  const plan = cityMergePlan(rows);
+  if (plan.removed.length === 0) return;
+  const gone = new Set(plan.removed);
+  await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND ctid = ANY($2::tid[])`, [tripId, plan.removed.map((i) => rows[i].tid)]);
+  const reflag = rows.filter((r, i) => !gone.has(i) && plan.onList.has(cityIdentity(r)) && plan.onList.get(cityIdentity(r)) !== r.onList);
+  for (const flag of [true, false]) {
+    const tids = reflag.filter((r) => plan.onList.get(cityIdentity(r)) === flag).map((r) => r.tid);
+    if (tids.length > 0) await q.query(`UPDATE trip_places SET on_list = $3 WHERE trip_id = $1 AND ctid = ANY($2::tid[])`, [tripId, tids, flag]);
+  }
+  log.info('trip city visits merged', { count: plan.removed.length });
 }
 
 /**
@@ -925,7 +1061,14 @@ async function patchTripIn(client: PoolClient, id: number, body: TripPatchReques
   // resent without `visitedOn` whose kept date the new period no longer admits). Run after both lists are written; a patch
   // with no period key never clears.
   const periodEdited = body.precision !== undefined || body.start !== undefined || body.end !== undefined;
-  if (periodEdited) await clearStaleDates(client, id, datePeriod, today);
+  if (periodEdited) {
+    // TR1ay R4: the clear can leave a city's copies in a state the repeat rule forbids until the merge tidies it, so the
+    // constraint waits for both steps and is forced again before anything else in this transaction.
+    await client.query('SET CONSTRAINTS trip_places_city_repeat DEFERRED');
+    await clearStaleDates(client, id, datePeriod, today);
+    await mergeClearedCities(client, id);
+    await client.query('SET CONSTRAINTS trip_places_city_repeat IMMEDIATE');
+  }
   // TV1c (SPEC-TV1c.md Q11): an edit that can change the item's fare searches — its period, its flags, its members
   // (the passenger count) or its places — closes, in this same transaction, every open fare deal of the item whose
   // search the edited item no longer makes, so a Deal mark and a bell entry never outlive their search until the next

@@ -33,8 +33,9 @@ import { placesHref, resolveWho } from '@/lib/places/params';
 import { countryFlag } from '@/lib/places/flag';
 import { periodEndOf, periodStartOf } from '@/lib/domain/trips';
 import {
-  cityIdentity, cityLabel, type CityParentKind, type CitySource, type TripCity, type TripCityRequest,
+  cityIdentity, cityLabel, cityRepeatProblem, type CityParentKind, type CitySource, type TripCity, type TripCityRequest,
 } from '@b8/contracts/travelCities';
+import { cityMergePlan, mergedCities } from './cityRepeats';
 
 /**
  * The Travel page's list tab: one of the item tabs, `all` (both lists, Upcoming first then Past), or `ongoing` (owner
@@ -413,6 +414,12 @@ export interface FormCity {
   visitedOn?: string | null;
   /** TR1av: the end of the city's visit range as the end field holds it; null or absent for a single day. */
   visitedUntil?: string | null;
+  /**
+   * TR1ay: which copy of a repeated city this is, on the second and later copies only (1, 2, …; unique among the copies of
+   * one identity in the form). It keeps each copy's `dateSource` entry and chip key apart; the first copy, and every city
+   * held once, carries no key, so such an entry is exactly the object it was before. Never sent.
+   */
+  copy?: number;
 }
 
 /** The sentence beside an unresolved city: it is pinned on its state or country, not at a point of its own (R11). */
@@ -445,6 +452,18 @@ function cityForRequest(c: FormCity): TripCityRequest {
   return c.listKey !== undefined ? { listKey: c.listKey } : { parentKind: c.parentKind, code: c.code, name: c.name };
 }
 
+/**
+ * TR1ay: whether two city lists hold the same VISITS, whatever their order: the same identities with the same start and end
+ * days, each as often. For lists that hold every city once this is exactly "the same cities with the same dates".
+ */
+function sameCityVisits(a: readonly Pick<FormCity, 'name' | 'parentKind' | 'code' | 'visitedOn' | 'visitedUntil'>[], b: readonly Pick<FormCity, 'name' | 'parentKind' | 'code' | 'visitedOn' | 'visitedUntil'>[]): boolean {
+  const sig = (x: readonly Pick<FormCity, 'name' | 'parentKind' | 'code' | 'visitedOn' | 'visitedUntil'>[]) =>
+    x.map((c) => `${cityIdentity(c)}\u0000${dateOf(c.visitedOn) ?? ''}\u0000${untilOf(c.visitedOn, c.visitedUntil) ?? ''}`).sort();
+  const x = sig(a);
+  const y = sig(b);
+  return x.length === y.length && x.every((k, i) => k === y[i]);
+}
+
 /** Whether two city lists name the same cities (by the contract's identity), whatever their order. */
 export function sameCities(a: readonly Pick<FormCity, 'name' | 'parentKind' | 'code'>[], b: readonly Pick<FormCity, 'name' | 'parentKind' | 'code'>[]): boolean {
   if (a.length !== b.length) return false;
@@ -452,9 +471,54 @@ export function sameCities(a: readonly Pick<FormCity, 'name' | 'parentKind' | 'c
   return b.every((c) => x.has(cityIdentity(c)));
 }
 
-/** A stored city as the form starts with it. */
-function formCityOf(c: TripCity): FormCity {
-  return { name: c.name, parentKind: c.parentKind, code: c.code, source: c.source, visitedOn: c.visitedOn ?? null, ...untilKey(c.visitedOn, c.visitedUntil) };
+/** A stored city as the form starts with it (TR1ay: `copy` is its occurrence among the copies of its identity, from 1). */
+function formCityOf(c: TripCity, copy = 0): FormCity {
+  return { name: c.name, parentKind: c.parentKind, code: c.code, source: c.source, visitedOn: c.visitedOn ?? null, ...untilKey(c.visitedOn, c.visitedUntil), ...(copy > 0 ? { copy } : {}) };
+}
+
+/** TR1ay: the stored cities as the form holds them, the second and later copies of a repeated city numbered (`copy`). */
+function formCitiesOf(cities: readonly TripCity[]): FormCity[] {
+  const seen = new Map<string, number>();
+  return cities.map((c) => {
+    const n = seen.get(cityIdentity(c)) ?? 0;
+    seen.set(cityIdentity(c), n + 1);
+    return formCityOf(c, n);
+  });
+}
+
+/**
+ * TR1ay (R9): the form with `city` appended. A city the form already holds is added as one more copy (the next free `copy`
+ * number), with an empty start, whatever the caller passed: a repeat needs its own date, typed in its own field.
+ */
+export function addFormCity(v: TravelItemFormValue, city: FormCity): TravelItemFormValue {
+  const same = v.cities.filter((c) => cityIdentity(c) === cityIdentity(city));
+  if (same.length === 0) return { ...v, cities: [...v.cities, city] };
+  const { visitedOn: _on, visitedUntil: _until, copy: _copy, ...rest } = city;
+  const copy = Math.max(0, ...same.map((c) => c.copy ?? 0)) + 1;
+  return { ...v, cities: [...v.cities, { ...rest, visitedOn: null, copy }] };
+}
+
+/**
+ * TR1ay (R9, R10): the state of the form's repeated cities. `problem` is the contract's repeat rule (`cityRepeatProblem`) over
+ * the copies the user is still dating, so a copy with no start, or two copies sharing a day, holds the Save back. A copy that
+ * a period change blanked (it has a date in `dateSource` the typed period no longer admits) is not a problem but a merge:
+ * `merges` counts the copies the server's merge (`cityMergePlan`, the same decision) would drop, and the form says so instead.
+ */
+export function formCityRepeat(v: Pick<TravelItemFormValue, 'cities' | 'dateSource'>): { problem: 'undated' | 'overlap' | null; merges: number } {
+  const blanked = (c: FormCity) => dateOf(c.visitedOn) === null && citySourceKey(c) in v.dateSource;
+  const judged = v.cities.filter((c) => !blanked(c));
+  const problem = cityRepeatProblem(judged.map((c) => ({ identity: cityIdentity(c), visitedOn: dateOf(c.visitedOn), visitedUntil: untilOf(c.visitedOn, c.visitedUntil) })));
+  if (problem !== null) return { problem, merges: 0 };
+  return { problem: null, merges: cityMergePlan(v.cities.map((c) => ({ ...c, visitedOn: dateOf(c.visitedOn) }))).removed.length };
+}
+
+/**
+ * TR1ay: the form's cities as a request list may carry them: the copies a period change left undated beside a sibling are
+ * merged as the server would merge them (`mergedCities`), so the list never breaks the repeat rule. A list with no such copy
+ * is returned as it is.
+ */
+function sendableCities(cities: readonly FormCity[]): FormCity[] {
+  return mergedCities(cities.map((c) => ({ ...c, visitedOn: dateOf(c.visitedOn) })));
 }
 
 /** The answer "Yes" to "Did you go?": exactly this body, nothing else, so nothing but the answer can change. */
@@ -543,7 +607,8 @@ function cityWithDate(c: FormCity): TripCityRequest {
 
 /** The `dateSource` key of a place or a city: the same identities `samePlaces` and `sameCities` use. */
 const placeSourceKey = (p: TripItemPlaceKey) => `place\u0000${placeKey(p)}`;
-const citySourceKey = (c: Pick<FormCity, 'name' | 'parentKind' | 'code'>) => `city\u0000${cityIdentity(c)}`;
+// TR1ay: a later copy of a repeated city keys its own date by its `copy` number; the first copy keeps the old key.
+const citySourceKey = (c: Pick<FormCity, 'name' | 'parentKind' | 'code' | 'copy'>) => `city\u0000${cityIdentity(c)}${c.copy === undefined ? '' : `\u0000${c.copy}`}`;
 /** TR1av: the `dateSource` key of an entry's range END, beside its start's key. */
 const untilSourceKey = (key: string) => `until\u0000${key}`;
 
@@ -625,10 +690,10 @@ export function removeFormPlace(v: TravelItemFormValue, place: TripItemPlaceKey)
   return { ...v, places: v.places.filter((x) => !samePlaces([x], [place])), dateSource: withSource(withSource(v.dateSource, key, null), untilSourceKey(key), null) };
 }
 
-/** A city removed from the form, likewise. */
+/** A city removed from the form, likewise. TR1ay: only that copy of a repeated city (the same `copy`), never its siblings. */
 export function removeFormCity(v: TravelItemFormValue, city: FormCity): TravelItemFormValue {
   const key = citySourceKey(city);
-  return { ...v, cities: v.cities.filter((x) => !sameCities([x], [city])), dateSource: withSource(withSource(v.dateSource, key, null), untilSourceKey(key), null) };
+  return { ...v, cities: v.cities.filter((x) => !(sameCities([x], [city]) && x.copy === city.copy)), dateSource: withSource(withSource(v.dateSource, key, null), untilSourceKey(key), null) };
 }
 
 /**
@@ -737,7 +802,8 @@ export function createItemBody(v: TravelItemFormValue): Record<string, unknown> 
     return end === null ? { ...x, visitedOn: day } : { ...x, visitedOn: day, visitedUntil: end };
   };
   if (v.places.length > 0) body.places = v.places.map((p) => withDate(placeForRequest(p), p.visitedOn, p.visitedUntil));
-  if (v.cities.length > 0) body.cities = v.cities.map((c) => withDate(cityForRequest(c), c.visitedOn, c.visitedUntil));
+  // TR1ay: copies a period change left undated beside a sibling go as the server would merge them (`sendableCities`).
+  if (v.cities.length > 0) body.cities = sendableCities(v.cities).map((c) => withDate(cityForRequest(c), c.visitedOn, c.visitedUntil));
   if (v.memberIds.length > 0) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
   if (v.went) body.went = true;
   // TR1aw (R12): a type only when one is chosen, an airport only for Air with one picked; None sends neither key.
@@ -780,8 +846,9 @@ export function editItemBody(item: Pick<TripDetail, 'name' | 'note' | 'budget' |
   }
   if (!samePlaces(v.places, item.places) || datesDiffer(v.places, item.places, placeKey)) body.places = v.places.map(placeWithDate);
   // PL4: the cities likewise, as a whole list only when they changed; never resent just because places changed.
-  if (!sameCities(v.cities, item.cities) || datesDiffer<Pick<FormCity, 'name' | 'parentKind' | 'code' | 'visitedOn' | 'visitedUntil'>>(v.cities, item.cities, cityIdentity)) {
-    body.cities = v.cities.map(cityWithDate);
+  // TR1ay: compared visit by visit (`sameCityVisits`), so a repeated city's copies are not folded into one by their identity.
+  if (!sameCityVisits(v.cities, item.cities)) {
+    body.cities = sendableCities(v.cities).map(cityWithDate);
   }
   if (!sameMembers(v.memberIds, item.memberIds)) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
   if (v.went !== item.went) body.went = v.went;
@@ -806,16 +873,16 @@ export function formValueOf(item: Pick<TripDetail, 'name' | 'note' | 'budget' | 
     // TR1u: each place keeps its stored date (null for none) for its date field.
     // TR1av: and its end, as the key `visitedUntil` only when it has one (so an entry without a range is as before).
     places: item.places.map((p) => ({ ...placeForRequest(p), visitedOn: p.visitedOn ?? null, ...untilKey(p.visitedOn, p.visitedUntil) })),
-    cities: item.cities.map(formCityOf),
+    cities: formCitiesOf(item.cities),
     memberIds: [...item.memberIds],
     went: item.went,
     // TR1u: each stored date is also the entry's source copy (G3 B1).
     dateSource: Object.fromEntries([
       ...item.places.flatMap((p) => (dateOf(p.visitedOn) === null ? [] : [[placeSourceKey(p), p.visitedOn as string]])),
-      ...item.cities.flatMap((c) => (dateOf(c.visitedOn) === null ? [] : [[citySourceKey(c), c.visitedOn as string]])),
+      ...formCitiesOf(item.cities).flatMap((c) => (dateOf(c.visitedOn) === null ? [] : [[citySourceKey(c), c.visitedOn as string]])),
       // TR1av: each stored end is its entry's source end.
       ...item.places.flatMap((p) => { const e = untilOf(p.visitedOn, p.visitedUntil); return e === null ? [] : [[untilSourceKey(placeSourceKey(p)), e]]; }),
-      ...item.cities.flatMap((c) => { const e = untilOf(c.visitedOn, c.visitedUntil); return e === null ? [] : [[untilSourceKey(citySourceKey(c)), e]]; }),
+      ...formCitiesOf(item.cities).flatMap((c) => { const e = untilOf(c.visitedOn, c.visitedUntil); return e === null ? [] : [[untilSourceKey(citySourceKey(c)), e]]; }),
     ]),
   };
 }

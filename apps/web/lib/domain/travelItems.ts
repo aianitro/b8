@@ -21,7 +21,7 @@
 import { TRIP_UNDATED_LABEL, compareTripItemPlaces, type TripItemPlace, type TripPrecision, type TripTab } from '@b8/contracts/trips';
 import { tripIsPast } from '@b8/contracts/travel';
 import { isPlaceInCatalog, type PlaceKind } from '@b8/contracts/places';
-import { compareTripCities, type CityParentKind, type CitySource, type TripCity } from '@b8/contracts/travelCities';
+import { compareTripCities, compareTripCityVisits, type CityParentKind, type CitySource, type TripCity } from '@b8/contracts/travelCities';
 import { periodEndOf, periodLabel, periodStartOf, sortForTab, spansTwoYears, type TripOrderKey } from './trips';
 
 // ─── The period ─────────────────────────────────────────────────────────────────────────────────
@@ -179,7 +179,9 @@ function cityParentInCatalog(c: { parentKind: CityParentKind; code: string }): b
 /**
  * The payload's `cities` from the stored rows: an orphan parent is left out (as `itemPlacesOf` leaves out an orphan place),
  * the coordinates are dropped (an item response never carries them, SPEC.md R15), and the result is in
- * `compareTripCities` order, the contract's comparator itself, which equals the database's `COLLATE "C"` order.
+ * `compareTripCities` order, the contract's comparator itself, which equals the database's `COLLATE "C"` order. TR1ay: one
+ * entry per stored copy; the copies of a repeated city follow one another by start day (`compareTripCityVisits`, which is
+ * `compareTripCities` for a city held once).
  */
 export function itemCitiesOf(rows: readonly StoredItemCity[]): TripCity[] {
   return rows
@@ -187,7 +189,7 @@ export function itemCitiesOf(rows: readonly StoredItemCity[]): TripCity[] {
     // TR1am: `onList` is always present in the payload. A row read without the column (none of the item reads) means a
     // city nobody has hidden, which is the column's own default, so it reads true; a stored false is kept as false.
     .map((r): TripCity => ({ name: r.name, parentKind: r.parentKind, code: r.code, source: r.source, visitedOn: r.visitedOn ?? null, visitedUntil: r.visitedUntil ?? null, onList: r.onList !== false }))
-    .sort(compareTripCities);
+    .sort(compareTripCityVisits);
 }
 
 /**

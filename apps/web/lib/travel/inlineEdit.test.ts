@@ -229,8 +229,10 @@ describe('9. cities add', () => {
       ],
     }));
   });
-  it('refuses a duplicate city with the sentence', () => {
-    expect(cityAdd(ITEM, { name: 'zqtown', parentKind: 'country', code: 'FR' })).toEqual({ kind: 'refused', message: CITY_DUPLICATE });
+  // TR1ay (R9): a city already on the item is no longer a duplicate but another visit, which needs its own date; without
+  // one it is refused with the contract's sentence (naming no place and no date). CITY_DUPLICATE stays for Undo.
+  it('refuses a repeat of a city without its own date with the repeat sentence', () => {
+    expect(cityAdd(ITEM, { name: 'zqtown', parentKind: 'country', code: 'FR' })).toEqual({ kind: 'refused', message: 'A repeated city needs a separate date for every visit.' });
     expect(CITY_DUPLICATE).toBe('That city is already on this item.');
   });
 });

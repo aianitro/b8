@@ -32,7 +32,9 @@
 // VISIT DATE (TR1u, plan/tasks/TR1u-place-visit-date/). A city may carry one optional exact day, `visitedOn` (`YYYY-MM-DD`),
 // stored beside it. In a request the key is three-state: ABSENT keeps the date the same city already has on the item (and means
 // no date for a city that is new on it), `null` clears it, a text sets it. `visitedOn` is NOT a form selector (the union below is
-// still exactly one of `{ listKey }` and the typed form) and is NOT part of a city's identity, order or duplicate rule. The
+// still exactly one of `{ listKey }` and the typed form) and is NOT part of a city's identity (since TR1ay it does address ONE
+// VISIT of a repeated city and is judged by the repeat rule below; the paragraph REPEATED VISITS is the authority where it
+// differs from this one). The
 // shape rule here is only "a real calendar day, 1900 to 2100"; whether the day lies inside the item's period is trips.ts's
 // `tripPlaceDateProblem` and the store's. In a response `visitedOn` is the text or `null` ("no date given"), never "".
 //
@@ -55,6 +57,22 @@
 //         Body `{ parentKind, code, name, onList }`, all four required. Changes that one row's flag and nothing else. 404 when the
 //         item or the city does not exist or the identity names a non-city row; 400 INVALID_INPUT for any other body shape.
 //         Never inserts, deletes or calls a geocoder. A read-scope token is refused (a write).
+//
+// REPEATED VISITS (TR1ay, plan/tasks/TR1ay-repeat-city-visits/, owner decisions D1 to D5). ONE item may hold the SAME city (same
+// `cityIdentity`) more than once, each copy being one visit with its own `visitedOn` and optional `visitedUntil`. Cities only:
+// `places` keep "once per item". THE REPEAT RULE: a city named more than once needs EVERY copy to state `visitedOn` as text (an
+// absent or `null` start is undated, and an undated copy may only be the city's sole copy) and no two copies may share a day.
+// A copy's days are `visitedOn` through `visitedUntil`, or the single day `visitedOn` when the end is absent or null; both ends
+// are INCLUSIVE, so 14 to 18 Mar and 18 to 20 Mar overlap on the 18th and are refused, while 14 to 18 and 19 to 20 are accepted.
+// The pure rule is `cityRepeatProblem`, shared by this file's two array schemas, the store (which also judges cross-form
+// repeats after resolving a list key) and the page. In a REQUEST a copy whose `visitedUntil` is absent is judged as a single day
+// (the stored end is never looked up by the pure rule). In a RESPONSE the copies of one identity are ADJACENT, ascending by
+// `visitedOn`, and agree on `name`, `source` and `onList` (the store writes one name per identity, and the flag is the city's,
+// not the visit's); across identities the order is still `compareTripCities`; the cap counts every visit.
+// A VISIT IS ADDRESSED by `cityVisitAddress`: the identity plus its start day (unique on an item by the rule); an undated sole
+// copy is addressed by the identity alone. Counts, map pins, tooltips and first-time marks treat the repeats as ONE city whose
+// EARLIEST visit decides its label (`earliestTripCity`). The city-list toggle below is unchanged: it writes the city's flag on
+// every copy and answers the earliest copy.
 //
 // Layering: `zod`, `./places` and `./placePlans` only (the catalog lookups and the typed-name rule are shared, not copied).
 // trips.ts and travel.ts import this file, so it must not import either of them. No `next/*`, no `pg`, no `lib/**`, no clock,
@@ -201,6 +219,120 @@ export function compareTripCities(
   return compareCodePoints(a.name, b.name);
 }
 
+// ─── Repeated visits (TR1ay) ─────────────────────────────────────────────────────────────────
+
+/** The refusal sentences of the repeat rule. Neither names a place or a date; the form and the 400 body use these exact texts. */
+export const CITY_REPEAT_UNDATED_MESSAGE = 'A repeated city needs a separate date for every visit.';
+export const CITY_REPEAT_OVERLAP_MESSAGE = "Visits to the same city can't overlap.";
+
+/** The day fields of one visit, as a request or a response carries them. Absent and `null` both mean "no start" / "single day". */
+export interface CityVisitDays {
+  visitedOn?: string | null | undefined;
+  visitedUntil?: string | null | undefined;
+}
+
+/**
+ * The inclusive day range of one visit as `YYYY-MM-DD` text: `visitedOn` through `visitedUntil`, or the single day `visitedOn`
+ * when the end is absent or null. `null` for an undated visit. An end that is not strictly after the start is treated as a single
+ * day (another rule refuses it; this function never throws and reads no clock). Days compare as text: the width is fixed.
+ */
+export function cityVisitRange(v: CityVisitDays): { from: string; to: string } | null {
+  if (typeof v.visitedOn !== 'string') return null;
+  const to = typeof v.visitedUntil === 'string' && v.visitedUntil > v.visitedOn ? v.visitedUntil : v.visitedOn;
+  return { from: v.visitedOn, to };
+}
+
+/** Whether two DATED visits share a day (inclusive at both ends). `false` when either is undated: that is the other half of the rule. */
+export function cityVisitsOverlap(a: CityVisitDays, b: CityVisitDays): boolean {
+  const ra = cityVisitRange(a);
+  const rb = cityVisitRange(b);
+  if (ra === null || rb === null) return false;
+  return ra.from <= rb.to && rb.from <= ra.to;
+}
+
+/**
+ * The repeat rule over a list of visits, each tagged with the identity of the city it belongs to (any string that is equal for
+ * one city: `cityIdentity` for a named city, a key of your own for a `{ listKey }` entry). For every identity named at least twice:
+ * `'undated'` when any copy has no start day, else `'overlap'` when two copies share a day, else fine. `null` when every identity
+ * that repeats is dated and disjoint; an identity named once is never judged. The first problem found is returned, `'undated'`
+ * before `'overlap'`. Pure: no order of the input matters.
+ */
+export function cityRepeatProblem(
+  visits: readonly ({ identity: string } & CityVisitDays)[],
+): 'undated' | 'overlap' | null {
+  const groups = new Map<string, ({ identity: string } & CityVisitDays)[]>();
+  for (const v of visits) {
+    const held = groups.get(v.identity);
+    if (held === undefined) groups.set(v.identity, [v]);
+    else held.push(v);
+  }
+  let overlap = false;
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const ranges: { from: string; to: string }[] = [];
+    for (const v of group) {
+      const r = cityVisitRange(v);
+      if (r === null) return 'undated';
+      ranges.push(r);
+    }
+    ranges.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+    let reach = '';
+    for (const r of ranges) {
+      if (reach !== '' && r.from <= reach) overlap = true;
+      if (r.to > reach) reach = r.to;
+    }
+  }
+  return overlap ? 'overlap' : null;
+}
+
+/** The message of a repeat-rule problem (`CITY_REPEAT_UNDATED_MESSAGE` or `CITY_REPEAT_OVERLAP_MESSAGE`). */
+export function cityRepeatMessage(problem: 'undated' | 'overlap'): string {
+  return problem === 'undated' ? CITY_REPEAT_UNDATED_MESSAGE : CITY_REPEAT_OVERLAP_MESSAGE;
+}
+
+/**
+ * How one visit of a city is addressed on an item (R1): the identity plus the start day, `''` for an undated copy. Unique on an
+ * item by the repeat rule. A whole-list write matches a stored visit to an entry by this address.
+ */
+export function cityVisitAddress(c: { parentKind: CityParentKind; code: string; name: string; visitedOn?: string | null | undefined }): string {
+  return `${cityIdentity(c)}\u0000${typeof c.visitedOn === 'string' ? c.visitedOn : ''}`;
+}
+
+/**
+ * The order of an item's city VISITS: `compareTripCities`, then the start day ascending (an undated visit first; an undated copy
+ * has no siblings, so this only breaks ties between copies of one city). Copies of one identity are adjacent in this order only
+ * when they carry one name: the store writes one name per identity.
+ */
+export function compareTripCityVisits(
+  a: { parentKind: CityParentKind; code: string; name: string; visitedOn?: string | null | undefined },
+  b: { parentKind: CityParentKind; code: string; name: string; visitedOn?: string | null | undefined },
+): number {
+  const byCity = compareTripCities(a, b);
+  if (byCity !== 0) return byCity;
+  const sa = typeof a.visitedOn === 'string' ? a.visitedOn : '';
+  const sb = typeof b.visitedOn === 'string' ? b.visitedOn : '';
+  return sa === sb ? 0 : sa < sb ? -1 : 1;
+}
+
+/**
+ * The EARLIEST visit of one city among `visits` (all copies of one identity): the smallest `visitedOn`; a dated visit beats an
+ * undated one; a tie keeps the first given. `undefined` for an empty list. This is the copy whose label, New mark and reply
+ * position stand for the whole city.
+ */
+export function earliestTripCity<T extends CityVisitDays>(visits: readonly T[]): T | undefined {
+  let best: T | undefined;
+  for (const v of visits) {
+    if (best === undefined) {
+      best = v;
+      continue;
+    }
+    const bo = best.visitedOn;
+    const vo = v.visitedOn;
+    if (typeof vo === 'string' && (typeof bo !== 'string' || vo < bo)) best = v;
+  }
+  return best;
+}
+
 /**
  * 'Zqtown, Illinois': the name, a comma, the parent's catalog name; `null` when the parent is not in the catalog. It reuses
  * `planPlaceLabel`, so a typed place and a city read alike everywhere.
@@ -299,23 +431,25 @@ export const TripCityRequestSchema = z.union([TripCityListRequestSchema, TripCit
 export type TripCityRequest = z.infer<typeof TripCityRequestSchema>;
 
 /**
- * `cities` in a body: at most `TRIP_MAX_CITIES`, no identity twice (a duplicate is refused without echoing it). A `listKey` has
- * no name until the server resolves it, so this pure rule covers typed forms and two equal keys; the server refuses the
- * cross-form duplicate after resolution with the same message.
+ * `cities` in a body: at most `TRIP_MAX_CITIES` VISITS (TR1ay: the cap counts every copy), and a city named more than once obeys
+ * the repeat rule (`cityRepeatProblem`: every copy states `visitedOn` as text, no two copies share a day). A violation is one
+ * issue on this array whose message is `CITY_REPEAT_UNDATED_MESSAGE` or `CITY_REPEAT_OVERLAP_MESSAGE`, echoing no name and no
+ * date. A `listKey` has no name until the server resolves it, so this pure rule covers typed forms and two equal keys; the
+ * server judges the cross-form repeat after resolution with the same rule and messages. An absent `visitedUntil` is judged as a
+ * single day here; the stored end is the store's.
  */
 export const TripCitiesRequestSchema = z
   .array(TripCityRequestSchema)
   .max(TRIP_MAX_CITIES)
   .superRefine((cities, ctx) => {
-    const seen = new Set<string>();
-    for (const c of cities) {
-      const key = 'listKey' in c ? `list\u0000${c.listKey}` : cityIdentity(c);
-      if (seen.has(key)) {
-        ctx.addIssue({ code: 'custom', message: 'must not name a city twice' });
-        return;
-      }
-      seen.add(key);
-    }
+    const problem = cityRepeatProblem(
+      cities.map((c) => ({
+        identity: 'listKey' in c ? `list\u0000${c.listKey}` : cityIdentity(c),
+        visitedOn: c.visitedOn,
+        visitedUntil: c.visitedUntil,
+      })),
+    );
+    if (problem !== null) ctx.addIssue({ code: 'custom', message: cityRepeatMessage(problem) });
   });
 
 // ─── Responses ───────────────────────────────────────────────────────────────────────────────
@@ -352,22 +486,44 @@ export type TripCity = z.infer<typeof TripCitySchema>;
 export const TripCityOnListResponseSchema = z.strictObject({ city: TripCitySchema });
 export type TripCityOnListResponse = z.infer<typeof TripCityOnListResponseSchema>;
 
-/** `cities` in a response: strictly ascending by `compareTripCities`, no identity twice, at most `TRIP_MAX_CITIES`. */
+/**
+ * `cities` in a response (TR1ay): one entry per VISIT, at most `TRIP_MAX_CITIES`. Across identities strictly ascending by
+ * `compareTripCities`; the copies of one identity are ADJACENT, strictly ascending by `visitedOn`, agree on `name`, `source` and
+ * `onList`, and obey the repeat rule (every copy dated, no shared day). A city held once is exactly as before.
+ */
 export const TripCitiesResponseSchema = z
   .array(TripCitySchema)
   .max(TRIP_MAX_CITIES)
   .superRefine((cities, ctx) => {
-    for (let i = 1; i < cities.length; i += 1) {
+    const ORDER = 'must be in the fixed order and distinct';
+    const seen = new Set<string>();
+    for (let i = 0; i < cities.length; i += 1) {
       const cur = cities[i];
-      const prev = cities[i - 1];
-      if (cur === undefined || prev === undefined || compareTripCities(prev, cur) >= 0) {
-        ctx.addIssue({ code: 'custom', message: 'must be in the fixed order and distinct' });
+      const prev = i === 0 ? undefined : cities[i - 1];
+      if (cur === undefined) continue;
+      const id = cityIdentity(cur);
+      if (prev !== undefined && cityIdentity(prev) === id) {
+        // The next visit of the same city: ascending by start. An undated copy is left to the repeat rule below.
+        if (typeof prev.visitedOn === 'string' && typeof cur.visitedOn === 'string' && prev.visitedOn >= cur.visitedOn) {
+          ctx.addIssue({ code: 'custom', message: ORDER });
+          return;
+        }
+        if (cur.name !== prev.name || cur.source !== prev.source || cur.onList !== prev.onList) {
+          ctx.addIssue({ code: 'custom', message: 'visits to one city must share its name, source and list flag' });
+          return;
+        }
+        continue;
+      }
+      if ((prev !== undefined && compareTripCities(prev, cur) >= 0) || seen.has(id)) {
+        ctx.addIssue({ code: 'custom', message: ORDER });
         return;
       }
+      seen.add(id);
     }
-    if (new Set(cities.map(cityIdentity)).size !== cities.length) {
-      ctx.addIssue({ code: 'custom', message: 'must not name a city twice' });
-    }
+    const problem = cityRepeatProblem(
+      cities.map((c) => ({ identity: cityIdentity(c), visitedOn: c.visitedOn, visitedUntil: c.visitedUntil })),
+    );
+    if (problem !== null) ctx.addIssue({ code: 'custom', message: cityRepeatMessage(problem) });
   });
 
 /** `GET /travel/cities/search?q=`: trimmed, 2 to 60 characters. */

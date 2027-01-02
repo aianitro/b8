@@ -31,7 +31,10 @@ import {
   TRIP_NAME_MAX, TRIP_NOTE_MAX, type TripDetail, type TripItemPlace, type TripItemPlaceKey, type TripLine, type TripLineKind,
   type TripMode, type TripPrecision,
 } from '@b8/contracts/trips';
-import type { TripCity, TripCityOnListRequest, TripCityRequest } from '@b8/contracts/travelCities';
+import {
+  cityIdentity, cityRepeatMessage, cityRepeatProblem, type TripCity, type TripCityOnListRequest, type TripCityRequest,
+} from '@b8/contracts/travelCities';
+import { cityMergePlan, isSameVisit } from './cityRepeats';
 import { KIND_LABEL } from '@/lib/tripsClient';
 import {
   blankStaleDates, editItemBody, formValueOf, offersAlreadyWent, offersNoDate, placeDateBounds, sameCities, samePlaces,
@@ -201,6 +204,17 @@ export function staleDateSentence(n: number): string {
   return `${n} visit date${n === 1 ? '' : 's'} will be cleared`;
 }
 
+/**
+ * TR1ay (R10): how many copies of repeated cities the server's merge would drop if the panel's period were applied: the
+ * clearing the panel already counts (`blankStaleDates`, the server's rule), then `cityMergePlan`, the very decision the store
+ * runs after its own clearing. 0 when nothing merges or while the period cannot be judged; the panel then says nothing more.
+ */
+export function cityMergeCount(item: EditableItem, p: PeriodDraft, today: string): number {
+  if (periodNotReady(p, today)) return 0;
+  const after = blankStaleDates({ ...formValueOf(item), dated: p.dated, precision: p.precision, start: p.start, end: p.end }, today, endOpen(p));
+  return cityMergePlan(after.cities.map((c, i) => ({ ...c, onList: item.cities[i]?.onList }))).removed.length;
+}
+
 // ─── Members ─────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -232,11 +246,39 @@ export function placeAdd(item: EditableItem, place: TripItemPlaceKey): Outcome {
   return changed(item, { places: [...item.places.map(placeEntry), { ...entry, visitedOn: place.visitedOn ?? null }] }, ['places']);
 }
 
-/** A city picked in City mode: the whole `cities` list (never `places`); a duplicate is refused. */
-export function cityAdd(item: EditableItem, city: FormCity): Outcome {
-  if (item.cities.some((c) => sameCities([c], [city]))) return refused(CITY_DUPLICATE);
+/**
+ * A city picked in City mode: the whole `cities` list (never `places`). TR1ay (R9): a city already on the item may be added
+ * again as another visit, but only with its own start day (`city.visitedOn`, and `visitedUntil` for a range): with none it is
+ * refused with the contract's undated sentence, a day outside the stored period (with `today`) as any date is, and a visit
+ * that shares a day with a sibling with the overlap sentence. Neither sentence names the place or a date.
+ */
+export function cityAdd(item: EditableItem, city: FormCity, today?: string): Outcome {
   const v = formValueOf(item);
-  return changed(item, { cities: [...v.cities, { ...city, visitedOn: city.visitedOn ?? null }] }, ['cities']);
+  const repeat = item.cities.some((c) => sameCities([c], [city]));
+  const day = typeof city.visitedOn === 'string' && city.visitedOn !== '' ? city.visitedOn : null;
+  const until = day !== null && typeof city.visitedUntil === 'string' && city.visitedUntil > day ? city.visitedUntil : null;
+  if (repeat) {
+    if (day === null) return refused(cityRepeatMessage('undated'));
+    if (today !== undefined) {
+      const refusal = rangeRefusal(day, until, storedDateBounds(item, today));
+      if (refusal !== null) return refusal;
+    }
+  }
+  const { copy: _copy, visitedUntil: _until, ...rest } = city;
+  const entry: FormCity = until === null ? { ...rest, visitedOn: city.visitedOn ?? null } : { ...rest, visitedOn: day, visitedUntil: until };
+  const next = [...v.cities, entry];
+  const problem = repeatProblemOf(next);
+  if (problem !== null) return refused(cityRepeatMessage(problem));
+  return changed(item, { cities: next }, ['cities']);
+}
+
+/** TR1ay: the contract's repeat rule over a form city list (undefined and '' are no start). */
+function repeatProblemOf(cities: readonly FormCity[]): 'undated' | 'overlap' | null {
+  return cityRepeatProblem(cities.map((c) => ({
+    identity: cityIdentity(c),
+    visitedOn: typeof c.visitedOn === 'string' && c.visitedOn !== '' ? c.visitedOn : null,
+    visitedUntil: c.visitedUntil ?? null,
+  })));
 }
 
 /** × on a place: the whole list without it, every other entry with its own date. */
@@ -244,9 +286,9 @@ export function placeRemove(item: EditableItem, place: TripItemPlaceKey): Outcom
   return changed(item, { places: item.places.filter((p) => !samePlaces([p], [place])).map(placeEntry) }, ['places']);
 }
 
-/** × on a city, likewise. */
-export function cityRemove(item: EditableItem, city: Pick<TripCity, 'name' | 'parentKind' | 'code'>): Outcome {
-  return changed(item, { cities: formValueOf(item).cities.filter((c) => !sameCities([c], [city])) }, ['cities']);
+/** × on a city, likewise. TR1ay (R7): on a repeated city only THAT visit (the one with `city.visitedOn`) goes. */
+export function cityRemove(item: EditableItem, city: Pick<TripCity, 'name' | 'parentKind' | 'code'> & { visitedOn?: string | null }): Outcome {
+  return changed(item, { cities: formValueOf(item).cities.filter((c) => !isSameVisit(item.cities, c, city)) }, ['cities']);
 }
 
 /** Undo of a removed place: it comes back WITH its visit date; refused (not doubled) if it was added again meanwhile. */
@@ -264,14 +306,24 @@ export function placeUndo(item: EditableItem, removed: TripItemPlace): Outcome {
  * entry is the form's own, with no key, so the server keeps each city's stored flag and no stale `true` is ever sent.
  */
 export function cityUndo(item: EditableItem, removed: TripCity): Outcome {
-  if (item.cities.some((c) => sameCities([c], [removed]))) return refused(CITY_DUPLICATE);
+  // TR1ay (R7): the removed VISIT comes back beside the copies still there; the same visit back already (or an undated copy
+  // beside any) is the old duplicate, and a return that would share a day with a copy added meanwhile breaks the repeat rule
+  // and is refused with its sentence, never swallowed.
+  const siblings = item.cities.filter((c) => sameCities([c], [removed]));
+  if (siblings.some((c) => (c.visitedOn ?? null) === (removed.visitedOn ?? null))) return refused(CITY_DUPLICATE);
   const back: FormCity = {
     name: removed.name, parentKind: removed.parentKind, code: removed.code, source: removed.source, visitedOn: removed.visitedOn ?? null,
     // TR1av: and with its range end, when it had one.
     ...(typeof removed.visitedUntil === 'string' ? { visitedUntil: removed.visitedUntil } : {}),
   };
-  const out = changed(item, { cities: [...formValueOf(item).cities, back] }, ['cities']);
-  if (out.kind !== 'save' || removed.onList !== false) return out;
+  const next = [...formValueOf(item).cities, back];
+  const problem = repeatProblemOf(next);
+  if (problem !== null) return refused(siblings.length > 0 && typeof removed.visitedOn !== 'string' ? CITY_DUPLICATE : cityRepeatMessage(problem));
+  const out = changed(item, { cities: next }, ['cities']);
+  // TR1ay (G3 N2): the flag is the CITY's. With copies still on the item their stored flag is the current one (it may have
+  // changed since the removal, by the eye), so nothing is stated and the server keeps it; the removed copy's snapshot of
+  // the flag is used only when no copy remains.
+  if (out.kind !== 'save' || siblings.length > 0 || removed.onList !== false) return out;
   const cities = (out.body.cities as TripCityRequest[]).map((c) =>
     (!('listKey' in c) && sameCities([c], [removed]) ? { ...c, onList: false } : c));
   return { kind: 'save', body: { ...out.body, cities } };
@@ -355,19 +407,24 @@ export function placeDate(item: EditableItem, place: TripItemPlaceKey, day: stri
   }, ['places']);
 }
 
-/** A city's visit date (and TR1av: its range end), likewise. */
-export function cityDate(item: EditableItem, city: Pick<TripCity, 'name' | 'parentKind' | 'code'>, day: string | null, today: string, until?: string | null): Outcome {
-  const stored = item.cities.find((c) => sameCities([c], [city])) ?? {};
+/**
+ * A city's visit date (and TR1av: its range end), likewise. TR1ay (R7): on a repeated city the visit named by
+ * `city.visitedOn` changes and its siblings keep theirs; a change that leaves a copy undated beside a sibling, or two copies
+ * sharing a day, is refused with the contract's sentence before anything is sent.
+ */
+export function cityDate(item: EditableItem, city: Pick<TripCity, 'name' | 'parentKind' | 'code'> & { visitedOn?: string | null }, day: string | null, today: string, until?: string | null): Outcome {
+  const stored = item.cities.find((c) => isSameVisit(item.cities, c, city)) ?? {};
   const end = endFor(stored, day, until);
   const refusal = rangeRefusal(day, end, storedDateBounds(item, today));
   if (refusal !== null) return refusal;
-  return changed(item, {
-    cities: formValueOf(item).cities.map((c) => {
-      if (!sameCities([c], [city])) return c;
-      const { visitedUntil: _drop, ...rest } = c;
-      return end === null ? { ...rest, visitedOn: day } : { ...rest, visitedOn: day, visitedUntil: end };
-    }),
-  }, ['cities']);
+  const cities = formValueOf(item).cities.map((c) => {
+    if (!isSameVisit(item.cities, c, city)) return c;
+    const { visitedUntil: _drop, ...rest } = c;
+    return end === null ? { ...rest, visitedOn: day } : { ...rest, visitedOn: day, visitedUntil: end };
+  });
+  const problem = repeatProblemOf(cities);
+  if (problem !== null) return refused(cityRepeatMessage(problem));
+  return changed(item, { cities }, ['cities']);
 }
 
 // ─── The inline range editor of a line (TR1av R8) ───────────────────────────────────────────────
