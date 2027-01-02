@@ -97,9 +97,9 @@ const DATED: TripDetail = {
 // Trip type icon switch re-pin (owner 2027-01-01): only the Trip type radiogroup changed; cut out, the bytes equal the TR1aw values.
 const T6 = {
   // Trip type moved under Who went (owner 2027-01-01): a pure move of the mode block (plus mt-2 to mt-3), re-pinned.
-  noDatesFull: '3967fa4d40bca82f2afe0dc27fa65c509125f054cea7aaa460a53e1151768bba',
+  noDatesFull: 'd2ab6b519ac1978e823dfef4604429324b7b9e141b968b698c1c79b5c349b35c',
   noDatesPlaces: '4c192bc2c4fd558d737b957ee8c74dae95afe5524f2a2f50c7da98ace09bd1ff',
-  datedFull: '36cd2afd211703c61e268742baf857e8777998b607a43d0881d7ebaf2d5f7d36',
+  datedFull: 'cb2581447e91bb2abb6c2661cf46bb90bb5f73ddcb570d2eac5357bc1b59850c',
   datedPlaces: '49c7536ac2b9fc11a7e737d5a027041f5e3c85752b78bcb7c00c4ad141076ae1',
 };
 

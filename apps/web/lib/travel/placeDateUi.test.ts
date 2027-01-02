@@ -77,7 +77,7 @@ const NO_DATES: TripDetail = {
 // cut out the markup equals the value pinned before (measured and recorded there).
 // Trip type icon switch re-pin (owner 2027-01-01): only the Trip type radiogroup changed; cut out, the bytes equal the TR1aw values.
 // Trip type moved under Who went (owner 2027-01-01): a pure move of the mode block (plus mt-2 to mt-3), re-pinned.
-const T6_SHA = '76bbd747533bb70c43ccdeddfda2c2c41c55a32b931b283e4094a82d1d6429fe';
+const T6_SHA = '8c26f8556bd1d9dc444b9dbb89f07cefb77c9efc5fc310c110097be3e9aa2fdb';
 
 /** The same item with dates: a later-sorting place on an earlier day, an undated place between dated ones, ties, a city first. */
 const DATED: TripDetail = {

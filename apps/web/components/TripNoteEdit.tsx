@@ -1,7 +1,7 @@
 'use client';
 
 // Travel (TR1w, plan/tasks/TR1w-trip-inline-edit/SPEC.md, ITEM.md R5) — the item's note, edited where it is read. A note is
-// shown as before (wrapped, line breaks kept) inside a button named "Edit note"; no note shows a muted "Add a note". The
+// shown as before (wrapped, line breaks kept) inside a button named "Edit note"; no note shows nothing (TR1ba). The
 // edit is a textarea that grows with its text: CSS `field-sizing: content` where the browser has it, and a row count that
 // follows the typed lines where it does not, so no inline style is needed. Leaving the field saves (`{ note }` only); Esc
 // puts the old note back and saves nothing; Enter is a new line, as in any note. Focus returns to the button either way.
@@ -56,10 +56,5 @@ export default function TripNoteEdit({ note, onSave, onEdit }: {
       className="mt-2 block min-h-11 w-full min-w-0 rounded-md text-left text-sm text-gray-600 whitespace-pre-wrap break-words hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10 sm:min-h-0">
       {note}
     </button>
-  ) : (
-    <button ref={trigger} type="button" onClick={open} data-item-note-add=""
-      className="mt-2 block min-h-11 rounded-md text-left text-sm text-gray-400 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10 sm:min-h-0">
-      Add a note
-    </button>
-  );
+  ) : null;
 }
