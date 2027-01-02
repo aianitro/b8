@@ -4,9 +4,10 @@
 //
 // THE FIELDS. A name (required), the period in exact days, a month or a year with the month behaviour of the former trip
 // form (one Month field, "+ Spans several months" for the end), OR "No date" (an undated item, which the form says will be
-// in Past); a budget (blank is none, as the former trip form had it), a note, the places (any number: a catalog country,
+// in Past); a budget (blank is none, as the former trip form had it), the places (any number: a catalog country,
 // territory, US state or national park, or a city, picked from one search field since TR1ac, `TripPlaceAdder`), the household
-// members who went (one toggle each), and "We already went" (D12), shown only where `offersAlreadyWent` allows it.
+// members who went (one toggle each), and "We already went" (D12), shown only where `offersAlreadyWent` allows it. No
+// note field since TR1ba (an existing note is edited on the item page).
 //
 // WHAT IS SENT IS DECIDED BY PURE FUNCTIONS (`createItemBody`, `editItemBody` in lib/travel/travelPage.ts, unit-tested):
 // Add sends no period key for an undated item; Edit sends only what changed, `places` and `memberIds` as whole lists
@@ -344,10 +345,6 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
             aria-label="Budget" inputMode="decimal" placeholder="0.00" autoComplete="off" maxLength={13} className={`${FIELD} font-mono`} />
         </label>
       </div>
-      <label className="block min-w-0">
-        <span className={LABEL}>Note <span className="font-normal text-gray-400">(optional)</span></span>
-        <textarea value={v.note} onChange={(e) => set({ note: e.target.value })} maxLength={500} rows={2} disabled={busy} aria-label="Note" className={FIELD} />
-      </label>
 
       {error ? <p data-item-error="" className="text-sm text-red-500">{error}</p> : null}
       <div className="flex flex-wrap items-center gap-3">

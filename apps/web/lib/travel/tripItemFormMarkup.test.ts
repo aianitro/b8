@@ -115,11 +115,11 @@ const CASES = {
 // Trip type icon switch re-pin (owner 2027-01-01): only the Trip type radiogroup changed; cut out, the bytes equal the TR1aw values.
 // Trip type moved below Who went (owner 2027-01-01): a pure move of the Trip type block; Edit cases unchanged.
 const HASHES: Record<keyof typeof CASES, string> = {
-  addBlank: 'fa9ecd72bf6e3d4b0ba253e42eb6befbdf80a8804c76813c60fb335b32eae03d',
-  addWithPlaces: '550b8669700e83e5b26b14492f57198b49b34734bbaed06987229cd00535d6d8',
-  editDated: '594a669e0bfecf9d98e91b69c964eb51b3205698213e1a240e4a5c0654928d7d',
-  editPending: 'a7e4f0eb5cf9c57c592957fbc88b7358e6b5a4c7173eb187ca69f9f4705c2017',
-  editUndated: '2b630e679016ec8d09f0b1904a1ab6f4ffc845986ce70df14de018071b8a7d18',
+  addBlank: 'ce2467e97915dfbbdca1403501683bd2caf161a793fd6cf3fbb3d08a06ced05b',
+  addWithPlaces: '775759a58b26075233f7e517f7fd4b317f33de85bb4f38632b8e0e2605e71c86',
+  editDated: '6e5b6ff8f7f925f323e8a71fdd771b58d1e6c9faac59410c838a24b9b63d830a',
+  editPending: 'a59ae8c6e336fd3172122e21a9af33bf647577b658d91aa5598988714a8f00a5',
+  editUndated: '817f47a97be410f3960fad1c67d47ce7dea2a8b6e4ce669d39e11a9eb2a1a0c1',
 };
 
 describe('TR1ac P1: TripItemForm renders byte for byte as at HEAD 108f020 outside the place adder', () => {
