@@ -306,7 +306,8 @@ describe('TV1-C5 counts', () => {
       item({ id: 1, places: [{ kind: 'park', code: 'yell' }, { kind: 'park', code: 'zion' }] }),
       item({ id: 2, ...upcoming, places: [{ kind: 'country', code: 'FR' }] }),
     ]);
-    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 0, parks: 2, territories: 0, cities: 0 });
+    // PL7: zion lies in one catalog state (UT), so it also marks and counts Utah; yell spans several states and marks none.
+    expect(r.members[0]?.counts).toEqual({ countries: 0, states: 1, parks: 2, territories: 0, cities: 0 });
   });
 
   it('a pending "Did you go?" item and an item that has not happened are not counted', () => {

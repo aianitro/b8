@@ -177,9 +177,10 @@ describe('TR1AW-C6 no other contract changes (pinned key sets)', () => {
     expect(keysOf(FareWatchSchema)).toEqual(['destinations', 'nights', 'targetPrice', 'tripId']);
     expect(keysOf(FareWatchRequestSchema)).toEqual(['destinations', 'nights', 'targetPrice']);
   });
-  it('fares.ts, tripFlights.ts and travel.ts are byte-identical to HEAD', () => {
+  // PL7 (2027-01-01) dropped travel.ts from this TR1aw-time guard: PL7 changes its derivation on purpose.
+  it('fares.ts and tripFlights.ts are byte-identical to HEAD', () => {
     const root = resolve(__dirname, '../..');
-    for (const f of ['packages/contracts/fares.ts', 'packages/contracts/tripFlights.ts', 'packages/contracts/travel.ts']) {
+    for (const f of ['packages/contracts/fares.ts', 'packages/contracts/tripFlights.ts']) {
       expect(() => execFileSync('git', ['diff', '--quiet', 'HEAD', '--', f], { cwd: root }), f).not.toThrow();
     }
   });

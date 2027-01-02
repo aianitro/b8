@@ -37,6 +37,15 @@
 // place ("Kyoto" inside a country, TV1a) is not a city: it is not in `cityFacts` and not in `counts.cities`.
 // `GET /travel/map` still takes no parameter; the person filter, the year and the tab are the page's.
 //
+// PARKS (PL7, plan/tasks/PL7-park-marks-state/SPEC.md R1, R2, R4, R5). A catalog park whose `states` has exactly ONE entry, and
+// that entry is a catalog US state, also supports that state on the same item, as a typed place does: the state gets a regular
+// fact for every member listed (visited on a past item, planned otherwise), so it is pinned, shaded and counted like a state
+// added by hand. That fact is NEVER `pinless`; if the item also lists the state or a city in it the facts merge into one, and a
+// park support makes the merged fact non-pinless (a state supported only by resolved cities stays pinless, as in PL4). The
+// state's `label` may come from the park's own visit date, by the same earliest-start rule a city's parent follows; the park's
+// own fact is unchanged. A park with several states (Yellowstone), with none in the catalog (AS, VI) or outside the catalog
+// marks no state, and such input gives a result byte-identical to before. `counts.parks` and `counts.countries` do not change.
+//
 // TERRITORIES (PL5, plan/tasks/PL5-travel-territories/SPEC.md R2, R13). A territory (placesTerritories.ts) is a catalog place of
 // its own kind, `territory`: it yields a regular fact like a country, and `counts.territories` is the number of distinct
 // territory codes VISITED, a real 0 when none; it is never part of `counts.countries`. A city whose parent is a territory is
@@ -65,7 +74,7 @@
 // Layering: `zod`, `./places`, `./placePlans`, `./trips` and `./travelCities` only. No `next/*`, no `pg`, no `lib/**`.
 
 import { z } from 'zod';
-import { PLACE_KINDS, PinColorSchema, PlaceCountsSchema, PlaceKindSchema, isPlaceInCatalog } from './places';
+import { PLACE_KINDS, PinColorSchema, PlaceCountsSchema, PlaceKindSchema, isPlaceInCatalog, placeLookup } from './places';
 import type { PinColor, PlaceKind } from './places';
 import { planPlaceLabel, tripHasEnded } from './placePlans';
 import { tripPlaceRangeLabel, tripUnitProblem } from './trips';
@@ -297,6 +306,17 @@ function usableRangeEnd(start: string, end: string | null | undefined): string |
 }
 
 /**
+ * PL7: the one catalog US state a catalog park lies in, or null. Null for an unknown park, a park with zero or several `states`,
+ * and one whose single entry is not a catalog state (AS, VI).
+ */
+function parkOnlyState(parkCode: string): string | null {
+  const park = placeLookup('park', parkCode);
+  if (park === undefined || park.states.length !== 1) return null;
+  const only = park.states[0];
+  return only !== undefined && isPlaceInCatalog('state', only) ? only : null;
+}
+
+/**
  * The label of a (kind, code) fact on its chosen item: the earliest visit date among the places that support it, formatted;
  * otherwise the item's period label (null when undated), unchanged from before TR1u.
  */
@@ -315,6 +335,8 @@ function factLabel(item: TravelMapItem, kind: PlaceKind, code: string): string |
   };
   for (const p of item.places) {
     if (p.kind === kind && p.code === code) consider(p.visitedOn, p.visitedUntil);
+    // PL7: a single-state catalog park in this state supports the state fact, as a city supports its parent.
+    else if (kind === 'state' && p.kind === 'park' && parkOnlyState(p.code) === code) consider(p.visitedOn, p.visitedUntil);
   }
   for (const c of item.cities) {
     // A city whose parent is the United States as a country is an orphan in the derivation and supports nothing.
@@ -369,6 +391,16 @@ export function deriveTravelMap(input: {
       const seen = cities.get(identity);
       // Two entries of one identity on one item cannot be stored; if handed both, the resolved one is the one that is drawn.
       if (seen === undefined || (seen.lat === null && resolved)) cities.set(identity, c);
+    }
+    // PL7: a catalog park that lies in exactly one catalog state supports that state as a typed place does (plain, never
+    // pinless), merged into the same map so there is one fact per (member, kind, code, status).
+    for (const p of item.places) {
+      if (p.kind !== 'park' || !isPlaceInCatalog('park', p.code)) continue;
+      const state = parkOnlyState(p.code);
+      if (state === null) continue;
+      const held = places.get(`state:${state}`);
+      if (held === undefined) places.set(`state:${state}`, { kind: 'state', code: state, plain: true });
+      else held.plain = true;
     }
     for (const memberId of item.memberIds) {
       if (!memberIds.has(memberId)) continue;

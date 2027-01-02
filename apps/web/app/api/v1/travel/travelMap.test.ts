@@ -160,8 +160,9 @@ describe('TV1-M3 visited and planned', () => {
   it('a went item with a future end is visited, not planned; a pending one with a past date is planned, not visited', async () => {
     await item('Went', { start: '2099-01-01', went: true, places: [['park', 'zion']], members: [a] });
     await item('Pending', { start: '2001-01-01', needsConfirm: true, places: [['park', 'arch']], members: [a] });
-    expect((await factsOf()).map((f) => `${f.code}:${f.status}`)).toEqual(['arch:planned', 'zion:visited']);
-    expect((await membersOf())[0].counts).toEqual({ countries: 0, states: 0, parks: 1, territories: 0, cities: 0 });
+    expect((await factsOf()).map((f) => `${f.code}:${f.status}`)).toEqual(['UT:visited', 'UT:planned', 'arch:planned', 'zion:visited']);
+    // PL7: zion and arch are single-state parks (UT), so UT is a fact too and counts once visited.
+    expect((await membersOf())[0].counts).toEqual({ countries: 0, states: 1, parks: 1, territories: 0, cities: 0 });
   });
 
   it('a typed place pins and counts as its parent, once', async () => {
@@ -245,9 +246,9 @@ describe('TV1-M7 order', () => {
     const ids = all.members.map((m) => m.id);
     expect(ids).toEqual([...ids].sort((x, y) => x - y));
     expect((await factsOf()).map((f) => `${f.memberId === a ? 'a' : 'c'}:${f.kind}:${f.code}:${f.status}`)).toEqual([
-      'a:country:CA:visited', 'a:country:CA:planned', 'a:country:US:planned', 'a:state:AK:planned', 'a:state:CA:planned',
+      'a:country:CA:visited', 'a:country:CA:planned', 'a:country:US:planned', 'a:state:AK:planned', 'a:state:CA:planned', 'a:state:ME:planned',
       'a:park:acad:planned', 'a:park:yose:planned',
-      'c:country:CA:planned', 'c:country:US:planned', 'c:state:AK:planned', 'c:state:CA:planned',
+      'c:country:CA:planned', 'c:country:US:planned', 'c:state:AK:planned', 'c:state:CA:planned', 'c:state:ME:planned',
       'c:park:acad:planned', 'c:park:yose:planned',
     ]);
   });
