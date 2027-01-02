@@ -55,6 +55,7 @@ import {
   type RangeDraft,
 } from '@/lib/travel/inlineEdit';
 import type { SaveResult } from '@/lib/travel/useTripSaves';
+import { placeLineKey } from '@/lib/travel/routeNumbers';
 import { markLines, newMarkText, type NewPlaceMark } from '@/lib/travel/newPlaces';
 import TripPlaceAdder, { NewPlaceTag, type NewPlaceContext } from './TripPlaceAdder';
 
@@ -77,7 +78,7 @@ const NO_CITY_LIST = async (): Promise<boolean> => false;
 /** A place or a city of the list, as one thing the controls act on. */
 export type PlaceEntry = { type: 'place'; place: TripItemPlace } | { type: 'city'; city: TripCity };
 
-export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDate, onAddPlace, onAddCity, onCityList = NO_CITY_LIST, newPlaces }: {
+export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDate, onAddPlace, onAddCity, onCityList = NO_CITY_LIST, newPlaces, stopNumbers }: {
   trip: TripDetail;
   today: string;
   onRemove: (entry: PlaceEntry) => Promise<SaveResult>;
@@ -93,6 +94,11 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   onCityList?: (city: TripCity, onList: boolean) => Promise<boolean>;
   /** TR1ae: the item's first-time marks and the context for the adder's badges; absent when the history could not be read. */
   newPlaces?: { marks: readonly NewPlaceMark[]; context: NewPlaceContext };
+  /**
+   * The Route's stop number of each line by `placeLineKey` (owner 2027-01-01: one list, the Route draws none). Absent or
+   * empty draws no number column, so the list's markup is what it was.
+   */
+  stopNumbers?: Readonly<Record<string, number>>;
 }) {
   const [undo, setUndo] = useState<{ entry: PlaceEntry; label: string } | null>(null);
   const [dating, setDating] = useState<string | null>(null);
@@ -142,6 +148,19 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
     if (at === null || newPlaces === undefined) return null;
     return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, trip.memberIds, newPlaces.context.names, { category: at.category })} memberIds={at.mark.memberIds} colors={newPlaces.context.colors} />;
   };
+  const numbered = stopNumbers !== undefined && Object.keys(stopNumbers).length > 0;
+  // The stop number beside a line, the map dot's own look; an empty slot keeps the column when a line is not a stop.
+  const numberOf = (line: PlaceEntry) => {
+    if (!numbered) return null;
+    const n = line.type === 'place'
+      ? (line.place.name === undefined ? stopNumbers[placeLineKey(line.place)] : undefined)
+      : stopNumbers[placeLineKey(line.city)];
+    return (
+      <span aria-hidden="true" data-place-stop={n ?? ''} className="flex h-5 w-5 shrink-0 items-center justify-center">
+        {n !== undefined ? <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-slate-700 px-1 text-[10px] font-semibold tabular-nums text-white">{n}</span> : null}
+      </span>
+    );
+  };
   return (
     <>
       {empty ? <p className="mt-1 text-sm text-gray-400">No places yet.</p> : (
@@ -186,6 +205,7 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
               const p = line.place;
               return (
                 <li key={key} data-item-place={p.kind} className="group flex min-w-0 items-center gap-2 sm:items-start">
+                  {numberOf(line)}
                   <PlaceIcon flag={placeFlag(p)} park={p.kind === 'park'} />
                   <span className="min-w-0 break-words">{label}</span>
                   {markAt(i)}
@@ -205,6 +225,7 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
             );
             return (
               <li key={key} data-item-city={c.source} data-city-hidden={onList ? undefined : ''} className="group flex min-w-0 items-center gap-2 sm:items-start">
+                {numberOf(line)}
                 <PlaceIcon flag={cityFlag(c)} park={false} />
                 <span className={onList ? 'min-w-0 break-words' : 'min-w-0 break-words text-gray-400'}>
                   {label}

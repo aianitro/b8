@@ -23,7 +23,7 @@ describe('RZ route zoom and tooltips', () => {
     expect(html).toContain('data-zoom="out"');
     expect(html).not.toContain('data-zoom="reset"');
     expect(html).not.toContain('data-route-tip');
-    expect(html.indexOf('data-route-legend')).toBeGreaterThan(html.indexOf('data-zoom="out"'));
+    expect(html).not.toContain('data-route-legend');
   });
 
   it('RZ-2 the client wrapper imports no geometry', () => {

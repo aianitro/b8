@@ -101,7 +101,7 @@ export interface HeaderMember {
 
 const CHIP = 'text-xs px-2 py-0.5 rounded-full font-medium';
 
-export default function TripItemHeader({ trip, members, today, history = null, homeAirports = null }: {
+export default function TripItemHeader({ trip, members, today, history = null, homeAirports = null, stopNumbers }: {
   trip: TripDetail;
   members: readonly HeaderMember[];
   today: string;
@@ -109,6 +109,8 @@ export default function TripItemHeader({ trip, members, today, history = null, h
   history?: readonly NewPlaceItem[] | null;
   /** TR1aw: the fare-watch home airports in stored order; `null` (or absent) when they could not be read. */
   homeAirports?: readonly string[] | null;
+  /** The Route's stop number of each Places line (`routePlaceNumbers`); absent or empty draws no numbers. */
+  stopNumbers?: Readonly<Record<string, number>>;
 }) {
   const router = useRouter();
   const { shown, server, fields, save, clear, adopt } = useTripSaves(trip);
@@ -420,7 +422,7 @@ export default function TripItemHeader({ trip, members, today, history = null, h
             <h2 className="text-xs font-medium text-gray-400">Places</h2>
             <FieldTick state={fields.places ?? fields.cities} />
           </div>
-          <TripPlacesEdit trip={shown} today={today} newPlaces={newPlaces} onCityList={listCity}
+          <TripPlacesEdit trip={shown} today={today} newPlaces={newPlaces} onCityList={listCity} stopNumbers={stopNumbers}
             onRemove={(e) => save(placeField(e), (b) => (e.type === 'place' ? placeRemove(b, e.place) : cityRemove(b, e.city)), (t) => without(t, e))}
             onRestore={(e) => { void save(placeField(e), (b) => (e.type === 'place' ? placeUndo(b, e.place) : cityUndo(b, e.city))); }}
             onDate={(e, day, until) => { void save(placeField(e), (b) => (e.type === 'place' ? placeDate(b, e.place, day, today, until) : cityDate(b, e.city, day, today, until)), (t) => withDate(t, e, day, until)); }}

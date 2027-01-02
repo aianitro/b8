@@ -75,12 +75,13 @@ import type { FareSettingsResponse, FareSummary } from '@b8/contracts/fares';
 import type { TripListResponse } from '@b8/contracts/trips';
 import { newPlaceHistory } from '@/lib/travel/newPlaces';
 import { loadTripRoutePoints } from '@/lib/travel/routePoints';
-import { routeFlightsOf, routeStartFor, routeStops as deriveRouteStops, type RoutePoints } from '@/lib/travel/routeStops';
+import { routeFlightsOf, routeShown, routeStartFor, routeStops as deriveRouteStops, type RoutePoints } from '@/lib/travel/routeStops';
 import { routeMap } from '@/lib/places/routeMap';
 import { airportByCode } from '@/lib/travel/airportLookup';
 import { listFlights } from '@/lib/tripFlightsStore';
 import type { TripFlight } from '@b8/contracts/tripFlights';
 import TripRouteMap, { TripRouteHint } from '@/components/TripRouteMap';
+import { routePlaceNumbers } from '@/lib/travel/routeNumbers';
 import { loadHomeCity } from '@/lib/travelHomeStore';
 import type { BundledCity } from '@/lib/places/cityList';
 import TripFlights from '@/components/TripFlights';
@@ -144,11 +145,13 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
   const routeStops = (t: typeof trip, p: RoutePoints) => deriveRouteStops(t, p, routeFlights, start);
   const stops = routePoints === undefined ? [] : routeStops(trip, routePoints);
   const route = routePoints === undefined ? null : routeMap(stops);
+  // One list (owner 2027-01-01): the Places box carries each line's stop number; the Route draws no list of its own.
+  const stopNumbers = routePlaceNumbers(stops, route !== null && routeShown(stops), start !== null);
   const history = upcoming === null || past === null ? null : newPlaceHistory([...upcoming.trips, ...past.trips]);
   const fareState = fare === undefined || fareSettings === undefined ? 'none' : tripFareBlock(trip, today, fare !== null);
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
-      <TripItemHeader trip={trip} members={members} today={today} history={history} homeAirports={homeAirports} />
+      <TripItemHeader trip={trip} members={members} today={today} history={history} homeAirports={homeAirports} stopNumbers={stopNumbers} />
       <TripFlights tripId={id} flights={flights} period={flightPeriodOf(trip)} />
       <TripRouteMap stops={stops} map={route} />
       <TripRouteHint hint={hint} />

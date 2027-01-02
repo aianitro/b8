@@ -11,7 +11,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { cityIdentity, TripCitySchema, type CityParentKind, type TripCity } from '@b8/contracts/travelCities';
 import { TripItemPlaceSchema, type TripItemPlace } from '@b8/contracts/trips';
 import TripRouteMap from '@/components/TripRouteMap';
-import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import { routeMap } from '@/lib/places/routeMap';
 import { routeStops, type RoutePoint } from './routeStops';
 
@@ -43,7 +42,7 @@ const ALPHA_CITIES: CityIn[] = [
 ];
 
 describe('TripRouteMap', () => {
-  it('RU-1 draws the section, the named svg and one legend row per stop in order, dates only where their own', () => {
+  it('RU-1 draws the section, the named svg and no legend of its own', () => {
     const out = render(ALPHA_PLACES, ALPHA_CITIES);
     expect(out.match(/data-trip-route=""/g)).toHaveLength(1);
     expect(out).toMatch(/<section data-trip-route="" data-route-frame="world"/);
@@ -52,12 +51,9 @@ describe('TripRouteMap', () => {
     expect(out).toContain('aria-label="Route: 1 Zqlyon, 2 Zqparis, 3 Germany, 4 Italy, 5 Yellowstone NP"');
     expect(out).not.toMatch(/<svg role="img"[^>]* width=/);
     expect(out).toContain('max-w-[480px]');
-    const rows = [...out.matchAll(/<li data-route-stop="(\d+)"[^>]*>(.*?)<\/li>/g)];
-    expect(rows.map((r) => r[1])).toEqual(['1', '2', '3', '4', '5']);
-    const text = rows.map((r) => r[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-    expect(text).toEqual(['1 🇫🇷 Zqlyon, France 1 Jun 2087', '2 🇫🇷 Zqparis, France 3 Jun 2087', '3 🇩🇪 Germany', '4 🇮🇹 Italy', '5 Yellowstone NP']);
-    expect(rows[4][2]).toContain(PIN_TREE_PATH);
-    expect(out.match(/data-route-date=""/g)).toHaveLength(2);
+    // One list (owner 2027-01-01): no legend under the map; the Places box carries the numbers (routeNumbersUi.test.ts).
+    expect(out).not.toContain('data-route-legend');
+    expect(out).not.toContain('data-route-stop');
     expect(out).not.toContain('Zqghost');
     expect(out.match(/data-route-dot=""/g)).toHaveLength(5);
     expect(out.match(/data-route-arc=""/g)).toHaveLength(4);

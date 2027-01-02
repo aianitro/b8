@@ -41,7 +41,8 @@ const lookup = (code: string) => AIRPORTS[code] ?? null;
 const fl = (id: number, date: string, origin: string, destination: string): RouteFlight => ({ id, date, origin: lookup(origin), destination: lookup(destination) });
 const FIXTURE_3 = [fl(1, '2087-08-01', 'ZQA', 'ZQB'), fl(2, '2087-08-03', 'ZQB', 'ZQC')];
 /** Measured on HEAD b4a5b163af598c482a0d8445c1ec481225976c3f before any edit (EVIDENCE.md, T5). */
-const FIXTURE_3_MARKUP = '00a24578f092ff33e2e652fd4ac5c324f9510b78621e664b7c993345e88bfc8b';
+// Re-pinned 2027-01-01 (one places list): HEAD's bytes with the route legend `<ol>` cut out, checked equal before re-pinning.
+const FIXTURE_3_MARKUP = '887c47d474fa6a0ddeca1890b119337cad65ce52f70832b7cfb0a7dcff5009b9';
 
 const MEMBERS = [{ id: 1, displayName: 'ZQTR1AW Ann', pinColor: 'blue' as const }];
 const ITEM: TripDetail = {

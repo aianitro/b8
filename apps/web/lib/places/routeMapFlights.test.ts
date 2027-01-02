@@ -6,7 +6,8 @@
 // THE FLIGHTLESS SNAPSHOT (TRF-M1). The three TR1as fixtures (Europe, US, world) were rendered on HEAD 76615fb before any
 // TR1at edit, and the sha256 of the model (without `box`, the one field that holds unrounded floats and so could differ in
 // the last bit between platforms, see PL6 A4) and of the section markup are embedded below with the markup's byte length.
-// A flightless item must still produce exactly those bytes.
+// A flightless item must still produce exactly those bytes. Markup re-pinned 2027-01-01 (one places list): HEAD's bytes
+// with the route legend `<ol>` cut out, checked equal before re-pinning; the model hashes are unchanged.
 //
 // TRF-M7 DIFFERS FROM THE SPEC'S EXAMPLE, as RM-4 did in TR1as: a flight from near SFO to near CDG spans about a third of the
 // world frame's 960 units (1.3 times that is well under the frame), so it crops and does not reach the whole-frame case.
@@ -72,9 +73,9 @@ const ALPHA = () => stopsOf([], [['Zqlyon', 'country', 'FR', 45.76, 4.84, '2087-
 describe('routeMap with flights', () => {
   it('TRF-M1 flightless stops give exactly the pre-change model and markup for the three TR1as fixtures', () => {
     const snapshots: [string, RouteStop[], string, string, number][] = [
-      ['europe', stopsOf([], EUROPE), '213c78a127b6b54df65770c41b79c732ae382e60a8a14531963243770c24331a', '733167df2336e90e25cfaaa8cdab985cb7c42b8c05f9ae9ee6faeff6621ff1e3', 41279],
-      ['us', stopsOf([], US), 'fdda439ce5a1acb2ae67b59d3b523ba74ed8683e3edfd984c5441d2206908c8f', 'ec9bbaef9173662dec826569462216f2ccf6837f18c19458c69464c8fd9833ea', 22945],
-      ['world', stopsOf(WORLD_PLACES, WORLD), 'b8a45c149af649420263f630b7783426624d5676b9ca6647e8fc2bb96415bf17', 'c77ef572a734f242a078234f2959c66ae641cc5d87198f13dd005feeab5a2736', 66870],
+      ['europe', stopsOf([], EUROPE), '213c78a127b6b54df65770c41b79c732ae382e60a8a14531963243770c24331a', 'e40cd9961c9d3a16f266bfd586935a686142e7a970b3bc127af89c1444bff628', 39836],
+      ['us', stopsOf([], US), 'fdda439ce5a1acb2ae67b59d3b523ba74ed8683e3edfd984c5441d2206908c8f', '00d283cd97bbdba96d4f5dab18418220b6ae1bb2556f7bf766ddb1bd9cf1b8e4', 21507],
+      ['world', stopsOf(WORLD_PLACES, WORLD), 'b8a45c149af649420263f630b7783426624d5676b9ca6647e8fc2bb96415bf17', '315be12ff2ce7c6306c4db7a932bacc908ccf352ecef4cb7d8811857b886b7df', 65023],
     ];
     for (const [name, stops, modelSha, htmlSha, htmlBytes] of snapshots) {
       const m = must(routeMap(stops));

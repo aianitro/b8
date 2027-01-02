@@ -17,6 +17,7 @@ import TripRouteMap from '@/components/TripRouteMap';
 import { routeMap } from '@/lib/places/routeMap';
 import { airportByCode } from './airportLookup';
 import { routeFlightsOf, routeStops } from './routeStops';
+import { routePlaceNumbers } from './routeNumbers';
 
 const WEB = fileURLToPath(new URL('../..', import.meta.url));
 const read = (f: string) => readFileSync(join(WEB, f), 'utf8');
@@ -143,17 +144,14 @@ describe('the Flights section', () => {
     }
   });
 
-  it('TRF-U9 the Route legend row for an airport reads CODE · City with its flag and the flight date; no tree on an airport row', () => {
+  it('TRF-U9 an airport stop is named CODE in the svg and gets no Places number; the Route draws no legend', () => {
     const flights = routeFlightsOf(ALPHA, airportByCode);
     const stops = routeStops({ places: [], cities: [] }, new Map(), flights);
     const out = renderToStaticMarkup(createElement(TripRouteMap, { stops, map: routeMap(stops) }));
-    const rows = [...out.matchAll(/<li data-route-stop="(\d+)"[^>]*>(.*?)<\/li>/g)].map((r) => text(r[2]));
-    const city = (code: string) => (airportByCode(code)?.city as string).replace(/'/g, '&#x27;');
-    expect(rows).toEqual([
-      `1 🇺🇸 SFO · ${city('SFO')} 1 Jun 2087`, `2 🇫🇷 CDG · ${city('CDG')} 1 Jun 2087`, `3 🇮🇹 FCO · ${city('FCO')} 5 Jun 2087`, `4 🇺🇸 SFO · ${city('SFO')} 10 Jun 2087`,
-    ]);
+    expect(stops.map((s) => s.label.split(' · ')[0])).toEqual(['SFO', 'CDG', 'FCO', 'SFO']);
     expect(out).toContain('aria-label="Route: 1 SFO, 2 CDG, 3 FCO, 4 SFO"');
-    expect(out).not.toContain('data-route-tree');
+    expect(out).not.toContain('data-route-legend');
+    expect(routePlaceNumbers(stops, true, false)).toEqual({});
   });
 
   it('TRF-U10 every input carries text-base sm:text-sm and every control a 44 px touch height', () => {
