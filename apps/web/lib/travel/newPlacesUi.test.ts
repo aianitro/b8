@@ -10,6 +10,7 @@
 // EVERYTHING IS FABRICATED: members `ZQNP Ann`, `ZQNP Bob`, `ZQNP Cy`, items named `ZQNP …`, a town `Zqtown`, catalog codes
 // picked for the fixture, dates far from today, no money figure.
 
+import { stripRegions } from './regionsStrip';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -189,13 +190,17 @@ describe('NP-W2: the Places box of the item page', () => {
     expect(omitted).not.toContain('data-new-place');
   });
   it('the head derives the same marks from a history, and draws none for a null history (byte-identical to none given)', () => {
-    expect(marks(keep(header(DETAIL(), W2_HISTORY)))).toEqual(['country:NZ | New', 'state:VT | New state for ZQNP Bob']);
+    expect(marks(stripRegions(keep(header(DETAIL(), W2_HISTORY))))).toEqual(['country:NZ | New', 'state:VT | New state for ZQNP Bob']);
+    // Owner 2027-01-02: the regions strip under the cover carries the same state mark as a plain "New" chip.
+    const strip = header(DETAIL(), W2_HISTORY).match(/<section data-item-regions=""[\s\S]*?<\/section>/)?.[0] ?? '';
+    expect(marks(strip)).toEqual(['state:VT | New']);
+    expect(strip).toContain('title="New for ZQNP Bob"');
     expect(header(DETAIL(), null)).toBe(header(DETAIL()));
     expect(header(DETAIL(), null)).not.toContain('data-new-place');
   });
   it("the head leaves the item's own stored copy out of the history", () => {
     const self: NewPlaceItem = { id: 7, periodStart: '2080-01-01', tab: 'past', memberIds: [1, 2], places: [{ kind: 'country', code: 'NZ' }], cities: [] };
-    expect(marks(header(DETAIL(), [self]))).toEqual(['country:NZ | New', 'state:VT | New state']);
+    expect(marks(stripRegions(header(DETAIL(), [self])))).toEqual(['country:NZ | New', 'state:VT | New state']);
   });
 });
 

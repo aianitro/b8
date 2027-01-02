@@ -59,6 +59,24 @@ export function usFirstVisit(history: readonly NewPlaceItem[] | null, draft: New
   return mark === undefined ? [] : mark.memberIds;
 }
 
+/** The item with every detected US state added as a held state, so a single-state park's state counts for the rule too. */
+function withStates<T extends { places: readonly { kind: string; code: string; name?: string }[]; cities?: readonly { parentKind: string; code: string }[] }>(item: T): T {
+  const held = new Set(item.places.filter((p) => p.kind === 'state' && p.name === undefined).map((p) => p.code));
+  const extra = detectedRegions(item).states.filter((s) => !held.has(s.code)).map((s) => ({ kind: 'state' as const, code: s.code }));
+  return extra.length === 0 ? item : { ...item, places: [...item.places, ...extra] };
+}
+
+/**
+ * The strip's New chips (owner 2027-01-02): per detected state code, the members (ascending) it is a first visit for, by the
+ * TR1ae rule with every item holding the states it touches (cities, typed places, single-state parks). `null` history: none.
+ */
+export function newStatesForStrip(history: readonly NewPlaceItem[] | null, draft: NewPlaceDraft): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  if (history === null) return out;
+  for (const m of newPlacesForDraft(history.map(withStates), withStates(draft))) if (m.kind === 'state') out.set(m.code, m.memberIds);
+  return out;
+}
+
 /** The regions the strip shows: the US chip goes when states are shown, unless it is someone's first US visit. */
 export function stripRegions(regions: { countries: DetectedRegion[]; states: DetectedRegion[] }, usIsNew: boolean): { countries: DetectedRegion[]; states: DetectedRegion[] } {
   if (usIsNew || regions.states.length === 0) return regions;

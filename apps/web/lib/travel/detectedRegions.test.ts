@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectedRegions, stripRegions, usFirstVisit } from './detectedRegions';
+import { detectedRegions, newStatesForStrip, stripRegions, usFirstVisit } from './detectedRegions';
 import type { NewPlaceDraft, NewPlaceItem } from './newPlaces';
 
 describe('detectedRegions', () => {
@@ -35,6 +35,13 @@ describe('detectedRegions', () => {
     expect(usFirstVisit(history, draft([1], [{ parentKind: 'state', code: 'CA' }]))).toEqual([]);
     expect(usFirstVisit(history, draft([1], [], [{ kind: 'country', code: 'JP' }]))).toEqual([]);
     expect(usFirstVisit(null, draft([2], [{ parentKind: 'state', code: 'CA' }]))).toEqual([]);
+  });
+
+  it('marks a strip state new per member, through a city or a single-state park, and none for a null history', () => {
+    const history = [past(1, '2025-03-01', [1], 'CA'), { ...past(2, '2025-04-01', [2], 'NV'), places: [{ kind: 'park' as const, code: 'acad' }] }];
+    const marks = newStatesForStrip(history, draft([1, 2], [{ parentKind: 'state', code: 'CA' }], [{ kind: 'park', code: 'acad' }]));
+    expect(Object.fromEntries(marks)).toEqual({ CA: [2], ME: [1] });
+    expect(newStatesForStrip(null, draft([1], [{ parentKind: 'state', code: 'CA' }])).size).toBe(0);
   });
 
   it('drops the US chip beside states unless the US is new; keeps it when no state is shown', () => {
