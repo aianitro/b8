@@ -503,8 +503,8 @@ describe('reads, ids and auth', () => {
     const d = await api.detail(id);
     expect(d.status, d.text).toBe(200);
     expect(Object.keys((d.body.data as object)).sort()).toEqual([
-      'actual', 'budget', 'budgetDifference', 'chargeCount', 'charges', 'cities', 'coverFocus', 'coverVersion', 'difference', 'end',
-      'estimate', 'id', 'lines', 'memberIds', 'name', 'needsConfirm', 'note', 'periodEnd', 'periodLabel', 'periodStart', 'places',
+      'actual', 'budget', 'budgetDifference', 'chargeCount', 'charges', 'cities', 'coverFocus', 'coverVersion', 'departureAirport', 'difference', 'end',
+      'estimate', 'id', 'lines', 'memberIds', 'mode', 'name', 'needsConfirm', 'note', 'periodEnd', 'periodLabel', 'periodStart', 'places',
       'precision', 'spansTwoYears', 'start', 'tab', 'unplaced', 'went',
     ]);
     expect(d.text).not.toContain('flights');

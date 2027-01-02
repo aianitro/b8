@@ -201,13 +201,13 @@ describe('requests, responses and constants (TRF-C9 to TRF-C14)', () => {
 
   it('TRF-C11 TripDetail and TripSummary keep today\'s keys: no flights key was added', () => {
     expect(Object.keys(TripDetailSchema.shape).sort()).toEqual([
-      'actual', 'budget', 'budgetDifference', 'chargeCount', 'charges', 'cities', 'coverFocus', 'coverVersion', 'difference', 'end',
-      'estimate', 'id', 'lines', 'memberIds', 'name', 'needsConfirm', 'note', 'periodEnd', 'periodLabel', 'periodStart', 'places',
+      'actual', 'budget', 'budgetDifference', 'chargeCount', 'charges', 'cities', 'coverFocus', 'coverVersion', 'departureAirport', 'difference', 'end',
+      'estimate', 'id', 'lines', 'memberIds', 'mode', 'name', 'needsConfirm', 'note', 'periodEnd', 'periodLabel', 'periodStart', 'places',
       'precision', 'spansTwoYears', 'start', 'tab', 'unplaced', 'went',
     ]);
     expect(Object.keys(TripSummarySchema.shape).sort()).toEqual([
-      'actual', 'budget', 'budgetDifference', 'chargeCount', 'cities', 'coverFocus', 'coverVersion', 'difference', 'end', 'estimate',
-      'id', 'lineCount', 'memberIds', 'name', 'needsConfirm', 'note', 'periodEnd', 'periodLabel', 'periodStart', 'places', 'precision',
+      'actual', 'budget', 'budgetDifference', 'chargeCount', 'cities', 'coverFocus', 'coverVersion', 'departureAirport', 'difference', 'end', 'estimate',
+      'id', 'lineCount', 'memberIds', 'mode', 'name', 'needsConfirm', 'note', 'periodEnd', 'periodLabel', 'periodStart', 'places', 'precision',
       'spansTwoYears', 'start', 'tab', 'went',
     ]);
   });

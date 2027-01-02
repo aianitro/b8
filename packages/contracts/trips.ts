@@ -118,13 +118,27 @@
 // `tripPlaceRangeLabel` is the single source of the compact display text ('14–18 Mar 2026'); `tripPlaceDateLabel` is unchanged.
 // A same-body check judges a text `visitedUntil` of a body that restates the whole period, as it does `visitedOn`.
 //
-// Layering: `zod`, `./places`, `./placePlans` and `./travelCities` only (the catalog lookups, the typed-name rule, the strict day
-// parser and the city shapes are shared, not copied). No `next/*`, no `pg`, no `lib/**`, no clock.
+// TRIP TYPE AND DEPARTURE AIRPORT (TR1aw, plan/tasks/TR1aw-trip-mode/). An item may be an AIR trip or a CAR trip (`mode`), and an air
+// trip carries the airport its Route starts and ends at (`departureAirport`). Both keys are THREE-STATE in a request, as `budget`:
+// ABSENT keeps the stored value (an older client that knows neither key can never wipe them), `null` clears it, a value sets it.
+// `mode: null` also clears the airport, and a type other than `air` never holds one. An airport in a request is judged by the
+// fare-watch airport rule (`FareAirportSchema`, imported, not restated): trimmed, upper-cased, three letters. That it is one of the
+// household's CURRENT fare-watch home airports (or the code the item already holds), and the default airport written when an item
+// becomes `air`, are the STORE's rules: they read fare_settings and the stored row, which a body cannot see. A refused request
+// writes nothing. In a RESPONSE `mode` and `departureAirport` are REQUIRED and nullable on every item (`null` = "no type given" /
+// "no airport chosen"), the `coverVersion` precedent: an optional key would let a reply omit it and a client that replaces its copy
+// with that reply would silently lose the value. `departureAirport` is never non-null with a `mode` other than `air`.
+// The household's home city (the start of a CAR route) is not on an item: it is travelHome.ts.
+//
+// Layering: `zod`, `./places`, `./placePlans`, `./travelCities` and `./fares` only (the catalog lookups, the typed-name rule, the
+// strict day parser, the city shapes and the airport rule are shared, not copied; fares.ts imports only zod and placePlans, so no
+// cycle). No `next/*`, no `pg`, no `lib/**`, no clock.
 
 import { z } from 'zod';
 import { PlaceKindSchema, isPlaceInCatalog, type PlaceKind } from './places';
 import { PLACE_PLAN_NAME_MAX, normalizePlanName } from './placePlans';
 import { PlaceVisitedOnSchema, TripCitiesRequestSchema, TripCitiesResponseSchema } from './travelCities';
+import { FareAirportSchema, normalizeFareAirport } from './fares';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────────────────
 
@@ -165,6 +179,19 @@ export type TripLineKind = z.infer<typeof TripLineKindSchema>;
 export const TRIP_PRECISIONS = ['day', 'month', 'year'] as const;
 export const TripPrecisionSchema = z.enum(TRIP_PRECISIONS);
 export type TripPrecision = z.infer<typeof TripPrecisionSchema>;
+
+/** TR1aw: the two kinds of journey an item can be. No value means "no type given" (`null`); there is no 'none' word. Equals `trips_trip_mode_check`. */
+export const TRIP_MODES = ['air', 'car'] as const;
+export const TripModeSchema = z.enum(TRIP_MODES);
+export type TripMode = z.infer<typeof TripModeSchema>;
+
+/**
+ * TR1aw: a departure airport as STORED and carried in a response: exactly what `FareAirportSchema` would produce (trimmed,
+ * upper-case, three letters), with no normalising. Derived from `normalizeFareAirport` so the airport rule exists once.
+ */
+const TripDepartureAirportStoredSchema = z
+  .string()
+  .refine((s) => normalizeFareAirport(s) === s, 'expected a stored airport code');
 
 export const TRIP_TABS = ['upcoming', 'past'] as const;
 export const TripTabSchema = z.enum(TRIP_TABS);
@@ -618,8 +645,14 @@ export const TripCreateRequestSchema = z
     // PL4: absent means none on create.
     cities: TripCitiesRequestSchema.optional(),
     memberIds: TripMemberIdsRequestSchema.optional(),
+    // TR1aw: absent or null = no type / no airport on create. An airport is accepted only with `mode: 'air'`.
+    mode: TripModeSchema.nullable().optional(),
+    departureAirport: FareAirportSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
+    if (typeof v.departureAirport === 'string' && v.mode !== 'air') {
+      ctx.addIssue({ code: 'custom', message: 'a departure airport needs an air trip', path: ['departureAirport'] });
+    }
     const given = [v.precision, v.start, v.end].filter((x) => x !== undefined && x !== null).length;
     if (given === 0) return;
     if (given !== 3) {
@@ -662,11 +695,20 @@ export const TripPatchRequestSchema = z
     // PL4: absent leaves the stored cities unchanged; [] removes them all; a patch whose only key is `cities` has something to change.
     cities: TripCitiesRequestSchema.optional(),
     memberIds: TripMemberIdsRequestSchema.optional(),
+    // TR1aw: THREE-STATE. Absent keeps the stored value; null clears it (`mode: null` also clears the airport); a value sets it.
+    // `{ mode: null }` or `{ departureAirport: null }` alone is a change, not "nothing to change".
+    mode: TripModeSchema.nullable().optional(),
+    departureAirport: FareAirportSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     if (Object.values(v).every((x) => x === undefined)) {
       ctx.addIssue({ code: 'custom', message: 'nothing to change' });
       return;
+    }
+    // TR1aw: a type stated as anything but `air` (car, or null = none) holds no airport, so a stated airport beside it is refused.
+    // With `mode` ABSENT the stored type decides, which only the store can see. Falls through: the period rules below still run.
+    if (typeof v.departureAirport === 'string' && v.mode !== undefined && v.mode !== 'air') {
+      ctx.addIssue({ code: 'custom', message: 'a departure airport needs an air trip', path: ['departureAirport'] });
     }
     if (v.precision === null) {
       if (v.start !== null || v.end !== null) {
@@ -871,9 +913,21 @@ const TripCoreShape = {
    * is: an optional key would let a reply omit it and the client would lose the point. `checkTripCore` enforces the pairing.
    */
   coverFocus: TripCoverFocusSchema.nullable(),
+  /**
+   * TR1aw: the kind of journey, or `null` = no type given (every item that existed before the feature). REQUIRED on purpose, for
+   * the reason `coverVersion` is: an optional key would let a reply omit it and the client would silently lose the type.
+   */
+  mode: TripModeSchema.nullable(),
+  /**
+   * TR1aw: the airport an air item's Route starts and ends at, or `null` = none chosen. Never non-null unless `mode` is `air`
+   * (`checkTripCore`). REQUIRED, as `mode`. Stored at write time; never resolved to a fare-watch airport at read time.
+   */
+  departureAirport: TripDepartureAirportStoredSchema.nullable(),
 };
 
 interface TripCoreChecked {
+  mode: TripMode | null;
+  departureAirport: string | null;
   coverVersion: number | null;
   coverFocus: unknown;
   budget: string | null;
@@ -896,6 +950,9 @@ interface TripCoreChecked {
  * `went` item is Past; a `needsConfirm` item is Upcoming, has a date, and is never also `went`.
  */
 function checkTripCore(v: TripCoreChecked, ctx: { addIssue: (issue: { code: 'custom'; message: string; path?: string[] }) => void }) {
+  if (v.departureAirport !== null && v.mode !== 'air') {
+    ctx.addIssue({ code: 'custom', message: 'a departure airport belongs to an air trip only', path: ['departureAirport'] });
+  }
   if ((v.coverVersion === null) !== (v.coverFocus === null)) {
     ctx.addIssue({ code: 'custom', message: 'coverVersion and coverFocus are null together', path: ['coverFocus'] });
   }

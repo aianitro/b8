@@ -504,10 +504,11 @@ describe('TV1-C8 layering', () => {
     }
   });
 
-  it('trips.ts imports only zod, ./places, ./placePlans and ./travelCities', () => {
+  // TR1aw: trips.ts also imports ./fares for the one airport rule (FareAirportSchema), as its layering line now says.
+  it('trips.ts imports only zod, ./places, ./placePlans, ./travelCities and ./fares', () => {
     const trips = readFileSync(resolve(__dirname, 'trips.ts'), 'utf8');
     const imports = allMatches(/^import[^;]*?from '([^']+)';$/gm, trips).map((m) => m[0]);
     expect(imports.length).toBeGreaterThan(0);
-    for (const spec of imports) expect(['zod', './places', './placePlans', './travelCities']).toContain(spec);
+    for (const spec of imports) expect(['zod', './places', './placePlans', './travelCities', './fares']).toContain(spec);
   });
 });

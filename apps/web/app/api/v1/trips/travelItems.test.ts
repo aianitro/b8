@@ -234,7 +234,7 @@ describe('TV1-I2 a dated item stays dated', () => {
       estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null,
       // TR1ag: every trip payload also carries its cover photo's token, null for an item with no photo.
       // TR1aj: and its focal point, null exactly when the token is.
-      coverVersion: null, coverFocus: null,
+      coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
       lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
     });
     expect([d.went, d.needsConfirm, d.places, d.memberIds]).toEqual([false, false, [], []]);
@@ -248,7 +248,7 @@ describe('TV1-I2 a dated item stays dated', () => {
       // TR1ag: and the cover photo's token (plan/tasks/TR1ag-trip-cover-photo/CONTRACT.md).
       'coverVersion',
       // TR1aj: and its focal point, null exactly when the token is (plan/tasks/TR1aj-cover-reposition/CONTRACT.md).
-      'coverFocus'].sort());
+      'coverFocus', 'mode', 'departureAirport'].sort());
     expect([row.went, row.needsConfirm, row.places, row.memberIds]).toEqual([false, false, [], []]);
   });
 });

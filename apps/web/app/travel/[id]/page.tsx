@@ -49,6 +49,15 @@ export const dynamic = 'force-dynamic';
 // lines that derive the Route are kept as they were: `routePoints` is `undefined` when either read failed, and the page's
 // local `routeStops` passes this item's resolved flights to the shared derivation.
 //
+// HOME (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R7 to R11, DQ7, DQ8). A typed item's Route starts and ends at home
+// (`routeStart`): a car item at the household's home city (`loadHomeCity`, read only for a car item, with its bundled point),
+// an air item at its stored departure airport resolved in the server-only airport table. An untyped item passes no start and
+// its Route is exactly what it was. A start that cannot be drawn gives today's Route plus a hint (`TripRouteHint`). A FAILED
+// home read for a car item is one fixed log line and neither a Route nor a hint, since a Route drawn without its start would
+// be partial (the points read is then treated as failed); an air item does not read the home at all. The fare-watch home
+// airports are read for an item of ANY tab, by the loader fare watch itself uses, because the head's Trip type control offers
+// them (R11): an Upcoming item reuses the fare block's read, a Past item makes its own; the fare block is unchanged.
+//
 // TEXT-BEARING for the gift surface check: charges and candidates carry ledger labels, read through `visibleTransactions`
 // for this viewer (`pageViewer`), so a charge masked from the viewer is neither listed nor counted. H26 of
 // `scripts/gifts-surface-check.mjs` proves it over real HTTP.
@@ -66,12 +75,14 @@ import type { FareSettingsResponse, FareSummary } from '@b8/contracts/fares';
 import type { TripListResponse } from '@b8/contracts/trips';
 import { newPlaceHistory } from '@/lib/travel/newPlaces';
 import { loadTripRoutePoints } from '@/lib/travel/routePoints';
-import { routeFlightsOf, routeStops as deriveRouteStops, type RoutePoints } from '@/lib/travel/routeStops';
+import { routeFlightsOf, routeStartFor, routeStops as deriveRouteStops, type RoutePoints } from '@/lib/travel/routeStops';
 import { routeMap } from '@/lib/places/routeMap';
 import { airportByCode } from '@/lib/travel/airportLookup';
 import { listFlights } from '@/lib/tripFlightsStore';
 import type { TripFlight } from '@b8/contracts/tripFlights';
-import TripRouteMap from '@/components/TripRouteMap';
+import TripRouteMap, { TripRouteHint } from '@/components/TripRouteMap';
+import { loadHomeCity } from '@/lib/travelHomeStore';
+import type { BundledCity } from '@/lib/places/cityList';
 import TripFlights from '@/components/TripFlights';
 import { flightPeriodOf } from '@/lib/travel/flightEdit';
 import TripItemHeader from '@/components/TripItemHeader';
@@ -102,7 +113,7 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
   ]);
   if (!trip || !near.ok) notFound();
   // `undefined` is a failed read (no fare block at all), `null` an item with no watch; the two are never confused.
-  const [members, fare, fareSettings, upcoming, past, cityPoints, flights] = await Promise.all([
+  const [members, fare, fareSettings, upcoming, past, pointsRead, flights, home, pastSettings] = await Promise.all([
     loadTravelMemberNames().catch((err: unknown): TravelMemberName[] => { logFailure('travel members load failed', err); return []; }),
     trip.tab === 'upcoming'
       ? loadTripFareSummary(id).catch((err: unknown): FareSummary | null | undefined => { logFailure('trip fare load failed', err); return undefined; })
@@ -114,20 +125,33 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
     listTrips(viewer, 'past').catch((err: unknown): TripListResponse | null => { logFailure('travel history load failed', err); return null; }),
     loadTripRoutePoints(id).catch((err: unknown): RoutePoints | undefined => { logFailure('travel route load failed', err); return undefined; }),
     listFlights(id).catch((err: unknown): TripFlight[] | undefined => { logFailure('travel flights load failed', err); return undefined; }),
+    // TR1aw: `undefined` is a failed read (DQ8), `null` no home city; read only for a car item.
+    trip.mode === 'car'
+      ? loadHomeCity().catch((err: unknown): BundledCity | null | undefined => { logFailure('travel home load failed', err); return undefined; })
+      : Promise.resolve(null),
+    // TR1aw (R11): the head's airport select needs the home airports on a Past item too; an Upcoming item already read them.
+    trip.tab === 'upcoming'
+      ? Promise.resolve(undefined)
+      : loadFareSettings(fareServerFacts()).catch((err: unknown): FareSettingsResponse | undefined => { logFailure('fare settings load failed', err); return undefined; }),
   ]);
+  const homeAirports = (trip.tab === 'upcoming' ? fareSettings : pastSettings)?.homeAirports ?? null;
+  // TR1aw DQ8: a failed home read for a car item is a failed Route read: no Route, and no hint either.
+  const { start, hint, homeFailed } = routeStartFor(trip, home, airportByCode);
+  const cityPoints = homeFailed ? undefined : pointsRead;
   // TR1at DQ17: no Route when either read failed; the flights' airports resolved on the server, an unknown code to null.
   const routePoints = flights === undefined ? undefined : cityPoints;
   const routeFlights = flights === undefined ? [] : routeFlightsOf(flights, airportByCode);
-  const routeStops = (t: typeof trip, p: RoutePoints) => deriveRouteStops(t, p, routeFlights);
+  const routeStops = (t: typeof trip, p: RoutePoints) => deriveRouteStops(t, p, routeFlights, start);
   const stops = routePoints === undefined ? [] : routeStops(trip, routePoints);
   const route = routePoints === undefined ? null : routeMap(stops);
   const history = upcoming === null || past === null ? null : newPlaceHistory([...upcoming.trips, ...past.trips]);
   const fareState = fare === undefined || fareSettings === undefined ? 'none' : tripFareBlock(trip, today, fare !== null);
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
-      <TripItemHeader trip={trip} members={members} today={today} history={history} />
+      <TripItemHeader trip={trip} members={members} today={today} history={history} homeAirports={homeAirports} />
       <TripFlights tripId={id} flights={flights} period={flightPeriodOf(trip)} />
       <TripRouteMap stops={stops} map={route} />
+      <TripRouteHint hint={hint} />
       {fare !== undefined && fareSettings !== undefined ? (
         <FareWatchSummary tripId={id} name={trip.name} state={fareState} summary={fare} settings={fareSettings} />
       ) : null}
@@ -143,3 +167,4 @@ export default async function TravelItemPage({ params }: { params: Promise<{ id:
     </div>
   );
 }
+

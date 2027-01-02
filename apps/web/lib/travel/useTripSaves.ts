@@ -25,7 +25,7 @@ import { tripRequest } from '@/lib/tripsClient';
 import { createSaveQueue, type Outcome } from './inlineEdit';
 
 /** The head's fields, each with its own save state. */
-export type TripField = 'name' | 'dates' | 'went' | 'note' | 'places' | 'cities' | 'members';
+export type TripField = 'name' | 'dates' | 'went' | 'note' | 'places' | 'cities' | 'members' | 'mode';
 
 export interface FieldState {
   status: 'saving' | 'saved' | 'error';

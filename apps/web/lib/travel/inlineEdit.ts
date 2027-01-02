@@ -29,7 +29,7 @@
 
 import {
   TRIP_NAME_MAX, TRIP_NOTE_MAX, type TripDetail, type TripItemPlace, type TripItemPlaceKey, type TripLine, type TripLineKind,
-  type TripPrecision,
+  type TripMode, type TripPrecision,
 } from '@b8/contracts/trips';
 import type { TripCity, TripCityOnListRequest, TripCityRequest } from '@b8/contracts/travelCities';
 import { KIND_LABEL } from '@/lib/tripsClient';
@@ -113,6 +113,30 @@ export function offersWentChip(item: ItemControlInput, today: string): boolean {
 /** A tap on the chip: the other value, alone. */
 export function wentSave(item: Pick<TripDetail, 'went'>): Outcome<{ went: boolean }> {
   return { kind: 'save', body: { went: !item.went } };
+}
+
+// ─── Trip type and departure airport (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R11) ─────────
+
+/**
+ * The body of a Trip type choice: `{ mode: null }` for None (never `{}`), `{ mode: 'car' }`, and for Air the select's
+ * current option with it, which for an item becoming Air is the default, the first offered airport (DQ5); with no airport
+ * offered (none known, or the list could not be read, `null`) Air sends `{ mode: 'air' }` and the server writes its own
+ * default. Choosing the type the item already has sends nothing.
+ */
+export function modeSave(
+  item: Pick<TripDetail, 'mode' | 'departureAirport'>,
+  mode: TripMode | null,
+  offered: readonly string[] | null,
+): Outcome<{ mode: TripMode | null; departureAirport?: string }> {
+  if (mode === item.mode) return NONE;
+  if (mode !== 'air') return { kind: 'save', body: { mode } };
+  const first = offered === null ? undefined : offered[0];
+  return { kind: 'save', body: first === undefined ? { mode } : { mode, departureAirport: first } };
+}
+
+/** The body of an airport change: exactly `{ departureAirport }`, never the type; the stored code again sends nothing. */
+export function airportSave(item: Pick<TripDetail, 'departureAirport'>, code: string): Outcome<{ departureAirport: string }> {
+  return code === item.departureAirport ? NONE : { kind: 'save', body: { departureAirport: code } };
 }
 
 // ─── The period (dates panel) ────────────────────────────────────────────────────────────────

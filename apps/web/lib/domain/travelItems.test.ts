@@ -49,7 +49,7 @@ describe('the period of an item', () => {
     const summary = {
       id: 1, name: 'ZQTV Item', note: null, ...period, went: false, needsConfirm: false, places: [], cities: [], memberIds: [],
       tab: itemTab({ periodEnd: period.periodEnd, went: false, needsConfirm: false }, '2027-03-10'),
-      estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, lineCount: 0,
+      estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null, lineCount: 0,
     };
     expect(TripSummarySchema.safeParse(summary).success).toBe(true);
   });

@@ -40,6 +40,11 @@
 // long axis so it never flies upside-down. The model states the heading (degrees, rounded once to 2 decimals) and the flip.
 // With no flight arc the model has no `flights` key at all and every other field is what it was, so a flightless section is
 // byte for byte what TR1as drew (TRF-M1). This module reads no airport data: the stops arrive with their points.
+//
+// AN AIR TRIP'S OWN LEGS (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R9). The leg out of an Air item's start and the leg into its
+// end belong to no real flight, so `routeStops` marks them (`bookendFlight`: 'out' on the start, 'in' on the end) where R9 draws
+// them as flights. Such an arc is drawn exactly as a flight arc (dash, plane, no chevron) and listed in `flights` like one. No
+// untyped or Car stop carries the mark, so their models are unchanged.
 
 import { mapUs } from './mapUs';
 import { mapWorld } from './mapWorld';
@@ -443,7 +448,7 @@ export function routeMap(stops: readonly RouteStop[]): RouteMapModel | null {
     const c = arcControl(p0, p1);
     arcs.push(`M${pt(p0)}Q${pt(c)} ${pt(p1)}`);
     // TR1at D3: a flight arc has its plane instead of the chevron; a place arc keeps its chevron.
-    if (isFlightArc(stops[i], stops[i + 1])) {
+    if (isFlightArc(stops[i], stops[i + 1]) || stops[i].bookendFlight === 'out' || stops[i + 1].bookendFlight === 'in') {
       flights.push({ arc: i, dash: `${num(6 * u)} ${num(5 * u)}`, plane: planeMark(p0, c, p1, u) });
       continue;
     }

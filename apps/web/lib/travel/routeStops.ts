@@ -44,6 +44,24 @@
 //   both arcs stay flight arcs (routeMap D2 reads the roles; an arc is a flight arc only where they meet).
 // - The legend calls an airport `CODE · City` (the name when the table has no city) with its country's flag and the
 //   flight's date; the svg's accessible name reads the bare code, since its commas separate stops.
+//
+// THE START AND THE END (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R6 to R9, owner decisions D2 and D3). A typed item's Route
+// starts and ends at home: a CAR item at the household's home city (`Home · <name>`, the svg reads `Home`), an AIR item at its
+// departure airport (`CODE · City`, exactly an airport stop's label, the svg reads the code). The page resolves the start
+// (`RouteStart`) and passes it in; with `start` absent or `null` nothing below runs and the derivation is TR1at's, line for
+// line, so an untyped item's stops are byte for byte what they were (R14). A start whose point is not a finite latitude and
+// longitude in range is ignored the same way: it is never a point at (0, 0).
+// - The start is stop 1 and the end, at the same point, is the last stop, whatever the other stops' dates; neither has a date
+//   of its own. Both take part in the S5 collapse like any stop, with two rules of their own (R8): the merged stop keeps the
+//   BOOKEND's label (a home that is also a listed city reads `Home · <name>`), and takes the date of the real stop it absorbed;
+//   a start takes the absorbed stop's `flightOut`, an end its `flightIn` and no `flightOut`. So an Air start at a first
+//   flight's origin reads exactly as that origin does on an untyped item.
+// - Air legs (R9): the leg OUT of the start and the leg INTO the end are marked `bookendFlight` when they are drawn as flight
+//   arcs, since no real flight's roles describe them. The return leg always is; the outbound leg is, unless the first real stop
+//   is an airport (the first flight departs elsewhere: a ground transfer, and no flight is invented). A leg collapsed away
+//   takes its mark with it. Car legs are never marked: only a real flight is a flight arc there.
+// - Numbers are assigned after the collapse, so "two or more stops" counts the start and the end: a Car item with a home and
+//   one place has three stops, one with no place collapses to one and draws no Route (R7).
 
 import { placeLookup, type PlaceKind } from '@b8/contracts/places';
 import { cityIdentity, type CityParentKind, type TripCity } from '@b8/contracts/travelCities';
@@ -121,7 +139,21 @@ export interface RouteStop {
   flightIn?: number;
   /** TR1at: the id of the flight whose ORIGIN this stop is; absent on every stop that is not. */
   flightOut?: number;
+  /**
+   * TR1aw (R9): on an Air item's start, `'out'` when the leg to the next stop is drawn as a flight arc; on its end, `'in'`
+   * when the leg from the previous stop is. Absent on every other stop, on every Car stop and on every untyped stop.
+   */
+  bookendFlight?: 'out' | 'in';
 }
+
+/**
+ * TR1aw: where a typed item's Route starts and ends, as the page resolves it. A Car start is the household's home city from
+ * the bundled list (its bare name, its parent and its unrounded point); an Air start is the item's departure airport as the
+ * server-only table answers it. Absent or `null`: an untyped item, or a typed one whose start is unavailable (DQ7).
+ */
+export type RouteStart =
+  | { mode: 'car'; name: string; parentKind: CityParentKind; code: string; lat: number; lon: number }
+  | { mode: 'air'; airport: RouteAirport };
 
 /** One dot of the map: a distinct point and every stop number drawn on it, ascending. */
 export interface RouteDot {
@@ -215,6 +247,41 @@ function airportCandidate(a: RouteAirport | null, date: string): Candidate | nul
   };
 }
 
+/** TR1aw: the start as a candidate, with no date of its own; null when its point is not valid (the start is then ignored). */
+function startCandidate(start: RouteStart): Candidate | null {
+  if (start.mode === 'air') {
+    const a = start.airport;
+    if (!validPoint(a.lat, a.lon)) return null;
+    const flag = countryFlag(a.country);
+    return {
+      kind: 'airport', code: a.code, parentKind: null, label: `${a.code} · ${a.city ?? a.name}`, short: a.code,
+      icon: flag === null ? { type: 'none' } : { type: 'flag', flag }, visitedOn: null, dateLabel: null,
+      lat: a.lat, lon: a.lon, usKind: a.country === 'US',
+    };
+  }
+  if (!validPoint(start.lat, start.lon)) return null;
+  // The legend icon follows the rule of a city with the same parent (`cityFlag`), so a home that absorbs a listed city keeps
+  // the icon that city had.
+  const flag = cityFlag(start);
+  return {
+    kind: 'city', code: start.code, parentKind: start.parentKind, label: `Home · ${start.name}`, short: 'Home',
+    icon: flag === null ? { type: 'none' } : { type: 'flag', flag }, visitedOn: null, dateLabel: null,
+    lat: start.lat, lon: start.lon, usKind: start.parentKind === 'state',
+  };
+}
+
+/** The fields that name a stop, which a bookend keeps when it absorbs a real stop (R8). */
+function bookendIdentity(c: Candidate): Pick<Candidate, 'kind' | 'code' | 'parentKind' | 'label' | 'short' | 'icon' | 'lat' | 'lon' | 'usKind'> {
+  return { kind: c.kind, code: c.code, parentKind: c.parentKind, label: c.label, short: c.short, icon: c.icon, lat: c.lat, lon: c.lon, usKind: c.usKind };
+}
+
+/** A stop's date fields only, copied so a range key is present exactly when the source has one. */
+function dateFields(c: Candidate): Pick<Candidate, 'visitedOn' | 'visitedUntil' | 'dateLabel'> {
+  return c.visitedUntil === undefined
+    ? { visitedOn: c.visitedOn, dateLabel: c.dateLabel }
+    : { visitedOn: c.visitedOn, visitedUntil: c.visitedUntil, dateLabel: c.dateLabel };
+}
+
 /**
  * TR1at: a flight's stops, origin then destination. Both known: each carries its role. One known: that one, with no role,
  * so no arc next to it is a flight arc. Neither: nothing.
@@ -224,6 +291,35 @@ function flightCandidates(f: RouteFlight): Candidate[] {
   const to = airportCandidate(f.destination, f.date);
   if (from !== null && to !== null) return [{ ...from, flightOut: f.id }, { ...to, flightIn: f.id }];
   return from !== null ? [from] : to !== null ? [to] : [];
+}
+
+/** TR1aw (R10): why a typed item's Route does not start at home; drawn by `TripRouteHint`. */
+export type RouteHint = 'home' | 'airport' | 'airport-unknown';
+
+/**
+ * TR1aw (R10, DQ7, DQ8; Truth table 3): the start of an item's Route, the hint when a typed item's start cannot be drawn, and
+ * whether a Car item's home read failed (then the page draws neither a Route nor a hint). `home` is the household's home city
+ * as the store reads it with its bundled point: `undefined` for a failed read, `null` for not set (or a stale key). `lookup`
+ * resolves an airport code (the page passes the server-only `airportByCode`, a test a fabricated table), so this file still
+ * imports no airport data. An untyped item has no start and no hint. An Air item never depends on the home read.
+ */
+export function routeStartFor(
+  trip: { mode: 'air' | 'car' | null; departureAirport: string | null },
+  home: { name: string; parentKind: CityParentKind; code: string; lat: number; lon: number } | null | undefined,
+  lookup: (code: string) => RouteAirport | null,
+): { start: RouteStart | null; hint: RouteHint | null; homeFailed: boolean } {
+  if (trip.mode === 'car') {
+    if (home === undefined) return { start: null, hint: null, homeFailed: true };
+    if (home === null) return { start: null, hint: 'home', homeFailed: false };
+    return { start: { mode: 'car', name: home.name, parentKind: home.parentKind, code: home.code, lat: home.lat, lon: home.lon }, hint: null, homeFailed: false };
+  }
+  if (trip.mode === 'air') {
+    if (trip.departureAirport === null) return { start: null, hint: 'airport', homeFailed: false };
+    const airport = lookup(trip.departureAirport);
+    if (airport === null) return { start: null, hint: 'airport-unknown', homeFailed: false };
+    return { start: { mode: 'air', airport }, hint: null, homeFailed: false };
+  }
+  return { start: null, hint: null, homeFailed: false };
 }
 
 /**
@@ -241,7 +337,12 @@ export function routeFlightsOf(
  * The item's route stops (S1 to S5, amended by TR1at for flights), numbered 1..n. Fewer than two means no Route is drawn
  * (`routeShown`). The input is not mutated, and the same input always gives the same output.
  */
-export function routeStops(trip: Pick<TripDetail, 'places' | 'cities'>, points: RoutePoints, flights: readonly RouteFlight[] = []): RouteStop[] {
+export function routeStops(
+  trip: Pick<TripDetail, 'places' | 'cities'>,
+  points: RoutePoints,
+  flights: readonly RouteFlight[] = [],
+  start?: RouteStart | null,
+): RouteStop[] {
   const byLine = new Map<object, Candidate>();
   // The places a resolved city lies inside, as `kind:code` (S3).
   const inside = new Set<string>();
@@ -265,6 +366,9 @@ export function routeStops(trip: Pick<TripDetail, 'places' | 'cities'>, points: 
   }
   // With no flight the order is the Places box's, exactly as before TR1at.
   const ordered = flights.length === 0 ? placed : mergeFlights(placed, flights);
+  // TR1aw: a usable start wraps the stops; otherwise (untyped, or unavailable) the TR1at derivation below runs untouched.
+  const first = start === undefined || start === null ? null : startCandidate(start);
+  if (first !== null && start) return withBookends(first, start.mode, ordered);
   const stops: RouteStop[] = [];
   let lastKey: string | null = null;
   for (const cand of ordered) {
@@ -279,6 +383,47 @@ export function routeStops(trip: Pick<TripDetail, 'places' | 'cities'>, points: 
     lastKey = key;
     stops.push({ n: stops.length + 1, ...cand });
   }
+  return stops;
+}
+
+/**
+ * TR1aw R7 to R9: `[start, ...ordered, end]` collapsed and numbered. The S5 collapse is TR1at's, with the two bookend rules of
+ * R8 where the start or the end takes part in it; `bookendFlight` marks the Air legs that R9 draws as flights.
+ */
+function withBookends(first: Candidate, mode: RouteStart['mode'], ordered: readonly Candidate[]): RouteStop[] {
+  const air = mode === 'air';
+  const head: Candidate = air && (ordered.length === 0 || ordered[0].kind !== 'airport') ? { ...first, bookendFlight: 'out' } : { ...first };
+  const stops: RouteStop[] = [{ n: 1, ...head }];
+  let lastKey = pointKey(first.lat, first.lon);
+  // Whether the start has absorbed a real stop yet: only the first one absorbed gives it a date (S5: the first date stays).
+  let startAbsorbed = false;
+  for (const cand of ordered) {
+    const key = pointKey(cand.lat, cand.lon);
+    const last = stops[stops.length - 1];
+    if (key === lastKey) {
+      if (stops.length === 1) {
+        // The start absorbs a real stop: the bookend's name, the real stop's date, and the outbound leg is gone.
+        if (!startAbsorbed) Object.assign(last, dateFields(cand));
+        startAbsorbed = true;
+        delete last.bookendFlight;
+      }
+      if (cand.flightOut !== undefined) last.flightOut = cand.flightOut;
+      else delete last.flightOut;
+      continue;
+    }
+    lastKey = key;
+    stops.push({ n: stops.length + 1, ...cand });
+  }
+  const end: Candidate = air ? { ...first, bookendFlight: 'in' } : { ...first };
+  const last = stops[stops.length - 1];
+  if (pointKey(end.lat, end.lon) === lastKey) {
+    // The end absorbs the last stop: the bookend's name; that stop's date and `flightIn`; no `flightOut`, no leg mark.
+    Object.assign(last, bookendIdentity(end));
+    delete last.flightOut;
+    delete last.bookendFlight;
+    return stops;
+  }
+  stops.push({ n: stops.length + 1, ...end });
   return stops;
 }
 

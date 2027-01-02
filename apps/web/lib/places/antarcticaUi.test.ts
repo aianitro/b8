@@ -140,7 +140,7 @@ describe('PL6-U7: an item page lists Antarctica among the territories', () => {
       periodStart: '2001-01-01', periodEnd: '2001-12-31', periodLabel: '2001', spansTwoYears: false, tab: 'past',
       went: false, needsConfirm: false,
       places: [{ kind: 'country', code: 'CL' }, { kind: 'park', code: 'yose' }, { kind: 'territory', code: 'AQ' }, { kind: 'territory', code: 'FK' }],
-      cities: [], memberIds: [], estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
+      cities: [], memberIds: [], estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
       lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
     };
     const html = renderToStaticMarkup(createElement(TripItemHeader, { trip, members: [], today: '2050-01-01' }));

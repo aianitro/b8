@@ -225,7 +225,7 @@ describe('trips (TR1a)', () => {
       // TR1ag: and the cover photo's token, null for a new item (plan/tasks/TR1ag-trip-cover-photo/CONTRACT.md).
       'coverVersion',
       // TR1aj: and its focal point, null exactly when the token is (plan/tasks/TR1aj-cover-reposition/CONTRACT.md).
-      'coverFocus'].sort());
+      'coverFocus', 'mode', 'departureAirport'].sort());
       expect([read.estimate, read.actual, read.difference, read.chargeCount, read.lines, read.charges]).toEqual(['0.00', '0.00', '0.00', 0, [], []]);
     }
     expect(detailOf(await api.detail(apiSuccessResponseSchema(TripDetailSchema).parse(JSON.parse(bodies[0])).data.id)).note).toBeNull();

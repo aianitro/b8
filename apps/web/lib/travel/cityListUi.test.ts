@@ -47,7 +47,7 @@ const T7_ROW: TripSummary = {
   cities: [ZQVILLE, ZQBURG],
   memberIds: [1],
   estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, lineCount: 0,
-  coverFocus: null,
+  coverFocus: null, mode: null, departureAirport: null,
 };
 /**
  * `TripItemsList` of `[T7_ROW]`, rendered on the tree BEFORE any TR1am app edit (EVIDENCE.md, T7: HEAD 57c5d5b, SHA-256
@@ -69,7 +69,7 @@ const U7_TRIP: TripDetail = {
     { name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'geocoded', visitedOn: null, onList: true },
   ],
   memberIds: [1, 2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 const U7_HISTORY: NewPlaceItem[] = [{ id: 3, periodStart: '2010-01-01', tab: 'past', memberIds: [1], places: [{ kind: 'country', code: 'FR' }], cities: [] }];

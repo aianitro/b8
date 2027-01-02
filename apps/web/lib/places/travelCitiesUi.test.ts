@@ -38,7 +38,7 @@ const DETAIL: TripDetail = {
     { name: 'Zqville', parentKind: 'country', code: 'FR', source: 'geocoded', onList: true },
     { name: 'Zqtown', parentKind: 'state', code: 'IL', source: 'unresolved', onList: true },
   ],
-  memberIds: [1], estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
+  memberIds: [1], estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 

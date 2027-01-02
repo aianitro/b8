@@ -88,6 +88,9 @@ export * from './travelCities';
 // TR1at. Flights on a travel item: per-route request/response surface plus the window rule and the flight order, like
 // travelCities: not in CONTRACT_SCHEMAS.
 export * from './tripFlights';
+// TR1aw. The household's home city (the start of a car trip's Route): per-route request/response surface, like tripFlights: not
+// in CONTRACT_SCHEMAS.
+export * from './travelHome';
 
 /**
  * Every non-envelope export of shared/types.ts, keyed by the exact name that file exports.

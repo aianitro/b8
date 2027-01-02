@@ -220,7 +220,7 @@ describe('TRAM-C7 item responses: every city carries onList', () => {
     periodStart: '2099-04-12', periodEnd: '2099-04-18', periodLabel: 'Apr 12 – Apr 18, 2099', spansTwoYears: false,
     went: false, needsConfirm: false, places: [], memberIds: [], tab: 'upcoming',
     estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null,
-    coverVersion: null, coverFocus: null,
+    coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
   };
   const summary = { ...core, lineCount: 0 };
   const detail = { ...core, lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [] };

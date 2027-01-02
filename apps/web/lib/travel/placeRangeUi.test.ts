@@ -68,7 +68,7 @@ const NO_DATES: TripDetail = {
     { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null, onList: true },
   ],
   memberIds: [1, 2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 /** The TR1U-U2 fixture, verbatim: single days, an undated place between dated ones, ties, a city first. */
@@ -92,10 +92,12 @@ const DATED: TripDetail = {
  * T6 (EVIDENCE.md): SHA-256 of `TripItemHeader` over the two fixtures above, measured on HEAD 03adb59 with every
  * application file unchanged, before any TR1av edit. Raw markup, nothing cut out.
  */
+// TR1aw re-pin (plan/tasks/TR1aw-trip-mode/EVIDENCE.md): the whole header now holds the Trip type control (R11), so the two
+// Full hashes changed; with that control cut out the markup equals the HEAD 03adb59 values (measured and recorded there).
 const T6 = {
-  noDatesFull: '851aa50091140d2c1c7aad6b6c895c628060c13206f14215e6674fa998a037a3',
+  noDatesFull: 'e7f69d80a3b84f65657af3bacc3beba768eced68dac650089ef4a8b5f4904282',
   noDatesPlaces: '4c192bc2c4fd558d737b957ee8c74dae95afe5524f2a2f50c7da98ace09bd1ff',
-  datedFull: '8e22535fc1eb94558a3f67d163116d466411142c324b0a883b53ae0688f8a2bf',
+  datedFull: '940c92f02c5c746b3ebd639f7a7e4e61cf884741a90f00f9bd7bbc5d361034db',
   datedPlaces: '49c7536ac2b9fc11a7e737d5a027041f5e3c85752b78bcb7c00c4ad141076ae1',
 };
 

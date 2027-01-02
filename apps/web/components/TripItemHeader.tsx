@@ -56,6 +56,14 @@
 // removal holds null, a Save holds what the route answered. It is released only when the page's props carry the same
 // version AND the same point, so neither a PATCH reply from before the upload nor the props before the refresh can bring an
 // old point back.
+//
+// TRIP TYPE (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R11). Under the note, every item (typed or not) shows the Trip type
+// control (`TripModeFields`: None, Air, Car) and, for Air, the departure airport select. Each change is its own save, the
+// field `mode`, through the same queue: None sends `{ mode: null }`, Car `{ mode: 'car' }`, Air the first offered airport
+// with it (the default the select would show), an airport change `{ departureAirport }` only (`modeSave`, `airportSave`).
+// The page hands in the fare-watch home airports (`homeAirports`, read for an item of any tab); `null` is a failed read, and
+// then no select is drawn and a stored code is shown as text. A failed save puts the stored type back with the server's
+// sentence, as every field does.
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -69,8 +77,9 @@ import { removeCover, saveCoverFocus, uploadCover } from '@/lib/travel/coverPhot
 import { DEFAULT_FOCUS, dragFocus, nudgeFocus, overflowOf, sameFocus, type AxisPx } from '@/lib/travel/coverFocus';
 import {
   cityAdd, cityDate, cityListBody, cityRemove, cityUndo, memberToggle, nameSave, noteSave, offersWentChip, periodSave, placeAdd, placeDate,
-  placeRemove, placeUndo, wentSave, withCityOnList,
+  placeRemove, placeUndo, wentSave, withCityOnList, modeSave, airportSave,
 } from '@/lib/travel/inlineEdit';
+import type { TripMode } from '@b8/contracts/trips';
 import type { TripCity, TripCityOnListResponse } from '@b8/contracts/travelCities';
 import { useTripSaves } from '@/lib/travel/useTripSaves';
 import { newPlacesForDraft, type NewPlaceDraft, type NewPlaceItem } from '@/lib/travel/newPlaces';
@@ -80,6 +89,7 @@ import TripNoteEdit from './TripNoteEdit';
 import TripDatesEdit from './TripDatesEdit';
 import TripPlacesEdit, { type PlaceEntry } from './TripPlacesEdit';
 import TripMembersEdit from './TripMembersEdit';
+import TripModeFields from './TripModeFields';
 import { FieldError, FieldTick } from './TripFieldStatus';
 import { CoverAddButton, CoverFileInput, CoverHero, CoverMenuItems, CoverRemoveConfirm, type CoverDragHandlers } from './TripCoverControls';
 
@@ -91,12 +101,14 @@ export interface HeaderMember {
 
 const CHIP = 'text-xs px-2 py-0.5 rounded-full font-medium';
 
-export default function TripItemHeader({ trip, members, today, history = null }: {
+export default function TripItemHeader({ trip, members, today, history = null, homeAirports = null }: {
   trip: TripDetail;
   members: readonly HeaderMember[];
   today: string;
   /** TR1ae: the household's travel items as `newPlaceHistory` slims them; `null` (or absent) when they could not be read. */
   history?: readonly NewPlaceItem[] | null;
+  /** TR1aw: the fare-watch home airports in stored order; `null` (or absent) when they could not be read. */
+  homeAirports?: readonly string[] | null;
 }) {
   const router = useRouter();
   const { shown, server, fields, save, clear, adopt } = useTripSaves(trip);
@@ -267,6 +279,15 @@ export default function TripItemHeader({ trip, members, today, history = null }:
     const note = draft.trim();
     void save('note', (b) => noteSave(b, draft), (t) => ({ ...t, note: note === '' ? null : note }));
   };
+  // TR1aw: the type and the airport are one field (`mode`); the shown item takes the choice at once, the server's answer wins.
+  const saveMode = (mode: TripMode | null) => {
+    const out = modeSave(server, mode, homeAirports);
+    const airport = out.kind === 'save' && mode === 'air' ? out.body.departureAirport ?? null : null;
+    void save('mode', (b) => modeSave(b, mode, homeAirports), (t) => ({ ...t, mode, departureAirport: airport }));
+  };
+  const saveAirport = (code: string) => {
+    void save('mode', (b) => airportSave(b, code), (t) => ({ ...t, departureAirport: code }));
+  };
   // TR1am: a city's eye. One small write to the city-list route, never a whole cities list; on success the stored flag the
   // route answered goes into the held item (so a later list save cannot send a stale one), on failure nothing changes here
   // and the list puts the line back.
@@ -325,6 +346,12 @@ export default function TripItemHeader({ trip, members, today, history = null }:
       <TripNoteEdit note={shown.note} onSave={saveNote} onEdit={() => clear('note')} />
       <FieldTick state={fields.note} />
       <FieldError field="note" state={fields.note} />
+      <div data-item-mode="" className="mt-2 flex min-w-0 items-center gap-2">
+        <TripModeFields name="trip-mode" mode={shown.mode} airport={shown.departureAirport} offered={homeAirports}
+          onMode={saveMode} onAirport={saveAirport} />
+        <FieldTick state={fields.mode} />
+      </div>
+      <FieldError field="mode" state={fields.mode} />
     </>
   );
   const actions = (

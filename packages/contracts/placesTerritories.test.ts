@@ -265,7 +265,7 @@ describe('PL5-C6 places are ordered country, state, park, territory, then code i
       budget: null,
       budgetDifference: null,
       lineCount: 0,
-      coverVersion: null, coverFocus: null,
+      coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
     };
     expect(TripSummarySchema.safeParse(summary).success).toBe(true);
     expect(TripSummarySchema.safeParse({ ...summary, places: [...summary.places].reverse() }).success).toBe(false);

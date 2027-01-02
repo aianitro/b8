@@ -23,11 +23,17 @@
 // after the arcs, never a chevron, so `[data-route-arc]` counts n - 1 = `[data-route-dir]` + `[data-route-plane]`. An airport
 // stop's legend row is `CODE · City` with its country's flag, already prepared by `routeStops`. With no flight the model has
 // no `flights`, no arc gains an attribute and no plane group is drawn: the markup is byte for byte TR1as's.
+//
+// THE HINT (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R10). A typed item whose start cannot be drawn (a car trip with no home
+// city, an air trip with no departure airport or one the airport table has no point for) gets one short sentence saying what
+// to set (`TripRouteHint`, `data-route-hint`), in the Route section's place and drawn even when no Route is. It is its own
+// component beside this one, so the Route section itself (and an untyped item's markup) is unchanged byte for byte (R14).
 
+import Link from 'next/link';
 import { PLACE_MAP_LAND_FILL } from '@b8/contracts/places';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import type { RouteMapModel } from '@/lib/places/routeMap';
-import { routeAriaLabel, routeShown, type RouteStop } from '@/lib/travel/routeStops';
+import { routeAriaLabel, routeShown, type RouteHint, type RouteStop } from '@/lib/travel/routeStops';
 
 /** The route's one colour (slate-700), for the dots, arcs and direction marks. */
 export const ROUTE_HEX = '#334155';
@@ -87,5 +93,21 @@ function StopIcon({ stop }: { stop: RouteStop }) {
         ? <svg data-route-tree="" width={11} height={15} viewBox="0 0 24 33" className="text-emerald-600"><path d={PIN_TREE_PATH} fill="currentColor" /></svg>
         : stop.icon.type === 'flag' ? stop.icon.flag : null}
     </span>
+  );
+}
+
+
+/**
+ * TR1aw (R10): the one sentence under a typed item's Route (or in its place) when its start is unavailable; nothing for
+ * `null`. It is never a stop and never a point. The `home` sentence links to /travel, where the home city is set.
+ */
+export function TripRouteHint({ hint }: { hint: RouteHint | null }) {
+  if (hint === null) return null;
+  return (
+    <p data-route-hint={hint} className="mb-6 min-w-0 break-words text-sm text-gray-500">
+      {hint === 'home'
+        ? <>Set a home city on <Link href="/travel" className="underline underline-offset-2 hover:text-gray-800">Travel</Link> to start this route from home.</>
+        : hint === 'airport' ? 'Pick a departure airport to start this route from it.' : 'The departure airport is not on the map yet.'}
+    </p>
   );
 }

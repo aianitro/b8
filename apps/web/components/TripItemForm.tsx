@@ -49,13 +49,22 @@
 // complete and valid, or nobody is ticked, nothing is marked (unknown is neither new nor old). Every tick, period change and
 // pick re-marks at once, with no request. Without a history the form renders exactly as before.
 //
+// TRIP TYPE (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R12). The Add form offers the item page's Trip type control
+// (`TripModeFields`: None, Air, Car) and, for Air, the departure airport select with the same options and the same default
+// (the first fare-watch home airport). The home airports are read only when Air is first chosen (`GET /api/v1/fares/settings`,
+// the fare watch's own answer), so a form nobody types into costs no request; a failed read draws no select and Air is sent
+// without an airport (the server then writes its own default). An untouched form sends exactly the body it sent before: no
+// `mode`, no `departureAirport` (`createItemBody`). The Edit path, no longer reached (TR1w), does not draw the control.
+//
 // Every field is `text-base sm:text-sm` (16 px on a phone, so iOS does not zoom), every button `min-h-11` on a phone.
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { tripPeriodBounds } from '@b8/contracts/placePlans';
 import { travelPlaceLabel } from '@b8/contracts/travel';
-import { tripPeriodProblem, type TripDetail, type TripItemPlaceKey } from '@b8/contracts/trips';
+import { tripPeriodProblem, type TripDetail, type TripItemPlaceKey, type TripMode } from '@b8/contracts/trips';
+import type { FareSettingsResponse } from '@b8/contracts/fares';
+import TripModeFields from './TripModeFields';
 import { tripRequest } from '@/lib/tripsClient';
 import {
   NO_MEMBER_NOTE, blankStaleDates, createItemBody, editItemBody, formValueOf, offersAlreadyWent, offersNoDate, placeDateBounds,
@@ -113,6 +122,8 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   history?: readonly NewPlaceItem[] | null;
 }) {
   const router = useRouter();
+  // TR1aw: the home airports, `undefined` until Air is first chosen, `null` after a failed read.
+  const [airports, setAirports] = useState<readonly string[] | null | undefined>(undefined);
   const [v, setV] = useState<TravelItemFormValue>(() => {
     const base = formValueOf(item);
     return item === null && initialPlaces !== undefined ? { ...base, places: [...initialPlaces] } : base;
@@ -155,6 +166,18 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
     if (at === null) return null;
     return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, v.memberIds, names, { category: at.category })} memberIds={at.mark.memberIds} colors={colors} />;
   };
+
+  // TR1aw: a type choice. Air takes the first home airport as its default once they are known (read on the first Air).
+  function chooseMode(mode: TripMode | null) {
+    set({ mode, departureAirport: mode === 'air' ? airports?.[0] ?? null : null });
+    if (mode !== 'air' || airports !== undefined) return;
+    tripRequest<FareSettingsResponse>('GET', '/api/v1/fares/settings')
+      .then((s) => {
+        setAirports(s.homeAirports);
+        setV((cur) => (cur.mode === 'air' && (cur.departureAirport ?? null) === null ? { ...cur, departureAirport: s.homeAirports[0] ?? null } : cur));
+      })
+      .catch(() => setAirports(null));
+  }
 
   // The adder (`TripPlaceAdder`) refuses a blank typed town name itself; the form refuses a place or city already on it.
   function addPlace(place: TripItemPlaceKey): string | null {
@@ -209,6 +232,16 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
       </label>
 
       <TripPeriodFields v={v} spans={spans} busy={busy} noDate={noDate} onPeriod={setPeriod} onSpans={setSpans} />
+
+      {item === null ? (
+        <div className="min-w-0">
+          <span className={LABEL}>Trip type</span>
+          <div className="mt-1">
+            <TripModeFields name="trip-mode-new" mode={v.mode ?? null} airport={v.departureAirport ?? null} offered={airports ?? null} disabled={busy}
+              onMode={chooseMode} onAirport={(code) => set({ departureAirport: code })} />
+          </div>
+        </div>
+      ) : null}
 
       <fieldset className="min-w-0">
         <legend className={LABEL}>Places</legend>

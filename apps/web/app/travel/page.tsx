@@ -43,6 +43,11 @@ export const dynamic = 'force-dynamic';
 // NUMERIC-ONLY for the gift surface check: item names, places and members, the household's own estimates and the actual
 // figures this viewer may see (through the store's eligible charges), never a ledger row's text. The map reads no ledger.
 //
+// THE HOME CITY (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R13). A house icon beside the fare-watch plane opens the dialog
+// that sets the household's one home city (`TravelHomeCity`), where every car trip's Route starts and ends. It is read here on
+// the server (`loadTravelHome`, one `travel_settings` row resolved against the bundled list, no ledger table); a failed read
+// is one fixed log line and the button with no current value, never a broken page.
+//
 // The map component draws the outlines on the server and is the only importer of the geometry (PL1-UI7); the zoom, the
 // tooltips and the chips are its client islands, unchanged from /places.
 
@@ -74,6 +79,9 @@ import TripItemsList, { servedNewestFirst } from '@/components/TripItemsList';
 import TripItemAddControl from '@/components/TripItemAddControl';
 import { TravelMoneyScope } from '@/components/TravelMoneyToggle';
 import FareHomeAirports, { FareWatchButton } from '@/components/FareHomeAirports';
+import TravelHomeCity from '@/components/TravelHomeCity';
+import { loadTravelHome } from '@/lib/travelHomeStore';
+import type { TravelHomeResponse } from '@b8/contracts/travelHome';
 
 type PageProps = { searchParams?: Promise<TravelSearchParams> };
 
@@ -103,7 +111,7 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
     db.query<{ d: string }>('SELECT CURRENT_DATE::text AS d').then((r) => r.rows[0].d),
   ]);
   const view = resolveTravelParams(params, today);
-  const [mapData, list, roll, fares] = await Promise.all([
+  const [mapData, list, roll, fares, home] = await Promise.all([
     loadTravelPageMap().catch((err: unknown): TravelPageMap | null => { logFailure('travel map load failed', err); return null; }),
     // Both lists, Upcoming first, whatever the tab (owner 2026-12-28): the Year select offers every year, a year other
     // than the current one lists everything in it, and Ongoing is cut from Upcoming. `itemsForTab` picks the tab's rows.
@@ -113,6 +121,7 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
       ? null
       : rollup(view.year).catch((err: unknown): TripRollupResponse | null => { logFailure('travel rollup load failed', err); return null; }),
     loadFareSettings(fareServerFacts()).catch((err: unknown): FareSettingsResponse | null => { logFailure('fare settings load failed', err); return null; }),
+    loadTravelHome().catch((err: unknown): TravelHomeResponse => { logFailure('travel home load failed', err); return { home: null }; }),
   ]);
   // Over the whole loaded list (R9), never `forWho` / `forYear` / the tab's rows.
   const newMarks = list === null ? undefined : firstTimePlaces(list.trips);
@@ -145,6 +154,8 @@ export default async function TravelPage({ searchParams }: PageProps = {}) {
           </Link>
           {/* The fare watch (home airports, this month's searches) behind an icon in the corner (owner 2026-12-27). */}
           {fares !== null ? <FareWatchButton><FareHomeAirports settings={fares} /></FareWatchButton> : null}
+          {/* TR1aw: the household's home city, the start and end of every car trip's Route. */}
+          <TravelHomeCity home={home.home} />
         </div>
       </div>
       {/* Above the map (owner 2026-12-31): the World | US switch on the left, the Year select and the list switch on the

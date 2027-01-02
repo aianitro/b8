@@ -208,7 +208,7 @@ describe('PL5-U11: the item page lists territories after parks', () => {
       went: false, needsConfirm: false,
       places: [{ kind: 'country', code: 'FR' }, { kind: 'state', code: 'MS' }, { kind: 'park', code: 'yose' }, { kind: 'territory', code: 'MS' }, { kind: 'territory', code: 'PF' }],
       cities: [{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'unresolved', onList: true }],
-      memberIds: [], estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
+      memberIds: [], estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
       lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
     };
     const html = renderToStaticMarkup(createElement(TripItemHeader, { trip, members: [], today: '2050-01-01' }));

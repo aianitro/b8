@@ -21,6 +21,7 @@ import {
   type TripDetail,
   type TripItemPlace,
   type TripItemPlaceKey,
+  type TripMode,
   type TripPrecision,
   type TripSummary,
   type TripTab,
@@ -373,6 +374,26 @@ export interface TravelItemFormValue {
    * (`untilSourceKey`), so a range blanked whole by a period change comes back whole when the period admits it again.
    */
   dateSource: Readonly<Record<string, string>>;
+  /**
+   * TR1aw (R12): the Add form's trip type; absent or null is None. Optional so every form value built before the feature is
+   * still one, and an untouched form (which never sets it) sends exactly the body it sent before.
+   */
+  mode?: TripMode | null;
+  /** TR1aw (R12): the departure airport picked for an Air item; absent or null sends no airport. */
+  departureAirport?: string | null;
+}
+
+// ─── Trip type (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R11, R12, DQ4) ────────────────────────────────────────────────
+
+/**
+ * The departure airports an airport select offers: the household's fare-watch home airports in the order fare watch stores
+ * them, then the item's stored code when it is not among them (DQ4: a code that left fare watch is still a real airport and is
+ * kept). Empty when there are neither: the select is then not drawn. The first entry is the default an item becoming Air gets.
+ */
+export function airportOptions(homeAirports: readonly string[], stored: string | null): string[] {
+  const out = [...homeAirports];
+  if (stored !== null && !out.includes(stored)) out.push(stored);
+  return out;
 }
 
 // ─── Cities (PL4, plan/tasks/PL4-travel-cities/SPEC.md R1, R2, R11, R18) ───────────────────────────────────────────────
@@ -719,6 +740,9 @@ export function createItemBody(v: TravelItemFormValue): Record<string, unknown> 
   if (v.cities.length > 0) body.cities = v.cities.map((c) => withDate(cityForRequest(c), c.visitedOn, c.visitedUntil));
   if (v.memberIds.length > 0) body.memberIds = [...v.memberIds].sort((a, b) => a - b);
   if (v.went) body.went = true;
+  // TR1aw (R12): a type only when one is chosen, an airport only for Air with one picked; None sends neither key.
+  if (v.mode === 'air' || v.mode === 'car') body.mode = v.mode;
+  if (v.mode === 'air' && typeof v.departureAirport === 'string' && v.departureAirport !== '') body.departureAirport = v.departureAirport;
   return body;
 }
 

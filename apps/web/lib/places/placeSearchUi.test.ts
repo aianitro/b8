@@ -260,7 +260,7 @@ describe('PS-24: the item page wraps one search in its adder', () => {
     id: 9, name: 'ZQAC Alpha', note: null, precision: 'day', start: '2031-03-10', end: '2031-03-20',
     periodStart: '2031-03-10', periodEnd: '2031-03-20', periodLabel: 'Mar 10 – 20, 2031', spansTwoYears: false, tab: 'upcoming',
     went: false, needsConfirm: false, places: [{ kind: 'country', code: 'FR', visitedOn: null }], cities: [], memberIds: [],
-    estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
+    estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
     lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
   };
   it('closed: the "+ Add place" opener and no search', () => {

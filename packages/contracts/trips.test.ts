@@ -87,7 +87,7 @@ const core = {
   cities: [] as unknown[],
   memberIds: [] as unknown[],
   // TR1ag: required-nullable; null means no cover photo.
-  coverVersion: null, coverFocus: null,
+  coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
 };
 const summary = { ...core, lineCount: 1 };
 const detail = {

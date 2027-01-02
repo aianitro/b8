@@ -63,7 +63,7 @@ const NO_DATES: TripDetail = {
     { name: 'Zqhamlet', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: null, onList: true },
   ],
   memberIds: [1, 2],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 /**
@@ -73,7 +73,9 @@ const NO_DATES: TripDetail = {
  * TR1U-U1 tests after this one, TR1U-U2's lines and TR1U-U3's byte-equal date span are unchanged, so the visible text and
  * spans of an item with no dates are proven the same.
  */
-const T6_SHA = '30737f2ba238f07ba7c8ccb4109c36c109e8207ea7a738c12d5116367e7c63a2';
+// TR1aw re-pin (plan/tasks/TR1aw-trip-mode/EVIDENCE.md): the head now holds the Trip type control (R11); with that control
+// cut out the markup equals the value pinned before (measured and recorded there).
+const T6_SHA = 'f45aae30337ef25eac22d9fdfd231d380d88c071ee329337571a4574c15fb710';
 
 /** The same item with dates: a later-sorting place on an earlier day, an undated place between dated ones, ties, a city first. */
 const DATED: TripDetail = {

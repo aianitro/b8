@@ -43,7 +43,7 @@ const DATED: TripDetail = {
   ],
   cities: [{ name: 'Zqtown', parentKind: 'country', code: 'FR', source: 'geocoded', visitedOn: '2031-03-14', onList: true }],
   memberIds: [1],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: '12.50', budgetDifference: '12.50', coverVersion: null, coverFocus: null,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: '12.50', budgetDifference: '12.50', coverVersion: null, coverFocus: null, mode: null, departureAirport: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 };
 const PENDING: TripDetail = {
@@ -110,9 +110,11 @@ const CASES = {
 } as const;
 
 /** Measured on HEAD 108f020 before `TripPlaceAdder.tsx` was touched (TR1ac EVIDENCE.md, "P1 measurement"). */
+// TR1aw re-pin (plan/tasks/TR1aw-trip-mode/EVIDENCE.md): the two Add cases now hold the Trip type control (R12); with it cut
+// out they equal the HEAD 108f020 values (measured and recorded there). The Edit cases draw no control and are unchanged.
 const HASHES: Record<keyof typeof CASES, string> = {
-  addBlank: '81a24bafe2329f9764343f72bd6ac3b1ad54825ec559eb9b3705bd9531c4317f',
-  addWithPlaces: '513b79d0ac7d93b0f800b509f0e1d2a4b4e04345417872f7d8b23382409ecfd4',
+  addBlank: 'af6e55ab34c60b666174bfce4c7f7d31e20c4546d2297b4b5cbc97d2e9ffd048',
+  addWithPlaces: '5fd378736987a0a83f6406341a85dcb819de0161686295e5dc0b3d4dfc7b766b',
   editDated: '594a669e0bfecf9d98e91b69c964eb51b3205698213e1a240e4a5c0654928d7d',
   editPending: 'a7e4f0eb5cf9c57c592957fbc88b7358e6b5a4c7173eb187ca69f9f4705c2017',
   editUndated: '2b630e679016ec8d09f0b1904a1ab6f4ffc845986ce70df14de018071b8a7d18',

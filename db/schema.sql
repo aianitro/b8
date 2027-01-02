@@ -2750,6 +2750,17 @@ CREATE TABLE trips (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   went           BOOLEAN NOT NULL DEFAULT FALSE,
   needs_confirm  BOOLEAN NOT NULL DEFAULT FALSE,
+  -- TR1aw (migrations/1796100000000_trip_mode_home.sql has the argument). trip_mode: 'air', 'car' or NULL = "no type given" (no
+  -- default: every older item stays untyped, and an untyped item's Route is unchanged). departure_airport: the airport an AIR item's
+  -- Route starts and ends at, NULL = "none chosen yet". It is NEVER resolved to "the first home airport" at read time: the store
+  -- writes the default once, at write time, so changing fare watch never moves an old item's Route. It is not a foreign key (the
+  -- airport data is a file), and a code that later leaves fare watch is kept.
+  trip_mode          TEXT,
+  departure_airport  TEXT,
+  CONSTRAINT trips_trip_mode_check CHECK (trip_mode IS NULL OR trip_mode IN ('air', 'car')),
+  CONSTRAINT trips_departure_airport_shape CHECK (departure_airport IS NULL OR departure_airport ~ '^[A-Z]{3}$'),
+  -- COALESCE on purpose: a bare trip_mode = 'air' is NULL for an untyped item, and a CHECK that is NULL passes.
+  CONSTRAINT trips_departure_needs_air CHECK (departure_airport IS NULL OR COALESCE(trip_mode = 'air', FALSE)),
   CONSTRAINT trips_period_all_or_none CHECK (
     (precision IS NULL) = (start_text IS NULL) AND (precision IS NULL) = (end_text IS NULL)),
   CONSTRAINT trips_start_text_shape CHECK (
@@ -3306,3 +3317,16 @@ CREATE INDEX trip_flights_trip_idx ON trip_flights (trip_id, id);
 CREATE UNIQUE INDEX trip_flights_typed_identity_key
   ON trip_flights (trip_id, flight_date, origin, destination, (COALESCE(carrier, '')), (COALESCE(flight_number, '')))
   WHERE segment_id IS NULL;
+
+-- The household's home city (TR1aw, migration 1796100000000; its header has the argument). A singleton (the boolean primary key
+-- must be true, as fare_settings); no row, or a NULL key, = "not set". Household data: no user column, and none may be added.
+-- home_city_key is the BUNDLED-LIST KEY only (c:<ISO2>, s:<STATE> or t:<CODE>, then latitude and longitude times 100); the name,
+-- label and point are derived from the bundled list on every read, so the home point is the point a listed city on an item
+-- stores. Whether the key names a bundled city is the store's rule (a stale key reads as "not set"). No row is seeded.
+CREATE TABLE travel_settings (
+  singleton      BOOLEAN PRIMARY KEY DEFAULT TRUE
+                   CONSTRAINT travel_settings_singleton_check CHECK (singleton),
+  home_city_key  TEXT
+                   CONSTRAINT travel_settings_home_city_key_shape CHECK (
+                     home_city_key IS NULL OR home_city_key ~ '^[cst]:[A-Z]{2}:-?[0-9]{1,5}:-?[0-9]{1,6}$')
+);

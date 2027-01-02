@@ -49,7 +49,7 @@ const DETAIL = (coverVersion: number | null, coverFocus: TripCoverFocus | null):
   id: 41, name: 'ZQ1AJ Coast', note: null, precision: 'month', start: '2026-04', end: '2026-04',
   periodStart: '2026-04-01', periodEnd: '2026-04-30', periodLabel: 'April 2026', spansTwoYears: false, tab: 'past',
   went: true, needsConfirm: false, places: [{ kind: 'country', code: 'JP' }], cities: [], memberIds: [1],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion, coverFocus,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion, coverFocus, mode: null, departureAirport: null,
   lines: [], unplaced: { actual: '0.00', chargeCount: 0 }, charges: [],
 });
 const header = (coverVersion: number | null, coverFocus: TripCoverFocus | null) =>
@@ -59,7 +59,7 @@ const ROW = (id: number, coverVersion: number | null, coverFocus: TripCoverFocus
   id, name: `ZQ1AG Item ${id}`, note: null, precision: 'month', start: '2019-04', end: '2019-04',
   periodStart: '2019-04-01', periodEnd: '2019-04-30', periodLabel: 'April 2019', spansTwoYears: false, tab: 'past',
   went: true, needsConfirm: false, places: [{ kind: 'country', code: 'JP' }], cities: [], memberIds: [1],
-  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion, coverFocus, lineCount: 0,
+  estimate: '0.00', actual: '0.00', difference: '0.00', chargeCount: 0, budget: null, budgetDifference: null, coverVersion, coverFocus, mode: null, departureAirport: null, lineCount: 0,
 });
 const list = (rows: TripSummary[]) =>
   renderToStaticMarkup(createElement(TripItemsList, { groups: groupForTab('past', rows), tab: 'past', members: [{ id: 1, displayName: 'ZQ1AG Ann', pinColor: 'blue' as const }] }));

@@ -107,6 +107,23 @@
 // CLEARING after a period edit (`clearStaleDates`) judges every stored range by the same predicate and sets BOTH columns to
 // NULL in ONE statement for every row that fails: a range whose only end falls outside loses its start too (owner decision
 // D2), and clearing the start alone would leave an end the CHECK refuses. Ranges that pass are never touched.
+//
+// ─── TRIP TYPE AND DEPARTURE AIRPORT (TR1aw, plan/tasks/TR1aw-trip-mode/SPEC.md R1 to R4, DQ3 to DQ6) ─────────
+//
+// `trip_mode` ('air', 'car' or NULL) and `departure_airport` (three letters or NULL, only on an air item) are read in the one
+// item select (`tripRows`) and in the patch's locked select, and emitted on every item as `mode` and `departureAirport`, the
+// keys present even when NULL. Both are THREE-STATE in a request: ABSENT keeps the stored value, so a rename, a period, lists,
+// budget, flag or member write never touches them; `null` clears; a value sets. The pair a request leaves is decided in one
+// place, `modeToWrite`, from the request, the stored pair and the fare-watch home airports:
+//   - a type other than 'air' (car, or null = none) stores a NULL airport; an airport stated beside it is refused;
+//   - an airport stated is accepted only when the resulting type is 'air' AND it is one of the CURRENT home airports or
+//     exactly the code already stored on this item (a stored code that later left fare watch is kept and may be restated,
+//     DQ4); anything else is the one fixed sentence `Pick one of your home airports.`, which echoes no code;
+//   - becoming 'air' (from none or car) with no airport stated writes the DEFAULT, the first home airport ascending by code,
+//     or NULL with none. It is written once, here: a NULL airport is never resolved at read time, so changing fare watch never
+//     silently moves an old item's Route (DQ5). 'air' restated on an item already 'air' keeps its airport.
+// The home airports are read from `fare_settings` INSIDE the write transaction (FOR SHARE, the lock the fare-watch writer
+// itself takes), so the check and the write see one state. `fare_settings` is only read: nothing here writes it.
 import type { PoolClient } from 'pg';
 import db from './db';
 import { createLogger } from './logger';
@@ -116,7 +133,7 @@ import {
   tripPeriodProblem, tripPlaceDateProblem, tripPlaceRangeProblem, type TripCandidate, type TripCandidatesResponse, type TripDismissalResponse, type TripSuggestionsResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
   type TripLineCreateRequest, type TripLinePatchRequest, type TripLink, type TripLinkPutRequest,
   type TripLinkReadResponse, type TripListResponse, type TripPatchRequest, type TripPrecision,
-  type TripRollupResponse, type TripSummary, type TripTab, type TripItemPlaceRequest,
+  type TripRollupResponse, type TripSummary, type TripTab, type TripItemPlaceRequest, type TripMode,
 } from '@b8/contracts/trips';
 import {
   differenceOf, gapOf, normaliseEstimate,
@@ -228,6 +245,10 @@ interface TripRow {
    */
   cover_focus_x: string | null;
   cover_focus_y: string | null;
+  /** TR1aw: 'air', 'car' or NULL (no type given). */
+  trip_mode: TripMode | null;
+  /** TR1aw: the stored three-letter code, or NULL; never non-NULL unless `trip_mode` is 'air' (DB CHECK). */
+  departure_airport: string | null;
 }
 
 /**
@@ -262,6 +283,9 @@ function coreOf(r: TripRow, today: string) {
       r.cover_version === null || r.cover_focus_x === null || r.cover_focus_y === null
         ? null
         : { x: Number(r.cover_focus_x), y: Number(r.cover_focus_y) },
+    // TR1aw: as stored; a NULL airport stays null here (never the first home airport, DQ5).
+    mode: r.trip_mode,
+    departureAirport: r.departure_airport,
   };
 }
 
@@ -306,6 +330,7 @@ const COVER_FOCUS_OF = (idExpr: string, axis: 'focus_x' | 'focus_y') =>
 async function tripRows(viewer: GiftViewer, id: number | null, q: Queryable = db): Promise<TripRow[]> {
   const r = await q.query<TripRow>(`
     SELECT tr.id, tr.name, tr.note, tr.precision, tr.start_text, tr.end_text, tr.went, tr.needs_confirm,
+           tr.trip_mode, tr.departure_airport,
            ${PLACES_OF('tr.id')} AS places, ${CITIES_OF('tr.id')} AS cities, ${MEMBERS_OF('tr.id')} AS member_ids,
            tr.budget::text AS budget, ${COVER_OF('tr.id')}::text AS cover_version,
            ${COVER_FOCUS_OF('tr.id', 'focus_x')}::text AS cover_focus_x, ${COVER_FOCUS_OF('tr.id', 'focus_y')}::text AS cover_focus_y,
@@ -391,6 +416,48 @@ const UNKNOWN_CITY_KEY_MESSAGE = 'cities: is not a bundled-city key.';
 const MEMBERS_MISSING_MESSAGE = 'memberIds: every member must be a member of this household.';
 const PERIOD_INCOMPLETE_MESSAGE = 'precision: an undated item needs precision, start and end together.';
 const CONFIRM_NEEDS_DATE_MESSAGE = 'needsConfirm: answer "Did you go?" before removing the date.';
+/** TR1aw R4: a well-formed airport that is neither a current home airport nor the item's own stored code. Echoes no code. */
+export const NOT_HOME_AIRPORT_MESSAGE = 'Pick one of your home airports.';
+/** TR1aw R2: an airport stated while the item's resulting type is not 'air'. Echoes nothing. */
+const AIRPORT_NEEDS_AIR_MESSAGE = 'departureAirport: a departure airport needs an air trip.';
+
+/** TR1aw: a stored (type, airport) pair. */
+type ModePair = { mode: TripMode | null; airport: string | null };
+
+/**
+ * TR1aw: the fare-watch home airports, ascending by code (the order fare watch stores them; sorted again so the default
+ * never depends on it), read through the transaction's client FOR SHARE. No row is an empty list.
+ */
+async function homeAirportsIn(q: Queryable): Promise<string[]> {
+  const r = await q.query<{ home_airports: string[] }>('SELECT home_airports FROM fare_settings WHERE singleton FOR SHARE');
+  return [...(r.rows[0]?.home_airports ?? [])].sort();
+}
+
+/**
+ * TR1aw R2, R4, DQ3, DQ5, DQ6 (Truth table 1): the pair a request leaves, or a refusal. `stored` is the item's pair before the
+ * write ((null, null) on create); `homeAirports` is called at most once, and only when a stated airport must be judged or a
+ * default written, inside the caller's transaction. The contract has already normalised a stated airport (`' sfo '` is `SFO`)
+ * and refused one beside a stated non-air type.
+ */
+async function modeToWrite(
+  body: { mode?: TripMode | null; departureAirport?: string | null },
+  stored: ModePair,
+  homeAirports: () => Promise<string[]>,
+): Promise<TripResult<ModePair>> {
+  const mode = body.mode === undefined ? stored.mode : body.mode;
+  if (typeof body.departureAirport === 'string') {
+    if (mode !== 'air') return invalid(AIRPORT_NEEDS_AIR_MESSAGE);
+    const code = body.departureAirport;
+    // DQ3/DQ4: restating the item's own stored code is accepted even after it left fare watch.
+    if (code !== stored.airport && !(await homeAirports()).includes(code)) return invalid(NOT_HOME_AIRPORT_MESSAGE);
+    return { ok: true, value: { mode, airport: code } };
+  }
+  // DQ6: car or none holds no airport. An explicit null clears it and never takes the default (DQ5).
+  if (mode !== 'air' || body.departureAirport === null) return { ok: true, value: { mode, airport: null } };
+  // Absent airport on an air result: becoming air writes the default once; staying air keeps what is stored.
+  if (stored.mode !== 'air') return { ok: true, value: { mode, airport: (await homeAirports())[0] ?? null } };
+  return { ok: true, value: { mode, airport: stored.airport } };
+}
 
 /** TR1u: a place's identity for the keep rule, as the unique index has it (kind, code, lower-cased typed name). */
 const placeIdentity = (kind: string, code: string, name: string | null | undefined) =>
@@ -739,11 +806,15 @@ export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): P
       const refused = statedDateRefusal(body.places, cities, { places: new Map(), cities: new Map() },
         datePeriodOf(body.precision ?? null, body.start ?? null, body.end ?? null), await pgToday(client));
       if (refused !== null) throw new Refusal(refused);
+      // TR1aw: a new item has no stored pair; the home airports are read in this transaction only when needed.
+      const pair = await modeToWrite(body, { mode: null, airport: null }, () => homeAirportsIn(client));
+      if (!pair.ok) throw new Refusal(pair);
       // An absent budget and an explicit `null` are the same on create: no budget, stored as NULL.
       const created = (await client.query<{ id: number }>(
-        `INSERT INTO trips (name, note, precision, start_text, end_text, budget, went) VALUES ($1, $2, $3, $4, $5, $6::numeric, $7) RETURNING id`,
+        `INSERT INTO trips (name, note, precision, start_text, end_text, budget, went, trip_mode, departure_airport)
+         VALUES ($1, $2, $3, $4, $5, $6::numeric, $7, $8, $9) RETURNING id`,
         [body.name, body.note ?? null, body.precision ?? null, body.start ?? null, body.end ?? null,
-          budgetForColumn(body.budget ?? null), body.went ?? false])).rows[0].id;
+          budgetForColumn(body.budget ?? null), body.went ?? false, pair.value.mode, pair.value.airport])).rows[0].id;
       if (body.places !== undefined) await replacePlaces(client, created, body.places);
       if (cities !== null) await replaceCities(client, created, cities);
       if (body.memberIds !== undefined) await replaceMembers(client, created, body.memberIds);
@@ -806,9 +877,10 @@ function mergedPeriod(
 async function patchTripIn(client: PoolClient, id: number, body: TripPatchRequest, cities: readonly ResolvedCity[] | null): Promise<TripResult<null>> {
   const cur = (await client.query<{
     name: string; note: string | null; precision: TripPrecision | null; start_text: string | null; end_text: string | null;
-    budget: string | null; went: boolean; needs_confirm: boolean;
+    budget: string | null; went: boolean; needs_confirm: boolean; trip_mode: TripMode | null; departure_airport: string | null;
   }>(
-    'SELECT name, note, precision, start_text, end_text, budget::text AS budget, went, needs_confirm FROM trips WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    `SELECT name, note, precision, start_text, end_text, budget::text AS budget, went, needs_confirm, trip_mode, departure_airport
+       FROM trips WHERE id = $1 FOR UPDATE`, [id])).rows[0];
   if (!cur) return notFound();
   const period = mergedPeriod(body, cur);
   if (!period.ok) return period;
@@ -837,12 +909,15 @@ async function patchTripIn(client: PoolClient, id: number, body: TripPatchReques
   const stored = body.places !== undefined || cities !== null ? await storedRanges(client, id) : { places: new Map(), cities: new Map() };
   const refused = statedDateRefusal(body.places, cities, stored, datePeriod, today);
   if (refused !== null) return refused;
+  // TR1aw: the merged (type, airport), judged before anything is written; both keys absent keep the stored pair as it is.
+  const pair = await modeToWrite(body, { mode: cur.trip_mode, airport: cur.departure_airport }, () => homeAirportsIn(client));
+  if (!pair.ok) return pair;
   // A CHECK or key violation aborts the transaction; it propagates to `patchTrip`, which answers it
   // after the rollback (`fromPgError`), so nothing of this request is stored.
   await client.query(
     `UPDATE trips SET name = $2, note = $3, precision = $4, start_text = $5, end_text = $6, budget = $7::numeric,
-                      went = $8, needs_confirm = $9, updated_at = NOW() WHERE id = $1`,
-    [id, name, note, precision, start, end, budget, went, needsConfirm]);
+                      went = $8, needs_confirm = $9, trip_mode = $10, departure_airport = $11, updated_at = NOW() WHERE id = $1`,
+    [id, name, note, precision, start, end, budget, went, needsConfirm, pair.value.mode, pair.value.airport]);
   if (body.places !== undefined) await replacePlaces(client, id, body.places);
   if (cities !== null) await replaceCities(client, id, cities);
   if (body.memberIds !== undefined) await replaceMembers(client, id, body.memberIds);
