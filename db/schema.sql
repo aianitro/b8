@@ -3049,6 +3049,12 @@ CREATE TABLE trip_places (
   -- map, tooltips, counts and first-time-place detection never read it. The store must carry it across a replace of the
   -- cities (absent in a request = keep what the same city has).
   on_list      BOOLEAN NOT NULL DEFAULT true,
+  -- TR1av (migrations/1796000000000_trip_place_visited_until.sql has the argument): the optional LAST day of a multi-day visit;
+  -- visited_on is then its first day. NULL means a single day (or no date when visited_on is also NULL), never today and never
+  -- a copy of visited_on. Stored only with a start and strictly after it (the equal case is a single day and the store writes
+  -- NULL). Whether it lies inside the item's period is the store's rule, as for visited_on; a period edit that leaves either end
+  -- outside clears BOTH columns in one statement. Every reader selects visited_until::text.
+  visited_until DATE,
   CONSTRAINT trip_places_code_shape CHECK (
     CASE place_kind
       WHEN 'country'   THEN place_code ~ '^[A-Z]{2}$'
@@ -3089,7 +3095,12 @@ CREATE TABLE trip_places (
   CONSTRAINT trip_places_visited_on_range CHECK (
     visited_on IS NULL OR visited_on BETWEEN DATE '1900-01-01' AND DATE '2100-12-31'),
   -- TR1am: only a city can be hidden from the list.
-  CONSTRAINT trip_places_on_list_city_only CHECK (place_kind = 'city' OR on_list)
+  CONSTRAINT trip_places_on_list_city_only CHECK (place_kind = 'city' OR on_list),
+  -- TR1av: the years a period admits, and an end only with a start and strictly after it.
+  CONSTRAINT trip_places_visited_until_range CHECK (
+    visited_until IS NULL OR visited_until BETWEEN DATE '1900-01-01' AND DATE '2100-12-31'),
+  CONSTRAINT trip_places_visited_until_after CHECK (
+    visited_until IS NULL OR (visited_on IS NOT NULL AND visited_until > visited_on))
 );
 
 -- One place once per item ('' stands for "no name"; "Kyoto" and "kyoto" are one). parent_kind is in the key so the state IL

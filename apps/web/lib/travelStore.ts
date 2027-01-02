@@ -10,6 +10,7 @@
 // PLACE DATES (TR1u). Each place and city row's `visited_on` is read as text (`visited_on::text`, never through a node-pg
 // Date, which a time zone can move by a day) and handed to the derivation, which uses it for a fact's tooltip `label` only:
 // which item a fact comes from, the counts and the fill never read it. The map answer gains no key.
+// TR1av: the end of a visit range, `visited_until`, is read the same way (`visited_until::text`) and used for that label only.
 //
 // CITIES (PL4). A city row is read with its coordinates (the map draws its own pin there) and handed to the derivation
 // beside the places; a city row is never in `places`. The map answer is the only place coordinates leave the server.
@@ -56,11 +57,11 @@ export async function travelMapFrom(q: Queryable): Promise<TravelMapResponse> {
   const items = await q.query<ItemRow>(`
     SELECT tr.id, tr.precision, tr.start_text, tr.end_text, tr.went, tr.needs_confirm,
            (SELECT COALESCE(json_agg(json_build_object('kind', p.place_kind, 'code', p.place_code, 'name', p.place_name,
-                                                       'visitedOn', p.visited_on::text)), '[]'::json)
+                                                       'visitedOn', p.visited_on::text, 'visitedUntil', p.visited_until::text)), '[]'::json)
               FROM trip_places p WHERE p.trip_id = tr.id AND p.place_kind <> 'city') AS places,
            (SELECT COALESCE(json_agg(json_build_object('name', p.place_name, 'parentKind', p.parent_kind, 'code', p.place_code,
                                                        'lat', p.lat, 'lon', p.lon, 'source', p.geo_source,
-                                                       'visitedOn', p.visited_on::text)), '[]'::json)
+                                                       'visitedOn', p.visited_on::text, 'visitedUntil', p.visited_until::text)), '[]'::json)
               FROM trip_places p WHERE p.trip_id = tr.id AND p.place_kind = 'city') AS cities,
            (SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = tr.id) AS member_ids
       FROM trips tr

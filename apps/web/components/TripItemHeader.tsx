@@ -22,6 +22,8 @@
 // PLACE DATES (TR1u, SPEC.md R7). A place or city with a visit date shows it beside its label as '14 Mar 2026' (the
 // contract's `tripPlaceDateLabel`, the one copy of that format), and the list runs dated lines first by date, then the
 // rest in the old order (`itemPlaceLines`). A line with no date gets no date span and no placeholder text.
+// TR1av (R7, R8): a range shows as '14–18 Mar 2026' in the same span and orders by its START only; the inline editor saves
+// the start and the end together (`placeDate` / `cityDate` with `until`), and the held item takes both at once.
 //
 // FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R10, R13). The page hands in the household history
 // (`newPlaceHistory` over both lists; `null` when either read failed). The marks are derived here from the SHOWN item, not
@@ -278,9 +280,14 @@ export default function TripItemHeader({ trip, members, today, history = null }:
     }
   };
   const placeField = (e: PlaceEntry) => (e.type === 'place' ? 'places' : 'cities');
-  const withDate = (t: TripDetail, e: PlaceEntry, day: string | null): TripDetail => (e.type === 'place'
-    ? { ...t, places: t.places.map((p) => (samePlaces([p], [e.place]) ? { ...p, visitedOn: day } : p)) }
-    : { ...t, cities: t.cities.map((c) => (sameCities([c], [e.city]) ? { ...c, visitedOn: day } : c)) });
+  // TR1av: the shown item takes the start and the end together; an end equal to the start, or with no start, is a single
+  // day (null), as the server stores it.
+  const withDate = (t: TripDetail, e: PlaceEntry, day: string | null, until: string | null): TripDetail => {
+    const end = day === null || until === null || until <= day ? null : until;
+    return e.type === 'place'
+      ? { ...t, places: t.places.map((p) => (samePlaces([p], [e.place]) ? { ...p, visitedOn: day, visitedUntil: end } : p)) }
+      : { ...t, cities: t.cities.map((c) => (sameCities([c], [e.city]) ? { ...c, visitedOn: day, visitedUntil: end } : c)) };
+  };
   const without = (t: TripDetail, e: PlaceEntry): TripDetail => (e.type === 'place'
     ? { ...t, places: t.places.filter((p) => !samePlaces([p], [e.place])) }
     : { ...t, cities: t.cities.filter((c) => !sameCities([c], [e.city])) });
@@ -389,7 +396,7 @@ export default function TripItemHeader({ trip, members, today, history = null }:
           <TripPlacesEdit trip={shown} today={today} newPlaces={newPlaces} onCityList={listCity}
             onRemove={(e) => save(placeField(e), (b) => (e.type === 'place' ? placeRemove(b, e.place) : cityRemove(b, e.city)), (t) => without(t, e))}
             onRestore={(e) => { void save(placeField(e), (b) => (e.type === 'place' ? placeUndo(b, e.place) : cityUndo(b, e.city))); }}
-            onDate={(e, day) => { void save(placeField(e), (b) => (e.type === 'place' ? placeDate(b, e.place, day, today) : cityDate(b, e.city, day, today)), (t) => withDate(t, e, day)); }}
+            onDate={(e, day, until) => { void save(placeField(e), (b) => (e.type === 'place' ? placeDate(b, e.place, day, today, until) : cityDate(b, e.city, day, today, until)), (t) => withDate(t, e, day, until)); }}
             onAddPlace={(p) => {
               const out = placeAdd(shown, p);
               if (out.kind === 'refused') return out.message;

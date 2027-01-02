@@ -15,6 +15,8 @@
 // and the period shapes (a one-unit month sends `end === start`; no date sends all three `null`) are the form's own, and
 // the result is then cut down to the keys the field owns. The stale-date count runs `blankStaleDates`, the form's copy of
 // the server's TR1u rule (`tripPlaceDateProblem`), so the number the panel announces is the number the server clears.
+// TR1av: since place ranges that rule is `tripPlaceRangeProblem` on both ends, and a range the period would clear is blanked
+// whole, so it counts once, exactly as the server clears it once (both columns together).
 //
 // WHOLE LISTS ARE BUILT FROM THE LATEST SERVER ITEM. The route replaces `places`, `cities` and `memberIds` wholesale, so a
 // list save built from the page's first props after an earlier save would silently undo that save. Every list builder
@@ -56,6 +58,8 @@ export const PLACE_DUPLICATE = 'That place is already on this item.';
 export const CITY_DUPLICATE = 'That city is already on this item.';
 export const PLACE_NAME_NEEDED = 'Type the place name first.';
 export const DATE_OUTSIDE = 'That date is outside the dates of this item.';
+/** TR1av (R8): an end field holding a day before its start, refused before sending. */
+export const END_BEFORE_START = 'The end date is before the start date.';
 export const NO_DATE_REFUSED = 'Answer "Did you go?" before removing the date.';
 export const ESTIMATE_NEEDED = 'An estimate is needed.';
 export const NOT_A_MEMBER = 'That person is not in the household.';
@@ -188,9 +192,13 @@ export function memberToggle(item: Pick<TripDetail, 'memberIds'>, id: number, ho
 
 // ─── Places and cities ───────────────────────────────────────────────────────────────────────
 
-/** A stored place as a list entry the form holds (its date kept). */
-const placeEntry = (p: TripItemPlaceKey): TripItemPlaceKey =>
-  (p.name === undefined ? { kind: p.kind, code: p.code, visitedOn: p.visitedOn ?? null } : { kind: p.kind, code: p.code, name: p.name, visitedOn: p.visitedOn ?? null });
+/** A stored place as a list entry the form holds (its date kept; TR1av: its range end too, as the key only when it has one). */
+const placeEntry = (p: TripItemPlaceKey): TripItemPlaceKey => {
+  const until = typeof p.visitedUntil === 'string' ? { visitedUntil: p.visitedUntil } : {};
+  return p.name === undefined
+    ? { kind: p.kind, code: p.code, visitedOn: p.visitedOn ?? null, ...until }
+    : { kind: p.kind, code: p.code, name: p.name, visitedOn: p.visitedOn ?? null, ...until };
+};
 
 /** "+ Add place": the whole `places` list with the new one last; a duplicate or a blank typed name is refused. */
 export function placeAdd(item: EditableItem, place: TripItemPlaceKey): Outcome {
@@ -233,7 +241,11 @@ export function placeUndo(item: EditableItem, removed: TripItemPlace): Outcome {
  */
 export function cityUndo(item: EditableItem, removed: TripCity): Outcome {
   if (item.cities.some((c) => sameCities([c], [removed]))) return refused(CITY_DUPLICATE);
-  const back: FormCity = { name: removed.name, parentKind: removed.parentKind, code: removed.code, source: removed.source, visitedOn: removed.visitedOn ?? null };
+  const back: FormCity = {
+    name: removed.name, parentKind: removed.parentKind, code: removed.code, source: removed.source, visitedOn: removed.visitedOn ?? null,
+    // TR1av: and with its range end, when it had one.
+    ...(typeof removed.visitedUntil === 'string' ? { visitedUntil: removed.visitedUntil } : {}),
+  };
   const out = changed(item, { cities: [...formValueOf(item).cities, back] }, ['cities']);
   if (out.kind !== 'save' || removed.onList !== false) return out;
   const cities = (out.body.cities as TripCityRequest[]).map((c) =>
@@ -275,16 +287,162 @@ function outside(day: string, b: { min?: string; max?: string }): boolean {
   return (b.min !== undefined && day < b.min) || (b.max !== undefined && day > b.max);
 }
 
-/** A place's visit date set (`day`) or cleared (`null`): the whole list, that entry changed, cleared as `visitedOn: null`. */
-export function placeDate(item: EditableItem, place: TripItemPlaceKey, day: string | null, today: string): Outcome {
-  if (day !== null && outside(day, storedDateBounds(item, today))) return refused(DATE_OUTSIDE);
-  return changed(item, { places: item.places.map((p) => (samePlaces([p], [place]) ? { ...placeEntry(p), visitedOn: day } : placeEntry(p))) }, ['places']);
+/**
+ * TR1av (R8): the end a line's save gives its entry. `until` as the end field holds it (null = emptied, a single day); left
+ * out (`undefined`, a caller that edits only the start) it keeps the stored end while the start is unchanged and drops it
+ * otherwise, the server's own rule. An emptied start always clears the end.
+ */
+function endFor(stored: { visitedOn?: string | null; visitedUntil?: string | null }, day: string | null, until: string | null | undefined): string | null {
+  if (day === null) return null;
+  if (until !== undefined) return until;
+  return day === (stored.visitedOn ?? null) ? stored.visitedUntil ?? null : null;
 }
 
-/** A city's visit date, likewise. */
-export function cityDate(item: EditableItem, city: Pick<TripCity, 'name' | 'parentKind' | 'code'>, day: string | null, today: string): Outcome {
-  if (day !== null && outside(day, storedDateBounds(item, today))) return refused(DATE_OUTSIDE);
-  return changed(item, { cities: formValueOf(item).cities.map((c) => (sameCities([c], [city]) ? { ...c, visitedOn: day } : c)) }, ['cities']);
+/**
+ * The refusal for a line's typed range, or null: a start or an end outside the stored period bounds (DATE_OUTSIDE), or an
+ * end before its start (END_BEFORE_START). An end equal to the start is a single day and is not refused (the request
+ * builder sends it as `null`).
+ */
+function rangeRefusal(day: string | null, until: string | null, bounds: { min?: string; max?: string }): Outcome | null {
+  if (day !== null && outside(day, bounds)) return refused(DATE_OUTSIDE);
+  if (day !== null && until !== null) {
+    if (until < day) return refused(END_BEFORE_START);
+    if (outside(until, bounds)) return refused(DATE_OUTSIDE);
+  }
+  return null;
+}
+
+/**
+ * A place's visit date set (`day`) or cleared (`null`): the whole list, that entry changed, cleared as `visitedOn: null`.
+ * TR1av (R8): with its range end (`until`, see `endFor`); every entry of the list goes with both `visitedOn` and
+ * `visitedUntil` (`editItemBody`), so nothing is left to the server's keep rule.
+ */
+export function placeDate(item: EditableItem, place: TripItemPlaceKey, day: string | null, today: string, until?: string | null): Outcome {
+  const stored = item.places.find((p) => samePlaces([p], [place])) ?? place;
+  const end = endFor(stored, day, until);
+  const refusal = rangeRefusal(day, end, storedDateBounds(item, today));
+  if (refusal !== null) return refusal;
+  return changed(item, {
+    places: item.places.map((p) => {
+      if (!samePlaces([p], [place])) return placeEntry(p);
+      const { visitedUntil: _drop, ...rest } = placeEntry(p);
+      return end === null ? { ...rest, visitedOn: day } : { ...rest, visitedOn: day, visitedUntil: end };
+    }),
+  }, ['places']);
+}
+
+/** A city's visit date (and TR1av: its range end), likewise. */
+export function cityDate(item: EditableItem, city: Pick<TripCity, 'name' | 'parentKind' | 'code'>, day: string | null, today: string, until?: string | null): Outcome {
+  const stored = item.cities.find((c) => sameCities([c], [city])) ?? {};
+  const end = endFor(stored, day, until);
+  const refusal = rangeRefusal(day, end, storedDateBounds(item, today));
+  if (refusal !== null) return refusal;
+  return changed(item, {
+    cities: formValueOf(item).cities.map((c) => {
+      if (!sameCities([c], [city])) return c;
+      const { visitedUntil: _drop, ...rest } = c;
+      return end === null ? { ...rest, visitedOn: day } : { ...rest, visitedOn: day, visitedUntil: end };
+    }),
+  }, ['cities']);
+}
+
+// ─── The inline range editor of a line (TR1av R8) ───────────────────────────────────────────────
+
+/**
+ * What a line's open date editor holds: the start and end fields as typed ('' = empty) and whether the end field is shown
+ * ("+ to" pressed, or the line already had an end).
+ */
+export interface RangeDraft {
+  start: string;
+  end: string;
+  endOpen: boolean;
+}
+
+/** The editor as it opens on a line: its stored start and end, the end field shown exactly when there is an end. */
+export function rangeDraftOf(day: string | null | undefined, until: string | null | undefined): RangeDraft {
+  const start = typeof day === 'string' ? day : '';
+  const end = start !== '' && typeof until === 'string' && until > start ? until : '';
+  return { start, end, endOpen: end !== '' };
+}
+
+/**
+ * The start field typed into. Emptying it empties and hides the end too: an end is never kept without a start. A start moved
+ * onto or past the end drops the end ("+ to" is offered again), as the Add form's `setPlaceDate` does (G3 N1).
+ */
+export function withDraftStart(d: RangeDraft, start: string): RangeDraft {
+  if (start === '') return { start: '', end: '', endOpen: false };
+  if (d.end !== '' && start >= d.end) return { start, end: '', endOpen: false };
+  return { ...d, start };
+}
+
+/** Whether "+ to" is offered: the start holds a day and the end field is not already shown. */
+export function offersRangeEnd(d: RangeDraft): boolean {
+  return d.start !== '' && !d.endOpen;
+}
+
+/**
+ * What leaving the editor saves: `undefined` when nothing changed (no request), else the start and end to send, the end
+ * `null` for a single day (an emptied end field, or an end equal to the start). An emptied start sends both `null`.
+ * `inlineEdit`'s `placeDate` / `cityDate` then refuse an end before the start or outside the stored period.
+ */
+export function rangeCommit(stored: { day: string | null | undefined; until: string | null | undefined }, d: RangeDraft): { day: string | null; until: string | null } | undefined {
+  const before = rangeDraftOf(stored.day, stored.until);
+  const day = d.start === '' ? null : d.start;
+  const until = day === null || d.end === '' || d.end === day ? null : d.end;
+  if ((day ?? '') === before.start && (until ?? '') === before.end) return undefined;
+  return { day, until };
+}
+
+/**
+ * Whether a blur LEAVES the line's editor: focus went to nothing, or to an element outside the editor's own group. Moving
+ * between the start field, "+ to" and the end field of the same line stays inside and does not save (R8).
+ */
+export function blurLeavesEditor(group: { contains: (node: never) => boolean } | null, next: unknown): boolean {
+  return next === null || next === undefined || group === null || !group.contains(next as never);
+}
+
+/**
+ * G3 B1: what a blur inside the editor does. Safari, iOS Safari and Firefox on macOS give a clicked button no focus, so a
+ * blur's `relatedTarget` is null even when the pointer went to "+ to" in the same group. The decision is therefore deferred
+ * one tick (`schedule`) and made on where focus actually IS then (`active()`, the caller's `document.activeElement`): still
+ * inside the group (the end field that "+ to" revealed, or the start field that kept focus) is no save; anywhere else is one.
+ */
+export function onEditorBlur(
+  schedule: (fn: () => void) => void,
+  group: () => { contains: (node: never) => boolean } | null,
+  active: () => unknown,
+  commit: () => void,
+): void {
+  schedule(() => { if (blurLeavesEditor(group(), active())) commit(); });
+}
+
+/**
+ * G3 B1: "+ to" keeps the focus where it is. Its pointerdown and mousedown are cancelled, so pressing it never blurs the
+ * start field in any browser; the end field it reveals then takes the focus itself.
+ */
+export function keepFocus(e: { preventDefault: () => void }): void {
+  e.preventDefault();
+}
+
+/**
+ * G3 N2: what a key on the focused "+ to" does: only Escape is the editor's (cancel). Enter and Space are the button's own
+ * activation, which reveals the end field; they never commit the edit.
+ */
+export function rangeToKey(key: string): 'cancel' | null {
+  return key === 'Escape' ? 'cancel' : null;
+}
+
+/**
+ * The editor's one ending: the first call passes through, every later one is ignored, so Enter followed by the blur it
+ * causes (or Esc followed by unmounting) ends the edit exactly once.
+ */
+export function onceOnly<T>(fn: (x: T) => void): (x: T) => void {
+  let done = false;
+  return (x: T) => {
+    if (done) return;
+    done = true;
+    fn(x);
+  };
 }
 
 // ─── Planned lines ───────────────────────────────────────────────────────────────────────────

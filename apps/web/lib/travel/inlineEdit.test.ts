@@ -202,10 +202,10 @@ describe('8. places add', () => {
   it('appends and sends the whole list with visitedOn on every entry', () => {
     expect(placeAdd(ITEM, { kind: 'park', code: 'yose' })).toEqual(save({
       places: [
-        { kind: 'country', code: 'FR', visitedOn: '2031-03-10' },
-        { kind: 'country', code: 'JP', visitedOn: '2031-03-20' },
-        { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null },
-        { kind: 'park', code: 'yose', visitedOn: null },
+        { kind: 'country', code: 'FR', visitedOn: '2031-03-10', visitedUntil: null },
+        { kind: 'country', code: 'JP', visitedOn: '2031-03-20', visitedUntil: null },
+        { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null, visitedUntil: null },
+        { kind: 'park', code: 'yose', visitedOn: null, visitedUntil: null },
       ],
     }));
   });
@@ -223,9 +223,9 @@ describe('9. cities add', () => {
   it('sends the whole cities list, never places; a stored city in its typed form, a list pick as { listKey }', () => {
     expect(cityAdd(ITEM, { name: 'Zqcity', parentKind: 'country', code: 'IT', listKey: 'it-zqcity' })).toEqual(save({
       cities: [
-        { parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: '2031-03-15' },
-        { parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: null },
-        { listKey: 'it-zqcity', visitedOn: null },
+        { parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: '2031-03-15', visitedUntil: null },
+        { parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: null, visitedUntil: null },
+        { listKey: 'it-zqcity', visitedOn: null, visitedUntil: null },
       ],
     }));
   });
@@ -238,26 +238,26 @@ describe('9. cities add', () => {
 describe('10. remove and undo', () => {
   it('removing a place keeps every other entry with its own visitedOn and sends no cities', () => {
     expect(placeRemove(ITEM, ITEM.places[0])).toEqual(save({
-      places: [{ kind: 'country', code: 'JP', visitedOn: '2031-03-20' }, { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null }],
+      places: [{ kind: 'country', code: 'JP', visitedOn: '2031-03-20', visitedUntil: null }, { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null, visitedUntil: null }],
     }));
   });
   it('removing a city keeps the other with its own visitedOn and sends no places', () => {
-    expect(cityRemove(ITEM, ITEM.cities[1])).toEqual(save({ cities: [{ parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: '2031-03-15' }] }));
+    expect(cityRemove(ITEM, ITEM.cities[1])).toEqual(save({ cities: [{ parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: '2031-03-15', visitedUntil: null }] }));
   });
   it('Undo puts the removed place back WITH its date', () => {
     const after: TripDetail = { ...ITEM, places: ITEM.places.slice(1) };
     expect(placeUndo(after, ITEM.places[0])).toEqual(save({
       places: [
-        { kind: 'country', code: 'JP', visitedOn: '2031-03-20' },
-        { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null },
-        { kind: 'country', code: 'FR', visitedOn: '2031-03-10' },
+        { kind: 'country', code: 'JP', visitedOn: '2031-03-20', visitedUntil: null },
+        { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null, visitedUntil: null },
+        { kind: 'country', code: 'FR', visitedOn: '2031-03-10', visitedUntil: null },
       ],
     }));
   });
   it('Undo puts the removed city back with its date, in its typed form', () => {
     const after: TripDetail = { ...ITEM, cities: ITEM.cities.slice(1) };
     expect(cityUndo(after, ITEM.cities[0])).toEqual(save({
-      cities: [{ parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: null }, { parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: '2031-03-15' }],
+      cities: [{ parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: null, visitedUntil: null }, { parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: '2031-03-15', visitedUntil: null }],
     }));
   });
   it('Undo after the same place was added again is refused, not doubled', () => {
@@ -270,27 +270,27 @@ describe('11. visit date edit', () => {
   it('setting a date sends the whole list with that one entry changed', () => {
     expect(placeDate(ITEM, ITEM.places[2], '2031-03-12', TODAY)).toEqual(save({
       places: [
-        { kind: 'country', code: 'FR', visitedOn: '2031-03-10' },
-        { kind: 'country', code: 'JP', visitedOn: '2031-03-20' },
-        { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: '2031-03-12' },
+        { kind: 'country', code: 'FR', visitedOn: '2031-03-10', visitedUntil: null },
+        { kind: 'country', code: 'JP', visitedOn: '2031-03-20', visitedUntil: null },
+        { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: '2031-03-12', visitedUntil: null },
       ],
     }));
     expect(cityDate(ITEM, ITEM.cities[1], '2031-03-11', TODAY)).toEqual(save({
-      cities: [{ parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: '2031-03-15' }, { parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: '2031-03-11' }],
+      cities: [{ parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: '2031-03-15', visitedUntil: null }, { parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: '2031-03-11', visitedUntil: null }],
     }));
   });
   it('clearing sends that entry with visitedOn: null, the key present', () => {
     const out = placeDate(ITEM, ITEM.places[0], null, TODAY);
     expect(out).toEqual(save({
       places: [
-        { kind: 'country', code: 'FR', visitedOn: null },
-        { kind: 'country', code: 'JP', visitedOn: '2031-03-20' },
-        { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null },
+        { kind: 'country', code: 'FR', visitedOn: null, visitedUntil: null },
+        { kind: 'country', code: 'JP', visitedOn: '2031-03-20', visitedUntil: null },
+        { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: null, visitedUntil: null },
       ],
     }));
     if (out.kind === 'save') expect(Object.keys((out.body.places as object[])[0])).toContain('visitedOn');
     expect(cityDate(ITEM, ITEM.cities[0], null, TODAY)).toEqual(save({
-      cities: [{ parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: null }, { parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: null }],
+      cities: [{ parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: null, visitedUntil: null }, { parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: null, visitedUntil: null }],
     }));
   });
   it('refuses a date outside the stored period before sending', () => {

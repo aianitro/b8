@@ -53,6 +53,13 @@
 // exactly what it was (the item's period label, null for an undated item). No other field, count, order or choice of item
 // changes, and a date never turns an Upcoming item's place into a visited one.
 //
+// PLACE RANGES (TR1av). A place or city may carry an END day (`visitedUntil`). `label` is then built from ONE supporting place:
+// the one with the EARLIEST start (on a tie of starts, the one with the LATEST end; a single day ends on its start), formatted
+// by `tripPlaceRangeLabel` ('14–18 Mar 2026', '28 Mar – 2 Apr 2026'). A city fact uses its own range. A malformed or
+// not-after-the-start end is ignored and the start alone shows, never thrown on. With no range anywhere every label is
+// byte-identical to TR1u. `TravelMapFact` and `TravelMapCityFact` are unchanged (`label` is already a nullable string); a range
+// never changes a count, a fill, a pin, the chosen item or Past/Upcoming.
+//
 // STRICT OBJECTS throughout: an extra key is exactly the key that must be refused.
 //
 // Layering: `zod`, `./places`, `./placePlans`, `./trips` and `./travelCities` only. No `next/*`, no `pg`, no `lib/**`.
@@ -61,7 +68,7 @@ import { z } from 'zod';
 import { PLACE_KINDS, PinColorSchema, PlaceCountsSchema, PlaceKindSchema, isPlaceInCatalog } from './places';
 import type { PinColor, PlaceKind } from './places';
 import { planPlaceLabel, tripHasEnded } from './placePlans';
-import { tripPlaceDateLabel, tripUnitProblem } from './trips';
+import { tripPlaceRangeLabel, tripUnitProblem } from './trips';
 import type { TripItemPlaceKey } from './trips';
 import { CityParentKindSchema, cityIdentity, compareTripCities } from './travelCities';
 import type { CityParentKind } from './travelCities';
@@ -256,6 +263,8 @@ export interface TravelMapItemCity {
   lon: number | null;
   /** TR1u: the city's own visit day ('YYYY-MM-DD'), or null / absent for none. Read only for a fact's `label`. */
   visitedOn?: string | null | undefined;
+  /** TR1av: the end of the city's visit range, or null / absent for a single day. Read only for a fact's `label`. */
+  visitedUntil?: string | null | undefined;
 }
 
 export interface TravelMapMemberInput {
@@ -282,25 +291,37 @@ function usableDay(d: string | null | undefined): d is string {
   return typeof d === 'string' && tripUnitProblem('day', d) === null;
 }
 
+/** TR1av: a usable range end for `start`: a real day strictly after it; anything else (malformed, equal, earlier) is ignored, so the start alone shows. */
+function usableRangeEnd(start: string, end: string | null | undefined): string | null {
+  return usableDay(end) && end > start ? end : null;
+}
+
 /**
  * The label of a (kind, code) fact on its chosen item: the earliest visit date among the places that support it, formatted;
  * otherwise the item's period label (null when undated), unchanged from before TR1u.
  */
 function factLabel(item: TravelMapItem, kind: PlaceKind, code: string): string | null {
-  let earliest: string | null = null;
-  for (const p of item.places) {
-    if (p.kind === kind && p.code === code && usableDay(p.visitedOn) && (earliest === null || p.visitedOn < earliest)) {
-      earliest = p.visitedOn;
+  // TR1av: the supporting place with the EARLIEST start wins; on a tie of starts the one with the LATEST end (a single day ends
+  // on its start). The label is that place's own range. Read from one place only, so an end is never taken from another place.
+  const chosen: { start: string; end: string | null } = { start: '', end: null };
+  const consider = (on: string | null | undefined, until: string | null | undefined): void => {
+    if (!usableDay(on)) return;
+    const end = usableRangeEnd(on, until);
+    // `chosen.start === ''` means nothing is chosen yet (a usable day is never empty).
+    if (chosen.start === '' || on < chosen.start || (on === chosen.start && (end ?? on) > (chosen.end ?? chosen.start))) {
+      chosen.start = on;
+      chosen.end = end;
     }
+  };
+  for (const p of item.places) {
+    if (p.kind === kind && p.code === code) consider(p.visitedOn, p.visitedUntil);
   }
   for (const c of item.cities) {
     // A city whose parent is the United States as a country is an orphan in the derivation and supports nothing.
     if (kind === 'country' && code === 'US') break;
-    if (c.parentKind === kind && c.code === code && usableDay(c.visitedOn) && (earliest === null || c.visitedOn < earliest)) {
-      earliest = c.visitedOn;
-    }
+    if (c.parentKind === kind && c.code === code) consider(c.visitedOn, c.visitedUntil);
   }
-  if (earliest !== null) return tripPlaceDateLabel(earliest);
+  if (chosen.start !== '') return tripPlaceRangeLabel(chosen.start, chosen.end);
   return item.periodStart === null ? null : item.periodLabel;
 }
 
@@ -398,7 +419,11 @@ export function deriveTravelMap(input: {
     lon: c.city.lon,
     status: c.status,
     itemId: c.item.id,
-    label: usableDay(c.city.visitedOn) ? tripPlaceDateLabel(c.city.visitedOn) : c.item.periodStart === null ? null : c.item.periodLabel,
+    label: usableDay(c.city.visitedOn)
+      ? tripPlaceRangeLabel(c.city.visitedOn, usableRangeEnd(c.city.visitedOn, c.city.visitedUntil))
+      : c.item.periodStart === null
+        ? null
+        : c.item.periodLabel,
   }));
   cityFacts.sort(compareCityFacts);
 

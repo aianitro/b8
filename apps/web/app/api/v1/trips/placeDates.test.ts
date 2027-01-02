@@ -172,7 +172,7 @@ describe('TR1U-I1: a date on every place kind', () => {
       ['country', 'DE', '', null], ['country', 'FR', '', '2026-03-10'], ['country', 'JP', 'Zqville', '2026-03-14'],
       ['state', 'CA', '', '2026-03-11'], ['park', 'yose', '', '2026-03-12'], ['territory', 'AS', '', '2026-03-13'],
     ]);
-    expect(d.cities).toEqual([{ name: LISTED.name, parentKind: 'country', code: 'FR', source: 'list', visitedOn: '2026-03-12', onList: true }]);
+    expect(d.cities).toEqual([{ name: LISTED.name, parentKind: 'country', code: 'FR', source: 'list', visitedOn: '2026-03-12', visitedUntil: null, onList: true }]);
     expect(await datesOf(d.id)).toEqual({
       'country:FR:': '2026-03-10', 'state:CA:': '2026-03-11', 'park:yose:': '2026-03-12', 'territory:AS:': '2026-03-13',
       'country:JP:Zqville': '2026-03-14', 'country:DE:': null, [LISTED_ROW]: '2026-03-12',
@@ -181,7 +181,7 @@ describe('TR1U-I1: a date on every place kind', () => {
   });
   it('a typed unlisted town takes a date too (saved unresolved)', async () => {
     const d = detailOf(await api.create(item('I1 typed', { cities: [zqtown('2026-03-13')] })), 201);
-    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: '2026-03-13', onList: true }]);
+    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'state', code: 'CA', source: 'unresolved', visitedOn: '2026-03-13', visitedUntil: null, onList: true }]);
   });
   it('the item list (GET /trips) carries visitedOn on every entry', async () => {
     const r = await api.list('past');
@@ -219,7 +219,7 @@ describe('TR1U-I2: a stated date outside a dated period is refused', () => {
     const d = detailOf(await api.create(item('I2 end')), 201);
     refused(await api.patch(d.id, { end: '2026-03-12', places: [FR('2026-03-13')] }), 'places');
     expect(detailOf(await api.detail(d.id)).end).toBe('2026-03-14');
-    expect(detailOf(await api.patch(d.id, { end: '2026-03-12', places: [FR('2026-03-12')] })).places).toEqual([FR('2026-03-12')]);
+    expect(detailOf(await api.patch(d.id, { end: '2026-03-12', places: [FR('2026-03-12')] })).places).toEqual([{ ...FR('2026-03-12'), visitedUntil: null }]);
   });
   it('a future date inside an Upcoming period is accepted', async () => {
     const d = detailOf(await api.create(item('I2 upcoming', { start: '2099-01-05', end: '2099-01-09', places: [FR('2099-01-07')] })), 201);
@@ -319,7 +319,7 @@ describe('TR1U-I7: null clears, and a new place has no date', () => {
   });
   it('a place never stored before, sent without the key, has no date', async () => {
     const d = detailOf(await api.create(item('I7 new')), 201);
-    expect(detailOf(await api.patch(d.id, { places: [FR()] })).places).toEqual([FR(null)]);
+    expect(detailOf(await api.patch(d.id, { places: [FR()] })).places).toEqual([{ ...FR(null), visitedUntil: null }]);
   });
 });
 
@@ -339,7 +339,7 @@ describe('TR1U-I9: a removed place takes its date with it', () => {
   it('places: [] then the same place again with no key brings no date back', async () => {
     const d = detailOf(await api.create(item('I9', { places: [FR('2026-03-10')], cities: [listed('2026-03-12')] })), 201);
     expect(detailOf(await api.patch(d.id, { places: [] })).places).toEqual([]);
-    expect(detailOf(await api.patch(d.id, { places: [FR()] })).places).toEqual([FR(null)]);
+    expect(detailOf(await api.patch(d.id, { places: [FR()] })).places).toEqual([{ ...FR(null), visitedUntil: null }]);
     detailOf(await api.patch(d.id, { cities: [] }));
     expect(detailOf(await api.patch(d.id, { cities: [listed()] })).cities[0].visitedOn).toBeNull();
   });

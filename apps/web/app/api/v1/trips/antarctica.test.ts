@@ -128,9 +128,9 @@ const AQ = { kind: 'territory', code: 'AQ' } as const;
 describe('PL6-I1: Antarctica is stored as a territory', () => {
   it('create reads back kind territory, code AQ, no name', async () => {
     const d = detailOf(await api.create(item('I1', { places: [AQ] })), 201);
-    expect(d.places).toEqual([{ kind: 'territory', code: 'AQ', visitedOn: null }]);
+    expect(d.places).toEqual([{ kind: 'territory', code: 'AQ', visitedOn: null, visitedUntil: null }]);
     expect(await placeRows(d.id)).toEqual([{ place_kind: 'territory', place_code: 'AQ', place_name: null, parent_kind: null, lat: null, lon: null, geo_source: null, city_key: null }]);
-    expect(detailOf(await api.detail(d.id)).places).toEqual([{ ...AQ, visitedOn: null }]);
+    expect(detailOf(await api.detail(d.id)).places).toEqual([{ ...AQ, visitedOn: null, visitedUntil: null }]);
   });
 });
 
@@ -155,7 +155,7 @@ describe('PL6-I3: Antarctica cannot carry a typed name', () => {
     const d = detailOf(await api.create(item('I3 kept', { places: [AQ] })), 201);
     const p = await api.patch(d.id, { places: [{ kind: 'territory', code: 'AQ', name: 'Zqville' }] });
     expect(p.status, p.text).toBe(400);
-    expect(detailOf(await api.detail(d.id)).places).toEqual([{ ...AQ, visitedOn: null }]);
+    expect(detailOf(await api.detail(d.id)).places).toEqual([{ ...AQ, visitedOn: null, visitedUntil: null }]);
   });
 });
 
@@ -186,10 +186,10 @@ describe('PL6-I5: a t:AQ list key is refused; French Polynesia stays a parent', 
   });
   it('a listed PF city (0 calls) and a typed PF town (1 call) are still accepted', async () => {
     const listed = detailOf(await api.create(item('I5 listed', { cities: [{ listKey: PAPEETE.key }] })), 201);
-    expect(listed.cities).toEqual([{ name: 'Papeete', parentKind: 'territory', code: 'PF', source: 'list', visitedOn: null, onList: true }]);
+    expect(listed.cities).toEqual([{ name: 'Papeete', parentKind: 'territory', code: 'PF', source: 'list', visitedOn: null, visitedUntil: null, onList: true }]);
     expect(calls).toHaveLength(0);
     const typed = detailOf(await api.create(item('I5 typed', { cities: [{ parentKind: 'territory', code: 'PF', name: 'Zqtown' }] })), 201);
-    expect(typed.cities).toEqual([{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'geocoded', visitedOn: null, onList: true }]);
+    expect(typed.cities).toEqual([{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'geocoded', visitedOn: null, visitedUntil: null, onList: true }]);
     expect(calls).toHaveLength(1);
     expect(calls[0].searchParams.get('countrycodes')).toBe('pf');
   });
@@ -244,9 +244,9 @@ describe('PL6-I7: the map', () => {
 describe('PL6-I8: PATCH round-trip and delete', () => {
   it('AQ added, kept beside another territory, removed; the delete takes the row with the item', async () => {
     const d = detailOf(await api.create(item('I8', { places: [{ kind: 'territory', code: 'FK' }] })), 201);
-    expect(detailOf(await api.patch(d.id, { places: [{ kind: 'territory', code: 'FK' }, AQ] })).places).toEqual([{ ...AQ, visitedOn: null }, { kind: 'territory', code: 'FK', visitedOn: null }]);
-    expect(detailOf(await api.patch(d.id, { places: [{ kind: 'territory', code: 'FK' }] })).places).toEqual([{ kind: 'territory', code: 'FK', visitedOn: null }]);
-    expect(detailOf(await api.patch(d.id, { places: [AQ] })).places).toEqual([{ ...AQ, visitedOn: null }]);
+    expect(detailOf(await api.patch(d.id, { places: [{ kind: 'territory', code: 'FK' }, AQ] })).places).toEqual([{ ...AQ, visitedOn: null, visitedUntil: null }, { kind: 'territory', code: 'FK', visitedOn: null, visitedUntil: null }]);
+    expect(detailOf(await api.patch(d.id, { places: [{ kind: 'territory', code: 'FK' }] })).places).toEqual([{ kind: 'territory', code: 'FK', visitedOn: null, visitedUntil: null }]);
+    expect(detailOf(await api.patch(d.id, { places: [AQ] })).places).toEqual([{ ...AQ, visitedOn: null, visitedUntil: null }]);
     expect(await count(`SELECT COUNT(*) AS n FROM trip_places WHERE trip_id = $1 AND place_code = 'AQ'`, [d.id])).toBe(1);
     expect((await api.remove(d.id)).status).toBe(200);
     expect(await count(`SELECT COUNT(*) AS n FROM trip_places WHERE trip_id = $1`, [d.id])).toBe(0);

@@ -87,13 +87,33 @@
 //     in the same transaction, AFTER the period and both lists are written, so a date the keep rule just carried over is
 //     judged too. Dates that pass are never touched, and a patch with no period key never runs the step.
 // No trigger and no CHECK does any of this: the period lives on `trips` and "today" is a read-time fact.
+//
+// ─── PLACE RANGES (TR1av, plan/tasks/TR1av-place-visit-range/SPEC.md R1 to R5) ─────────────────────
+//
+// A row may also carry `visited_until`, the last day of a visit that spans several days (NULL = a single day). It is read as
+// `visited_until::text` in every select that builds a place or city, for the same time-zone reason as `visited_on`.
+//
+// THE RESULTING RANGE of an entry is decided in one place, `rangeToWrite`, from the request and the same place's stored row:
+// the start follows TR1u (absent keeps); the end is kept when its key is absent ONLY while the resulting start equals the
+// stored start, so a client that knows only single days and moves a visit never leaves a stale end behind (which would also
+// be a CHECK violation when the new start is on or after it). `null` clears the end; a text sets it, and an end EQUAL to the
+// resulting start is written as NULL, because the CHECK `trip_places_visited_until_after` is strict and a single day has
+// exactly one spelling.
+//
+// REFUSING a stated end needs the stored start when the request states only the end, so the refusal step
+// (`statedDateRefusal`) reads the item's stored ranges first (inside the transaction, the trip row locked or just inserted)
+// and judges each entry's RESULTING range by the one predicate `tripPlaceRangeProblem`, before anything is written.
+//
+// CLEARING after a period edit (`clearStaleDates`) judges every stored range by the same predicate and sets BOTH columns to
+// NULL in ONE statement for every row that fails: a range whose only end falls outside loses its start too (owner decision
+// D2), and clearing the start alone would leave an end the CHECK refuses. Ranges that pass are never touched.
 import type { PoolClient } from 'pg';
 import db from './db';
 import { createLogger } from './logger';
 import { visibleTransactions, type GiftViewer } from './giftReadPath';
 import {
   TRAVEL_CATEGORY_NAME, TRIP_CANDIDATES_CAP, TRIP_MAX_LINES, TRIP_PICKER_OPTIONS_CAP, TRIP_SUGGESTIONS_CAP,
-  tripPeriodProblem, tripPlaceDateProblem, type TripCandidate, type TripCandidatesResponse, type TripDismissalResponse, type TripSuggestionsResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
+  tripPeriodProblem, tripPlaceDateProblem, tripPlaceRangeProblem, type TripCandidate, type TripCandidatesResponse, type TripDismissalResponse, type TripSuggestionsResponse, type TripCharge, type TripCreateRequest, type TripDetail, type TripLine,
   type TripLineCreateRequest, type TripLinePatchRequest, type TripLink, type TripLinkPutRequest,
   type TripLinkReadResponse, type TripListResponse, type TripPatchRequest, type TripPrecision,
   type TripRollupResponse, type TripSummary, type TripTab, type TripItemPlaceRequest,
@@ -251,7 +271,7 @@ function coreOf(r: TripRow, today: string) {
  * their order is not relied on (`itemPlacesOf` and `itemMemberIdsOf` order them by the contract).
  */
 const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('kind', p.place_kind, 'code', p.place_code, 'name', p.place_name,
-                    'visitedOn', p.visited_on::text)), '[]'::json)
+                    'visitedOn', p.visited_on::text, 'visitedUntil', p.visited_until::text)), '[]'::json)
              FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind <> 'city')`;
 /**
  * PL4: the city rows of trip `idExpr` as one JSON array (`[]` for none), in the database's byte order (`COLLATE "C"`),
@@ -259,7 +279,8 @@ const PLACES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_obje
  * dropped by `itemCitiesOf` before any item response.
  */
 const CITIES_OF = (idExpr: string) => `(SELECT COALESCE(json_agg(json_build_object('name', p.place_name, 'parentKind', p.parent_kind, 'code', p.place_code,
-                    'lat', p.lat, 'lon', p.lon, 'source', p.geo_source, 'visitedOn', p.visited_on::text, 'onList', p.on_list)
+                    'lat', p.lat, 'lon', p.lon, 'source', p.geo_source, 'visitedOn', p.visited_on::text,
+                    'visitedUntil', p.visited_until::text, 'onList', p.on_list)
                     ORDER BY p.parent_kind COLLATE "C", p.place_code COLLATE "C", p.place_name COLLATE "C"), '[]'::json)
              FROM trip_places p WHERE p.trip_id = ${idExpr} AND p.place_kind = 'city')`;
 const MEMBERS_OF = (idExpr: string) => `(SELECT COALESCE(array_agg(m.member_id), '{}'::int[]) FROM trip_members m WHERE m.trip_id = ${idExpr})`;
@@ -375,35 +396,72 @@ const CONFIRM_NEEDS_DATE_MESSAGE = 'needsConfirm: answer "Did you go?" before re
 const placeIdentity = (kind: string, code: string, name: string | null | undefined) =>
   `${kind}\u0000${code}\u0000${name == null ? '' : name.toLowerCase()}`;
 
+/** A stored visit of one place on this item, read as text: its start day and the end of its range (NULL = a single day). */
+type StoredRange = { on: string | null; until: string | null };
+
 /**
- * TR1u R2: the date a written row gets: a text sets it, `null` clears it, and an ABSENT key keeps what the same place had
- * on this item before the write (none when it is new there).
+ * TR1u R2 and TR1av R2: the start and end a written row gets, from the request's two keys and what the same place had on
+ * this item before the write (`stored`, undefined when it is new there).
+ *   - Start: a text sets it, `null` clears it, ABSENT keeps the stored start (none when new).
+ *   - End: a text sets it, `null` clears it, ABSENT keeps the stored end ONLY when the resulting start equals the stored
+ *     start; a start stated different (or `null`) with the end absent drops the end.
+ *   - An end equal to the resulting start is a single day and is written NULL (the DB CHECK is strict).
+ * A text end with no resulting start is returned as it is, so the caller's `tripPlaceRangeProblem` refuses it; this
+ * function never decides acceptability.
  */
-function dateToWrite(requested: string | null | undefined, stored: string | null | undefined): string | null {
-  return requested === undefined ? stored ?? null : requested;
+function rangeToWrite(
+  requestedOn: string | null | undefined,
+  requestedUntil: string | null | undefined,
+  stored: StoredRange | undefined,
+): StoredRange {
+  const storedOn = stored?.on ?? null;
+  const on = requestedOn === undefined ? storedOn : requestedOn;
+  let until: string | null;
+  if (requestedUntil !== undefined) until = requestedUntil;
+  else until = on !== null && on === storedOn ? stored?.until ?? null : null;
+  return { on, until: until !== null && until === on ? null : until };
+}
+
+/**
+ * TR1av: the stored ranges of `tripId`, inside the caller's transaction, as two maps: places keyed by `placeIdentity`, cities
+ * by the contract's `cityIdentity`. Read as text. Only rows with a start are read (an end never exists without one).
+ */
+async function storedRanges(q: Queryable, tripId: number): Promise<{ places: Map<string, StoredRange>; cities: Map<string, StoredRange> }> {
+  const rows = (await q.query<{ kind: string; code: string; name: string | null; parentKind: CityParentKind | null; on: string; until: string | null }>(
+    `SELECT place_kind AS kind, place_code AS code, place_name AS name, parent_kind AS "parentKind",
+            visited_on::text AS on, visited_until::text AS until
+       FROM trip_places WHERE trip_id = $1 AND visited_on IS NOT NULL`, [tripId])).rows;
+  const places = new Map<string, StoredRange>();
+  const cities = new Map<string, StoredRange>();
+  for (const r of rows) {
+    if (r.kind === 'city') {
+      cities.set(cityIdentity({ name: r.name ?? '', parentKind: r.parentKind as CityParentKind, code: r.code }), { on: r.on, until: r.until });
+    } else {
+      places.set(placeIdentity(r.kind, r.code, r.name), { on: r.on, until: r.until });
+    }
+  }
+  return { places, cities };
 }
 
 /**
  * Replaces the places of `tripId` with `places` (wholesale; `[]` clears them). Inside the caller's
  * transaction, so a refused insert takes the delete back with it. TR1u: the stored dates are read
- * before the delete, so a place resent without `visitedOn` keeps its date (see the header).
+ * before the delete, so a place resent without `visitedOn` keeps its date (see the header). TR1av:
+ * the stored end travels by `rangeToWrite`'s rule in the same read.
  */
 async function replacePlaces(q: Queryable, tripId: number, places: readonly TripItemPlaceRequest[]): Promise<void> {
-  const stored = new Map((await q.query<{ kind: string; code: string; name: string | null; visited_on: string | null }>(
-    `SELECT place_kind AS kind, place_code AS code, place_name AS name, visited_on::text AS visited_on
-       FROM trip_places WHERE trip_id = $1 AND place_kind <> 'city' AND visited_on IS NOT NULL`, [tripId])).rows
-    .map((r) => [placeIdentity(r.kind, r.code, r.name), r.visited_on]));
+  const stored = (await storedRanges(q, tripId)).places;
   // PL4: city rows are the `cities` list's, so replacing `places` (even with `[]`) leaves them alone.
   await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND place_kind <> 'city'`, [tripId]);
   if (places.length === 0) return;
   await q.query(
-    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, visited_on)
-     SELECT $1, x.kind, x.code, x.name, x.visited_on::date
-       FROM jsonb_to_recordset($2::jsonb) AS x(kind text, code text, name text, visited_on text)`,
-    [tripId, JSON.stringify(places.map((p) => ({
-      kind: p.kind, code: p.code, name: p.name ?? null,
-      visited_on: dateToWrite(p.visitedOn, stored.get(placeIdentity(p.kind, p.code, p.name))),
-    })))]);
+    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, visited_on, visited_until)
+     SELECT $1, x.kind, x.code, x.name, x.visited_on::date, x.visited_until::date
+       FROM jsonb_to_recordset($2::jsonb) AS x(kind text, code text, name text, visited_on text, visited_until text)`,
+    [tripId, JSON.stringify(places.map((p) => {
+      const range = rangeToWrite(p.visitedOn, p.visitedUntil, stored.get(placeIdentity(p.kind, p.code, p.name)));
+      return { kind: p.kind, code: p.code, name: p.name ?? null, visited_on: range.on, visited_until: range.until };
+    }))]);
 }
 
 // ─── Cities (PL4) ────────────────────────────────────────────────────────────────────────────────
@@ -419,6 +477,8 @@ interface ResolvedCity {
   key: string | null;
   /** TR1u: the request's `visitedOn` as it parsed: absent (keep the stored date), `null` (none) or a day. */
   visitedOn?: string | null;
+  /** TR1av: the request's `visitedUntil` as it parsed: absent (keep while the start is unchanged), `null` (single day) or a day. */
+  visitedUntil?: string | null;
   /** TR1am: the request's `onList` as it parsed: absent (keep the stored flag, true when new) or a boolean. */
   onList?: boolean;
 }
@@ -474,6 +534,7 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
     // TR1am: so does the list flag, by the same rule: absent stays absent, so replaceCities keeps the stored one.
     const dated = {
       ...(requests[i].visitedOn === undefined ? {} : { visitedOn: requests[i].visitedOn }),
+      ...(requests[i].visitedUntil === undefined ? {} : { visitedUntil: requests[i].visitedUntil }),
       ...(requests[i].onList === undefined ? {} : { onList: requests[i].onList }),
     };
     if ('resolved' in p) return { ...p.resolved, ...dated };
@@ -497,21 +558,25 @@ async function resolveCities(requests: readonly TripCityRequest[], stored: reado
  * so a city the request leaves out is gone with its flag: re-adding it later reads shown.
  */
 async function replaceCities(q: Queryable, tripId: number, cities: readonly ResolvedCity[]): Promise<void> {
-  const stored = new Map((await q.query<{ name: string; parentKind: CityParentKind; code: string; visited_on: string | null; on_list: boolean }>(
-    `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, visited_on::text AS visited_on, on_list
+  const stored = new Map((await q.query<{ name: string; parentKind: CityParentKind; code: string; visited_on: string | null; visited_until: string | null; on_list: boolean }>(
+    `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, visited_on::text AS visited_on,
+            visited_until::text AS visited_until, on_list
        FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId])).rows
     .map((r) => [cityIdentity(r), r]));
   await q.query(`DELETE FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId]);
   if (cities.length === 0) return;
   await q.query(
-    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, parent_kind, lat, lon, geo_source, city_key, visited_on, on_list)
-     SELECT $1, 'city', x.code, x.name, x.parent_kind, x.lat, x.lon, x.source, x.key, x.visited_on::date, x.on_list
-       FROM jsonb_to_recordset($2::jsonb) AS x(code text, name text, parent_kind text, lat double precision, lon double precision, source text, key text, visited_on text, on_list boolean)`,
+    `INSERT INTO trip_places (trip_id, place_kind, place_code, place_name, parent_kind, lat, lon, geo_source, city_key, visited_on, visited_until, on_list)
+     SELECT $1, 'city', x.code, x.name, x.parent_kind, x.lat, x.lon, x.source, x.key, x.visited_on::date, x.visited_until::date, x.on_list
+       FROM jsonb_to_recordset($2::jsonb) AS x(code text, name text, parent_kind text, lat double precision, lon double precision, source text, key text, visited_on text, visited_until text, on_list boolean)`,
     [tripId, JSON.stringify(cities.map((c) => {
       const before = stored.get(cityIdentity(c));
+      // TR1av: the end by the same rule as a place's (`rangeToWrite`), from the same pre-delete read.
+      const range = rangeToWrite(c.visitedOn, c.visitedUntil, before === undefined ? undefined : { on: before.visited_on, until: before.visited_until });
       return {
         code: c.code, name: c.name, parent_kind: c.parentKind, lat: c.lat, lon: c.lon, source: c.source, key: c.key,
-        visited_on: dateToWrite(c.visitedOn, before?.visited_on),
+        visited_on: range.on,
+        visited_until: range.until,
         on_list: c.onList ?? before?.on_list ?? true,
       };
     }))]);
@@ -544,7 +609,7 @@ export async function setCityOnList(
     if (trip.rowCount === 0) return notFound();
     const rows = (await client.query<StoredItemCity>(
       `SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, lat, lon, geo_source AS source,
-              visited_on::text AS "visitedOn", on_list AS "onList"
+              visited_on::text AS "visitedOn", visited_until::text AS "visitedUntil", on_list AS "onList"
          FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [tripId])).rows;
     const wanted = cityIdentity(city);
     const row = rows.find((r) => cityIdentity(r) === wanted);
@@ -553,7 +618,7 @@ export async function setCityOnList(
       `UPDATE trip_places SET on_list = $5
         WHERE trip_id = $1 AND place_kind = 'city' AND parent_kind = $2 AND place_code = $3 AND place_name = $4
         RETURNING place_name AS name, parent_kind AS "parentKind", place_code AS code, lat, lon, geo_source AS source,
-                  visited_on::text AS "visitedOn", on_list AS "onList"`,
+                  visited_on::text AS "visitedOn", visited_until::text AS "visitedUntil", on_list AS "onList"`,
       [tripId, row.parentKind, row.code, row.name, onList]);
     const answered = itemCitiesOf(written.rows);
     if (answered.length !== 1) throw new Refusal(notFound());
@@ -562,48 +627,68 @@ export async function setCityOnList(
   }).catch((err: unknown) => fromPgError(err));
 }
 
-/** An item's period as `tripPlaceDateProblem` reads it: the stored triple, or `null` when the item is undated. */
+/** An item's period as `tripPlaceRangeProblem` reads it: the stored triple, or `null` when the item is undated. */
 type DatePeriod = { precision: TripPrecision; start: string; end: string } | null;
 const datePeriodOf = (precision: TripPrecision | null, start: string | null, end: string | null): DatePeriod =>
   precision === null || start === null || end === null ? null : { precision, start, end };
 
 /**
- * TR1u R4: the refusal for the first TEXT `visitedOn` in the request's places or cities that `tripPlaceDateProblem` rejects
- * on the item as the request leaves it (`period`) and on Postgres's `today`, or null when every stated date is acceptable.
- * Absent and `null` dates are not judged (nothing is stated). The message names the list and the rule, never the date or
- * a place. Called before anything of the request is written.
+ * TR1u R4 and TR1av R4: the refusal for the first entry in the request's places or cities whose STATED dates
+ * `tripPlaceRangeProblem` rejects on the item as the request leaves it (`period`) and on Postgres's `today`, or null when
+ * every stated date is acceptable. Called before anything of the request is written; `stored` is the item's ranges as they
+ * are (empty maps on create), so an end stated alone is judged against the start the row will keep.
+ *   - Nothing stated (both keys absent or `null`): not judged.
+ *   - A text start and no text end: the start alone, exactly TR1u's rule (a kept end is the clearing step's, not a refusal).
+ *   - A text end: the RESULTING range (`rangeToWrite`: the stated or kept start, and this end), so an end before the start,
+ *     an end with no start and an end outside the period are all refused by the one predicate.
+ * The message names the list and the rule, never the date or a place.
  */
 function statedDateRefusal(
-  places: readonly { visitedOn?: string | null }[] | undefined,
-  cities: readonly { visitedOn?: string | null }[] | null | undefined,
+  places: readonly TripItemPlaceRequest[] | undefined,
+  cities: readonly ResolvedCity[] | null | undefined,
+  stored: { places: Map<string, StoredRange>; cities: Map<string, StoredRange> },
   period: DatePeriod,
   today: string,
 ): TripFailure | null {
-  for (const [field, list] of [['places', places], ['cities', cities]] as const) {
-    for (const entry of list ?? []) {
-      if (typeof entry.visitedOn !== 'string') continue;
-      const problem = tripPlaceDateProblem(period, entry.visitedOn, today);
-      if (problem !== null) return invalid(`${field}: a visit date ${problem}.`);
+  const entries = [
+    ...(places ?? []).map((p) => ({ field: 'places', on: p.visitedOn, until: p.visitedUntil, before: stored.places.get(placeIdentity(p.kind, p.code, p.name)) })),
+    ...(cities ?? []).map((c) => ({ field: 'cities', on: c.visitedOn, until: c.visitedUntil, before: stored.cities.get(cityIdentity(c)) })),
+  ];
+  for (const e of entries) {
+    if (typeof e.until === 'string') {
+      const problem = tripPlaceRangeProblem(period, rangeToWrite(e.on, e.until, e.before).on, e.until, today);
+      if (problem !== null) return invalid(`${e.field}: a visit range ${problem.startsWith('must') ? problem : `is refused: ${problem}`}.`);
+    } else if (typeof e.on === 'string') {
+      // A single day: `tripPlaceRangeProblem` with no end IS `tripPlaceDateProblem` (the contract pins that), so the TR1u
+      // call is kept as it was and the start is judged exactly as before this task.
+      const problem = tripPlaceDateProblem(period, e.on, today);
+      if (problem !== null) return invalid(`${e.field}: a visit date ${problem}.`);
     }
   }
   return null;
 }
 
 /**
- * TR1u R5: after a period edit, every place and city date of THIS item that `tripPlaceDateProblem` now rejects (on the
- * resulting `period` and Postgres's `today`) is set to NULL; every other date is left exactly as it is. Rows are read as
- * text, judged in JavaScript by the one predicate, and only the failing rows are updated, picked by the unique index's own
- * identity, so the decision is never a second comparison in SQL. Inside the patch transaction, after the writes.
+ * TR1u R5 and TR1av R5: after a period edit, every place and city range of THIS item that `tripPlaceRangeProblem` now
+ * rejects (on the resulting `period` and Postgres's `today`) loses BOTH its start and its end, in ONE statement; every other
+ * range is left exactly as it is. A range whose start passes but whose end fails is cleared whole (owner decision D2), and
+ * both columns go together because the CHECK `trip_places_visited_until_after` refuses an end left without a start. Rows
+ * are read as text, judged in JavaScript by the one predicate, and only the failing rows are updated, picked by the unique
+ * index's own identity, so the decision is never a second comparison in SQL. Inside the patch transaction, after the writes.
  */
 async function clearStaleDates(q: Queryable, tripId: number, period: DatePeriod, today: string): Promise<void> {
-  const rows = (await q.query<{ k: string; visited_on: string }>(
+  const rows = (await q.query<{ k: string; visited_on: string; visited_until: string | null }>(
     `SELECT json_build_array(place_kind, place_code, COALESCE(parent_kind, ''), COALESCE(lower(place_name), ''))::text AS k,
-            visited_on::text AS visited_on
+            visited_on::text AS visited_on, visited_until::text AS visited_until
        FROM trip_places WHERE trip_id = $1 AND visited_on IS NOT NULL`, [tripId])).rows;
-  const stale = rows.filter((r) => tripPlaceDateProblem(period, r.visited_on, today) !== null).map((r) => r.k);
+  // A single day keeps TR1u's call (with no end the range predicate IS `tripPlaceDateProblem`, pinned by the contract); a
+  // range is judged whole by `tripPlaceRangeProblem`.
+  const stale = rows.filter((r) => (r.visited_until === null
+    ? tripPlaceDateProblem(period, r.visited_on, today)
+    : tripPlaceRangeProblem(period, r.visited_on, r.visited_until, today)) !== null).map((r) => r.k);
   if (stale.length === 0) return;
   await q.query(
-    `UPDATE trip_places SET visited_on = NULL
+    `UPDATE trip_places SET visited_on = NULL, visited_until = NULL
       WHERE trip_id = $1
         AND json_build_array(place_kind, place_code, COALESCE(parent_kind, ''), COALESCE(lower(place_name), ''))::text = ANY($2::text[])`,
     [tripId, stale]);
@@ -650,7 +735,8 @@ export async function createTrip(viewer: GiftViewer, body: TripCreateRequest): P
     id = await inTransaction(async (client) => {
       // TR1u R4: the stated dates, judged on the body's own period (the contract already did, for a dated body) or, for an
       // undated one, against Postgres's today, which only the store can read. Before the insert, so a refusal leaves nothing.
-      const refused = statedDateRefusal(body.places, cities,
+      // TR1av: a new item has no stored range, so an end is judged against the start its own entry states.
+      const refused = statedDateRefusal(body.places, cities, { places: new Map(), cities: new Map() },
         datePeriodOf(body.precision ?? null, body.start ?? null, body.end ?? null), await pgToday(client));
       if (refused !== null) throw new Refusal(refused);
       // An absent budget and an explicit `null` are the same on create: no budget, stored as NULL.
@@ -747,7 +833,9 @@ async function patchTripIn(client: PoolClient, id: number, body: TripPatchReques
   // judged against the stored rest), before anything is written, so a refusal leaves every row and date as it was.
   const datePeriod = datePeriodOf(precision, start, end);
   const today = await pgToday(client);
-  const refused = statedDateRefusal(body.places, cities, datePeriod, today);
+  // TR1av: an end stated without its start is judged against the stored start, read here under the row lock.
+  const stored = body.places !== undefined || cities !== null ? await storedRanges(client, id) : { places: new Map(), cities: new Map() };
+  const refused = statedDateRefusal(body.places, cities, stored, datePeriod, today);
   if (refused !== null) return refused;
   // A CHECK or key violation aborts the transaction; it propagates to `patchTrip`, which answers it
   // after the rollback (`fromPgError`), so nothing of this request is stored.

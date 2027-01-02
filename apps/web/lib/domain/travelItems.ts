@@ -118,6 +118,11 @@ export interface StoredItemPlace {
    * select it (and the fixtures written before TR1u) still type-check; absent reads as no date, exactly like NULL.
    */
   visitedOn?: string | null;
+  /**
+   * TR1av: the end of the visit range as `visited_until::text`, NULL for a single day (or no date). Optional for the same
+   * reason as `visitedOn`; absent reads as NULL.
+   */
+  visitedUntil?: string | null;
 }
 
 /**
@@ -130,9 +135,10 @@ export function itemPlacesOf(rows: readonly StoredItemPlace[]): TripItemPlace[] 
   return rows
     .filter((r) => isPlaceInCatalog(r.kind, r.code))
     // TR1u: every entry carries `visitedOn`, the stored text or null (R3); the date takes no part in the order.
+    // TR1av: and `visitedUntil` beside it, by the same rule; the end takes no part in the order either.
     .map((r): TripItemPlace => (r.name === null
-      ? { kind: r.kind, code: r.code, visitedOn: r.visitedOn ?? null }
-      : { kind: r.kind, code: r.code, name: r.name, visitedOn: r.visitedOn ?? null }))
+      ? { kind: r.kind, code: r.code, visitedOn: r.visitedOn ?? null, visitedUntil: r.visitedUntil ?? null }
+      : { kind: r.kind, code: r.code, name: r.name, visitedOn: r.visitedOn ?? null, visitedUntil: r.visitedUntil ?? null }))
     .sort(compareTripItemPlaces);
 }
 
@@ -156,6 +162,8 @@ export interface StoredItemCity {
   source: CitySource;
   /** TR1u: the city's visit day as `visited_on::text`, NULL for none; optional as on `StoredItemPlace`. */
   visitedOn?: string | null;
+  /** TR1av: the end of the city's visit range as `visited_until::text`, NULL for a single day; optional as `visitedOn`. */
+  visitedUntil?: string | null;
   /**
    * TR1am: `on_list`, whether the /travel list names the city. The column is NOT NULL DEFAULT true, so every item read carries
    * it; optional here only because the map's read (`travelStore.ts`) does not select it and must not learn it (SPEC.md D2).
@@ -178,15 +186,16 @@ export function itemCitiesOf(rows: readonly StoredItemCity[]): TripCity[] {
     .filter(cityParentInCatalog)
     // TR1am: `onList` is always present in the payload. A row read without the column (none of the item reads) means a
     // city nobody has hidden, which is the column's own default, so it reads true; a stored false is kept as false.
-    .map((r): TripCity => ({ name: r.name, parentKind: r.parentKind, code: r.code, source: r.source, visitedOn: r.visitedOn ?? null, onList: r.onList !== false }))
+    .map((r): TripCity => ({ name: r.name, parentKind: r.parentKind, code: r.code, source: r.source, visitedOn: r.visitedOn ?? null, visitedUntil: r.visitedUntil ?? null, onList: r.onList !== false }))
     .sort(compareTripCities);
 }
 
 /**
  * The map's view of the stored rows: parent, name and coordinates (null together when unresolved), orphans left out. TR1u:
  * and the city's visit day (text or null), which `deriveTravelMap` reads for the fact's tooltip label and nothing else.
+ * TR1av: and the end of its visit range (text or null), read for the same label only.
  */
-export function itemMapCitiesOf(rows: readonly StoredItemCity[]): { parentKind: CityParentKind; code: string; name: string; lat: number | null; lon: number | null; visitedOn: string | null }[] {
+export function itemMapCitiesOf(rows: readonly StoredItemCity[]): { parentKind: CityParentKind; code: string; name: string; lat: number | null; lon: number | null; visitedOn: string | null; visitedUntil: string | null }[] {
   return rows
     .filter(cityParentInCatalog)
     .map((r) => {
@@ -194,6 +203,7 @@ export function itemMapCitiesOf(rows: readonly StoredItemCity[]): { parentKind: 
       return {
         parentKind: r.parentKind, code: r.code, name: r.name, lat: resolved ? Number(r.lat) : null, lon: resolved ? Number(r.lon) : null,
         visitedOn: r.visitedOn ?? null,
+        visitedUntil: r.visitedUntil ?? null,
       };
     })
     .sort(compareTripCities);

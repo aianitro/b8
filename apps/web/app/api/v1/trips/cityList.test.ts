@@ -183,7 +183,7 @@ describe('TRAM-I1: the toggle stores the flag and answers what the row holds', (
   beforeAll(async () => { id = await seed('I1', [ZQVILLE, ZQBURG]); });
   it('hiding answers 200 { city } with onList false', async () => {
     const city = cityOf(await api.toggle(id, hide(ZQVILLE)));
-    expect(city).toEqual({ name: 'Zqville', parentKind: 'country', code: 'FR', source: 'unresolved', visitedOn: null, onList: false });
+    expect(city).toEqual({ name: 'Zqville', parentKind: 'country', code: 'FR', source: 'unresolved', visitedOn: null, visitedUntil: null, onList: false });
   });
   it('the row reads false and the other city true, read straight from the table', async () => {
     const rows = (await q(`SELECT place_name, on_list FROM trip_places WHERE trip_id = $1 AND place_kind = 'city' ORDER BY place_name`, [id])).rows;

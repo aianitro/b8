@@ -35,6 +35,13 @@
 // (`blankStaleDates`, the server's own rule), so a Save never sends a stored date the server would refuse. Clearing a
 // field means no date (`null`). A place removed and added again starts with an empty field, as any new place does.
 //
+// VISIT RANGES (TR1av, plan/tasks/TR1av-place-visit-range/SPEC.md R9, owner D1). Each chip keeps its one date field and,
+// once that field holds a day, gains a small "+ to" control (`data-place-date-to-add`) that reveals an end field
+// (`data-place-date-until`, `min` the start, `max` the same period bound as the start). A chip that already has an end shows
+// the end field directly. Emptying the end makes the visit a single day again; emptying the start clears both. A period
+// change blanks a range WHOLE when either end no longer fits, and brings it back whole when the period admits it again
+// (`blankStaleDates` with the contract's `tripPlaceRangeProblem`).
+//
 // FIRST-TIME PLACES (TR1ae, plan/tasks/TR1ae-new-place-detection/SPEC.md R11, R12). Given the household history, the form
 // marks each chip whose place would be a member's first visit (`newPlacesForDraft`) and the adder badges such a place before
 // it is picked. The draft is the form as typed: the ticked "Who went" members, the first day of the typed period, and its
@@ -52,7 +59,7 @@ import { tripPeriodProblem, type TripDetail, type TripItemPlaceKey } from '@b8/c
 import { tripRequest } from '@/lib/tripsClient';
 import {
   NO_MEMBER_NOTE, blankStaleDates, createItemBody, editItemBody, formValueOf, offersAlreadyWent, offersNoDate, placeDateBounds,
-  removeFormCity, removeFormPlace, samePlaces, setCityDate, setPlaceDate, type TravelItemFormValue,
+  removeFormCity, removeFormPlace, samePlaces, setCityDate, setCityUntil, setPlaceDate, setPlaceUntil, type TravelItemFormValue,
 } from '@/lib/travel/travelPage';
 import TripPeriodFields from './TripPeriodFields';
 import type { PinColor } from '@b8/contracts/places';
@@ -64,6 +71,8 @@ import { cityLabel } from '@b8/contracts/travelCities';
 
 const FIELD = 'mt-1 w-full min-w-0 text-base sm:text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50';
 const LABEL = 'text-xs font-medium text-gray-500';
+/** TR1av: the "+ to" control of a chip with a start and no end field shown. */
+const CHIP_TO = 'min-h-11 shrink-0 rounded-md px-1 text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50 sm:min-h-0';
 // TR1w: the period controls (with the month field) and the "what to add" pickers moved to `TripPeriodFields` and
 // `TripPlaceAdder`, shared with the inline editors of the item page; their markup is unchanged (acceptance #3). TR1ac
 // then rewrote the adder into one search field; the rest of the form stays pinned (tripItemFormMarkup.test.ts).
@@ -111,6 +120,10 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
   const [spans, setSpans] = useState(v.end !== '' && v.end !== v.start);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // TR1av: the chips whose "+ to" was pressed (by chip key), so their end field shows while it is still empty.
+  const [endsOpen, setEndsOpen] = useState<ReadonlySet<string>>(new Set());
+  const openEnd = (key: string) => setEndsOpen((cur) => new Set(cur).add(key));
+  const closeEnd = (key: string) => setEndsOpen((cur) => { const next = new Set(cur); next.delete(key); return next; });
   const [refreshing, startRefresh] = useTransition();
   const busy = saving || refreshing;
   const set = (patch: Partial<TravelItemFormValue>) => setV((cur) => ({ ...cur, ...patch }));
@@ -202,17 +215,21 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
         {v.places.length > 0 ? (
           <ul data-item-places-edit="" className="mt-1 flex min-w-0 flex-wrap gap-2">
             {v.places.map((p, i) => (
-              <li key={`${p.kind}-${p.code}-${p.name ?? ''}`} className="flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
+              <li key={placeChipKey(p)} className="flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
                 <span className="min-w-0 break-words">{placeFlag(p) !== null ? <span aria-hidden="true" className="mr-1">{placeFlag(p)}</span> : null}{travelPlaceLabel(p) ?? p.code}</span>
                 {markAt(i)}
-                {/* The date and the remove button stay together, so a narrow chip wraps after its label. */}
-                <span className="flex items-center gap-1">
+                {/* The date and the remove button stay together, so a narrow chip wraps after its label; TR1av (G3 B2): with a
+                    range they wrap inside the chip's own width, so the end field and × never leave its border on a phone. */}
+                <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                   <input type="date" data-place-date="" value={p.visitedOn ?? ''} min={bounds.min} max={bounds.max} disabled={busy}
                     aria-label={`Visit date, ${travelPlaceLabel(p) ?? p.code} (optional)`}
-                    onChange={(e) => { const d = dateOf(e.target.value); setV((cur) => setPlaceDate(cur, i, d)); }}
-                    className="min-h-11 min-w-0 rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50 sm:min-h-0 sm:py-0.5" />
+                    onChange={(e) => { const d = dateOf(e.target.value); if (d === null) closeEnd(placeChipKey(p)); setV((cur) => setPlaceDate(cur, i, d)); }}
+                    className="min-h-11 min-w-0 max-w-full rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50 sm:min-h-0 sm:py-0.5" />
+                  <RangeEnd chip={placeChipKey(p)} label={travelPlaceLabel(p) ?? p.code} start={p.visitedOn} end={p.visitedUntil} open={endsOpen}
+                    max={bounds.max} busy={busy} onOpen={openEnd}
+                    onEnd={(d) => { if (d === null) closeEnd(placeChipKey(p)); setV((cur) => setPlaceUntil(cur, i, d)); }} />
                   <button type="button" disabled={busy} aria-label={`Remove ${travelPlaceLabel(p) ?? p.code}`}
-                    onClick={() => setV((cur) => removeFormPlace(cur, p))}
+                    onClick={() => { closeEnd(placeChipKey(p)); setV((cur) => removeFormPlace(cur, p)); }}
                     className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 disabled:opacity-50 sm:min-h-6 sm:min-w-6">×</button>
                 </span>
               </li>
@@ -222,21 +239,25 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
         {v.cities.length > 0 ? (
           <ul data-item-cities-edit="" className="mt-1 flex min-w-0 flex-wrap gap-2">
             {v.cities.map((c, i) => (
-              <li key={`${c.parentKind}-${c.code}-${c.name.toLowerCase()}`} data-item-city-chip={c.source ?? 'new'}
+              <li key={cityChipKey(c)} data-item-city-chip={c.source ?? 'new'}
                 className="flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-gray-200 py-0.5 pl-3 pr-1 text-sm text-gray-700">
                 <span className="min-w-0 break-words">
                   {cityText(c)}
                   {c.source === 'unresolved' ? <span className="ml-1 text-xs text-gray-400">({CITY_UNRESOLVED_TEXT})</span> : null}
                 </span>
                 {markAt(v.places.length + i)}
-                {/* The date and the remove button stay together, so a narrow chip wraps after its label. */}
-                <span className="flex items-center gap-1">
+                {/* The date and the remove button stay together, so a narrow chip wraps after its label; TR1av (G3 B2): with a
+                    range they wrap inside the chip's own width, so the end field and × never leave its border on a phone. */}
+                <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                   <input type="date" data-place-date="" value={c.visitedOn ?? ''} min={bounds.min} max={bounds.max} disabled={busy}
                     aria-label={`Visit date, ${cityLabel(c) ?? c.name} (optional)`}
-                    onChange={(e) => { const d = dateOf(e.target.value); setV((cur) => setCityDate(cur, i, d)); }}
-                    className="min-h-11 min-w-0 rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50 sm:min-h-0 sm:py-0.5" />
+                    onChange={(e) => { const d = dateOf(e.target.value); if (d === null) closeEnd(cityChipKey(c)); setV((cur) => setCityDate(cur, i, d)); }}
+                    className="min-h-11 min-w-0 max-w-full rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50 sm:min-h-0 sm:py-0.5" />
+                  <RangeEnd chip={cityChipKey(c)} label={cityLabel(c) ?? c.name} start={c.visitedOn} end={c.visitedUntil} open={endsOpen}
+                    max={bounds.max} busy={busy} onOpen={openEnd}
+                    onEnd={(d) => { if (d === null) closeEnd(cityChipKey(c)); setV((cur) => setCityUntil(cur, i, d)); }} />
                   <button type="button" disabled={busy} aria-label={`Remove ${cityText(c)}`}
-                    onClick={() => setV((cur) => removeFormCity(cur, c))}
+                    onClick={() => { closeEnd(cityChipKey(c)); setV((cur) => removeFormCity(cur, c)); }}
                     className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 disabled:opacity-50 sm:min-h-6 sm:min-w-6">×</button>
                 </span>
               </li>
@@ -291,5 +312,33 @@ export default function TripItemForm({ item, members, today, onDone, initialPlac
         <button type="button" onClick={onDone} disabled={busy} className="min-h-11 text-sm text-gray-500 hover:text-gray-800 disabled:opacity-50 sm:min-h-0">Cancel</button>
       </div>
     </form>
+  );
+}
+
+/** A place chip's key (its React key, and the key of its open end field). */
+const placeChipKey = (p: TripItemPlaceKey) => `${p.kind}-${p.code}-${p.name ?? ''}`;
+/** A city chip's key, likewise. */
+const cityChipKey = (c: FormCity) => `${c.parentKind}-${c.code}-${c.name.toLowerCase()}`;
+
+/**
+ * TR1av (R9): the end of a chip's visit range. Nothing while the start is blank. With a start: the end field when the chip
+ * has an end or its "+ to" was pressed, else the "+ to" control itself. The end field's `min` is the start day and its `max`
+ * the start field's own bound (the period's last day, or today for an undated item). `onEnd(null)` is an emptied end: a
+ * single day again, and the field folds back into "+ to".
+ */
+function RangeEnd({ chip, label, start, end, open, max, busy, onOpen, onEnd }: {
+  chip: string; label: string; start: string | null | undefined; end: string | null | undefined; open: ReadonlySet<string>;
+  max: string | undefined; busy: boolean; onOpen: (chip: string) => void; onEnd: (day: string | null) => void;
+}) {
+  if (typeof start !== 'string' || start === '') return null;
+  const value = typeof end === 'string' ? end : '';
+  if (value === '' && !open.has(chip)) {
+    return (
+      <button type="button" data-place-date-to-add="" disabled={busy} aria-label={`Add end date, ${label}`} onClick={() => onOpen(chip)} className={CHIP_TO}>+ to</button>
+    );
+  }
+  return (
+    <input type="date" data-place-date-until="" value={value} min={start} max={max} disabled={busy} autoFocus={value === ''}
+      aria-label={`Visit end date, ${label}`} onChange={(e) => onEnd(e.target.value === '' ? null : e.target.value)} className="min-h-11 min-w-0 max-w-full rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 disabled:opacity-50 sm:min-h-0 sm:py-0.5" />
   );
 }

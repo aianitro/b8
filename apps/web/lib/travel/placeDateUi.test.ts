@@ -244,12 +244,12 @@ describe('TR1U-U5: the request bodies (R6)', () => {
     const body = editItemBody(DATED, { ...v, places: v.places.map((p) => (p.code === 'JP' && p.name === undefined ? { ...p, visitedOn: '2026-03-15' } : p)) });
     expect(Object.keys(body)).toEqual(['places']);
     expect(body.places).toEqual([
-      { kind: 'country', code: 'FR', visitedOn: '2026-03-14' },
-      { kind: 'country', code: 'JP', visitedOn: '2026-03-15' },
-      { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: '2026-03-12' },
-      { kind: 'state', code: 'CA', visitedOn: '2026-03-12' },
-      { kind: 'park', code: 'yose', visitedOn: null },
-      { kind: 'territory', code: 'AS', visitedOn: '2026-03-20' },
+      { kind: 'country', code: 'FR', visitedOn: '2026-03-14', visitedUntil: null },
+      { kind: 'country', code: 'JP', visitedOn: '2026-03-15', visitedUntil: null },
+      { kind: 'country', code: 'JP', name: 'Zqville', visitedOn: '2026-03-12', visitedUntil: null },
+      { kind: 'state', code: 'CA', visitedOn: '2026-03-12', visitedUntil: null },
+      { kind: 'park', code: 'yose', visitedOn: null, visitedUntil: null },
+      { kind: 'territory', code: 'AS', visitedOn: '2026-03-20', visitedUntil: null },
     ]);
   });
   it('a cleared date is sent as null, never as an empty text', () => {
@@ -257,8 +257,8 @@ describe('TR1U-U5: the request bodies (R6)', () => {
     const body = editItemBody(DATED, { ...v, cities: v.cities.map((c) => (c.name === 'Zqtown' ? { ...c, visitedOn: null } : c)) });
     expect(Object.keys(body)).toEqual(['cities']);
     expect(body.cities).toEqual([
-      { parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: null },
-      { parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: '2026-03-14' },
+      { parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: null, visitedUntil: null },
+      { parentKind: 'state', code: 'CA', name: 'Zqhamlet', visitedOn: '2026-03-14', visitedUntil: null },
     ]);
   });
   it('a period-only change sends no list', () => {
@@ -368,7 +368,7 @@ describe('TR1U-U6 (G3 B1): a half-finished period edit never loses a date the pe
     expect(shown(narrowed)).toEqual(['2026-04-10', null, null]);
     expect(editItemBody(MONTHS, narrowed)).toEqual({
       precision: 'month', start: '2026-03', end: '2026-04',
-      cities: [{ parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: null }],
+      cities: [{ parentKind: 'country', code: 'FR', name: 'Zqtown', visitedOn: null, visitedUntil: null }],
     });
   });
   it('a date the user cleared, and a place removed and added again, stay empty across later period changes', () => {

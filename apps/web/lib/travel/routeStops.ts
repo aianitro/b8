@@ -47,7 +47,7 @@
 
 import { placeLookup, type PlaceKind } from '@b8/contracts/places';
 import { cityIdentity, type CityParentKind, type TripCity } from '@b8/contracts/travelCities';
-import { tripPlaceDateLabel, type TripDetail, type TripItemPlace } from '@b8/contracts/trips';
+import { tripPlaceDateLabel, tripPlaceRangeLabel, type TripDetail, type TripItemPlace } from '@b8/contracts/trips';
 import { compareTripFlights } from '@b8/contracts/tripFlights';
 import { countryFlag, placeFlag } from '@/lib/places/flag';
 import { cityFlag, itemPlaceLines, shortTownLabel } from './travelPage';
@@ -100,9 +100,15 @@ export interface RouteStop {
    */
   short: string;
   icon: RouteIcon;
-  /** The stop's OWN visit day (`YYYY-MM-DD`), or null; never its parent's. */
+  /** The stop's OWN visit day (`YYYY-MM-DD`), or null; never its parent's. TR1av: the START of a range; the stop sits here. */
   visitedOn: string | null;
-  /** `tripPlaceDateLabel(visitedOn)` ('14 Mar 2026'), or null with no own date. */
+  /**
+   * TR1av (R7): the end of the stop's own visit range, present ONLY on a stop that has one (a single day, no date and an
+   * airport carry no key, so every stop without a range is the object it was before, byte for byte, TRF-S14). Shown only
+   * through `dateLabel`; it never orders, splits or moves a stop.
+   */
+  visitedUntil?: string;
+  /** `tripPlaceRangeLabel(visitedOn, visitedUntil)` ('14 Mar 2026', '14–18 Mar 2026'), or null with no own date. */
   dateLabel: string | null;
   lat: number;
   lon: number;
@@ -138,9 +144,20 @@ function pointKey(lat: number, lon: number): string {
 
 type Candidate = Omit<RouteStop, 'n'>;
 
-function dateOf(day: string | null | undefined): { visitedOn: string | null; dateLabel: string | null } {
-  return typeof day === 'string' && day !== '' ? { visitedOn: day, dateLabel: tripPlaceDateLabel(day) } : { visitedOn: null, dateLabel: null };
+/** A `YYYY-MM-DD` text with a real month; `tripPlaceRangeLabel` throws on anything else. */
+const DAY_TEXT = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/;
+
+/**
+ * A stop's date fields. TR1av (R7): a range stop is ONE stop at its START (`visitedOn`, the only key `mergeFlights` and the
+ * Places box order read); its end only widens the label. An end that is not a day strictly after the start is ignored, as
+ * the map's tooltips ignore it, so a malformed stored end can never throw here.
+ */
+function dateOf(day: string | null | undefined, until?: string | null): { visitedOn: string | null; visitedUntil?: string; dateLabel: string | null } {
+  if (typeof day !== 'string' || day === '') return { visitedOn: null, dateLabel: null };
+  const end = typeof until === 'string' && DAY_TEXT.test(until) && until > day ? until : null;
+  return end === null ? { visitedOn: day, dateLabel: tripPlaceDateLabel(day) } : { visitedOn: day, visitedUntil: end, dateLabel: tripPlaceRangeLabel(day, end) };
 }
+
 
 function placeCandidate(p: TripItemPlace): Candidate | null {
   if (p.name !== undefined) return null;
@@ -155,7 +172,7 @@ function placeCandidate(p: TripItemPlace): Candidate | null {
     label,
     short: label,
     icon: p.kind === 'park' ? { type: 'tree' } : flag === null ? { type: 'none' } : { type: 'flag', flag },
-    ...dateOf(p.visitedOn),
+    ...dateOf(p.visitedOn, p.visitedUntil),
     lat: entry.lat,
     lon: entry.lon,
     usKind: p.kind === 'state' || p.kind === 'park' || (p.kind === 'country' && p.code === 'US'),
@@ -173,7 +190,7 @@ function cityCandidate(c: TripCity, points: RoutePoints): Candidate | null {
     label: shortTownLabel(c),
     short: c.name,
     icon: flag === null ? { type: 'none' } : { type: 'flag', flag },
-    ...dateOf(c.visitedOn),
+    ...dateOf(c.visitedOn, c.visitedUntil),
     lat: point.lat,
     lon: point.lon,
     usKind: c.parentKind === 'state',

@@ -318,7 +318,7 @@ describe('TB-U7: the request bodies (Q10, Q11)', () => {
   });
   it('places go as a whole list only when changed, and an emptied list as []', () => {
     expect(edit({ places: [{ kind: 'country', code: 'JP' }] })).toEqual({});
-    expect(edit({ places: [{ kind: 'country', code: 'JP' }, { kind: 'state', code: 'TX' }] })).toEqual({ places: [{ kind: 'country', code: 'JP', visitedOn: null }, { kind: 'state', code: 'TX', visitedOn: null }] });
+    expect(edit({ places: [{ kind: 'country', code: 'JP' }, { kind: 'state', code: 'TX' }] })).toEqual({ places: [{ kind: 'country', code: 'JP', visitedOn: null, visitedUntil: null }, { kind: 'state', code: 'TX', visitedOn: null, visitedUntil: null }] });
     expect(edit({ places: [] })).toEqual({ places: [] });
   });
   it('members go as a whole list only when changed, and an emptied list as []', () => {

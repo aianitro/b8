@@ -118,8 +118,9 @@ describe('TripRouteMap', () => {
   });
 
   it('RU-6 the contracts carry no coordinate: TripCity and TripItemPlace keep their keys', () => {
-    expect(Object.keys(TripCitySchema.shape).sort()).toEqual(['code', 'name', 'onList', 'parentKind', 'source', 'visitedOn']);
-    expect(Object.keys(TripItemPlaceSchema.shape).sort()).toEqual(['code', 'kind', 'name', 'visitedOn']);
+    // TR1av (plan/tasks/TR1av-place-visit-range/SPEC.md, contract surface of G1): both shapes gained `visitedUntil`, still no coordinate.
+    expect(Object.keys(TripCitySchema.shape).sort()).toEqual(['code', 'name', 'onList', 'parentKind', 'source', 'visitedOn', 'visitedUntil']);
+    expect(Object.keys(TripItemPlaceSchema.shape).sort()).toEqual(['code', 'kind', 'name', 'visitedOn', 'visitedUntil']);
     const src = read('../../packages/contracts/travelCities.ts');
     const schema = src.slice(src.indexOf('export const TripCitySchema'), src.indexOf('export type TripCity ='));
     expect(schema).not.toMatch(/\blat\b|\blon\b/);

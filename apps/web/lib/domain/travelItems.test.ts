@@ -188,16 +188,16 @@ describe('places and members as stored', () => {
       { kind: 'country', code: 'JP', name: null },
       { kind: 'country', code: 'DE', name: null },
     ])).toEqual([
-      { kind: 'country', code: 'DE', visitedOn: null },
-      { kind: 'country', code: 'JP', visitedOn: null },
-      { kind: 'country', code: 'JP', name: 'Kyoto', visitedOn: null },
-      { kind: 'state', code: 'DE', visitedOn: null },
-      { kind: 'park', code: 'yell', visitedOn: null },
+      { kind: 'country', code: 'DE', visitedOn: null, visitedUntil: null },
+      { kind: 'country', code: 'JP', visitedOn: null, visitedUntil: null },
+      { kind: 'country', code: 'JP', name: 'Kyoto', visitedOn: null, visitedUntil: null },
+      { kind: 'state', code: 'DE', visitedOn: null, visitedUntil: null },
+      { kind: 'park', code: 'yell', visitedOn: null, visitedUntil: null },
     ]);
   });
 
   it('a catalog place carries no name key at all', () => {
-    expect(Object.keys(itemPlacesOf([{ kind: 'country', code: 'FR', name: null }])[0])).toEqual(['kind', 'code', 'visitedOn']);
+    expect(Object.keys(itemPlacesOf([{ kind: 'country', code: 'FR', name: null }])[0])).toEqual(['kind', 'code', 'visitedOn', 'visitedUntil']);
   });
 
   it('member ids come back ascending and distinct', () => {

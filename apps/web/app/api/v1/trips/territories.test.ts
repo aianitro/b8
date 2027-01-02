@@ -131,12 +131,12 @@ const PF = { kind: 'territory', code: 'PF' } as const;
 describe('PL5-I1: a territory place is stored as its own kind', () => {
   it('create reads back kind territory with no name', async () => {
     const d = detailOf(await api.create(item('I1', { places: [PF] })), 201);
-    expect(d.places).toEqual([{ kind: 'territory', code: 'PF', visitedOn: null }]);
+    expect(d.places).toEqual([{ kind: 'territory', code: 'PF', visitedOn: null, visitedUntil: null }]);
     expect(await placeRows(d.id)).toEqual([{ place_kind: 'territory', place_code: 'PF', place_name: null, parent_kind: null, lat: null, lon: null, geo_source: null, city_key: null }]);
   });
   it('the detail read agrees', async () => {
     const d = detailOf(await api.create(item('I1 detail', { places: [{ kind: 'territory', code: 'XK' }] })), 201);
-    expect(detailOf(await api.detail(d.id)).places).toEqual([{ kind: 'territory', code: 'XK', visitedOn: null }]);
+    expect(detailOf(await api.detail(d.id)).places).toEqual([{ kind: 'territory', code: 'XK', visitedOn: null, visitedUntil: null }]);
   });
 });
 
@@ -159,19 +159,19 @@ describe('PL5-I3: a territory with a typed name is refused', () => {
     const d = detailOf(await api.create(item('I3 kept', { places: [PF] })), 201);
     const p = await api.patch(d.id, { places: [{ kind: 'territory', code: 'PF', name: 'Zqville' }] });
     expect(p.status, p.text).toBe(400);
-    expect(detailOf(await api.detail(d.id)).places).toEqual([{ ...PF, visitedOn: null }]);
+    expect(detailOf(await api.detail(d.id)).places).toEqual([{ ...PF, visitedOn: null, visitedUntil: null }]);
   });
 });
 
 describe('PL5-I4: PATCH replaces places and cities independently', () => {
   it('places: [] keeps a territory city; cities: [] keeps a territory place', async () => {
     const d = detailOf(await api.create(item('I4', { places: [PF, { kind: 'territory', code: 'GL' }], cities: [{ listKey: PAPEETE.key }] })), 201);
-    expect(d.cities).toEqual([{ name: 'Papeete', parentKind: 'territory', code: 'PF', source: 'list', visitedOn: null, onList: true }]);
+    expect(d.cities).toEqual([{ name: 'Papeete', parentKind: 'territory', code: 'PF', source: 'list', visitedOn: null, visitedUntil: null, onList: true }]);
     const a = detailOf(await api.patch(d.id, { places: [] }));
     expect(a.places).toEqual([]);
     expect(a.cities).toHaveLength(1);
     const b = detailOf(await api.patch(d.id, { places: [{ kind: 'territory', code: 'CW' }], cities: [] }));
-    expect(b.places).toEqual([{ kind: 'territory', code: 'CW', visitedOn: null }]);
+    expect(b.places).toEqual([{ kind: 'territory', code: 'CW', visitedOn: null, visitedUntil: null }]);
     expect(b.cities).toEqual([]);
   });
 });
@@ -222,7 +222,7 @@ describe('PL5-I6: a city under a territory', () => {
   });
   it('typed: one stubbed call with countrycodes pf and no state key, geocoded and cached under territory', async () => {
     const d = detailOf(await api.create(item('I6 typed', { cities: [{ parentKind: 'territory', code: 'PF', name: 'Zqtown' }] })), 201);
-    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'geocoded', visitedOn: null, onList: true }]);
+    expect(d.cities).toEqual([{ name: 'Zqtown', parentKind: 'territory', code: 'PF', source: 'geocoded', visitedOn: null, visitedUntil: null, onList: true }]);
     expect(calls).toHaveLength(1);
     expect(calls[0].searchParams.get('countrycodes')).toBe('pf');
     expect(calls[0].searchParams.has('state')).toBe(false);
@@ -232,7 +232,7 @@ describe('PL5-I6: a city under a territory', () => {
   it('a result in the sovereign country is refused: saved unresolved', async () => {
     answer = (url) => json([{ lat: '48.1', lon: '2.1', category: 'place', type: 'town', name: url.searchParams.get('city'), address: { town: url.searchParams.get('city'), country: 'France', country_code: 'fr' } }]);
     const d = detailOf(await api.create(item('I6 sovereign', { cities: [{ parentKind: 'territory', code: 'PF', name: 'Zqville' }] })), 201);
-    expect(d.cities).toEqual([{ name: 'Zqville', parentKind: 'territory', code: 'PF', source: 'unresolved', visitedOn: null, onList: true }]);
+    expect(d.cities).toEqual([{ name: 'Zqville', parentKind: 'territory', code: 'PF', source: 'unresolved', visitedOn: null, visitedUntil: null, onList: true }]);
     expect(calls).toHaveLength(1);
   });
   it('a typed territory city with a bad parent is refused: country PR, territory FR', async () => {
@@ -300,11 +300,11 @@ describe('PL5-I11: auth on the unchanged routes', () => {
 describe('PL5-I12: the three readers of trip_places do not throw on a territory row', () => {
   it('tripsStore (the item read), travelStore (the map) and domain/travelItems', async () => {
     const d = detailOf(await api.create(item('I12', { memberIds: [ann], places: [PF], cities: [{ parentKind: 'territory', code: 'GL', name: 'Zqville' }] })), 201);
-    expect(detailOf(await api.detail(d.id)).places).toEqual([{ ...PF, visitedOn: null }]);
+    expect(detailOf(await api.detail(d.id)).places).toEqual([{ ...PF, visitedOn: null, visitedUntil: null }]);
     const client = await db.connect();
     try { await expect(travelMapFrom(client)).resolves.toBeDefined(); } finally { client.release(); }
     const rows = (await db.query<StoredItemPlace>(`SELECT place_kind AS kind, place_code AS code, place_name AS name FROM trip_places WHERE trip_id = $1 AND place_kind <> 'city'`, [d.id])).rows;
-    expect(itemPlacesOf(rows)).toEqual([{ ...PF, visitedOn: null }]);
+    expect(itemPlacesOf(rows)).toEqual([{ ...PF, visitedOn: null, visitedUntil: null }]);
     const cities = (await db.query<StoredItemCity>(`SELECT place_name AS name, parent_kind AS "parentKind", place_code AS code, lat, lon, geo_source AS source FROM trip_places WHERE trip_id = $1 AND place_kind = 'city'`, [d.id])).rows;
     expect(itemCitiesOf(cities).map((c) => `${c.parentKind}:${c.code}:${c.name}`)).toEqual(['territory:GL:Zqville']);
   });
@@ -324,7 +324,7 @@ describe('PL5-I13 and I14: place identities never collide across kinds', () => {
   it('PL5-I14: Montserrat and Mississippi, New Caledonia and North Carolina are four places on one item', async () => {
     const places = [{ kind: 'state', code: 'MS' }, { kind: 'state', code: 'NC' }, { kind: 'territory', code: 'MS' }, { kind: 'territory', code: 'NC' }];
     const d = detailOf(await api.create(item('I14', { places })), 201);
-    expect(d.places).toEqual(places.map((p) => ({ ...p, visitedOn: null })));
+    expect(d.places).toEqual(places.map((p) => ({ ...p, visitedOn: null, visitedUntil: null })));
     expect(await count(`SELECT COUNT(*) AS n FROM trip_places WHERE trip_id = $1`, [d.id])).toBe(4);
     // A duplicate territory is still refused as a duplicate.
     const dup = await api.patch(d.id, { places: [...places, { kind: 'territory', code: 'MS' }] });

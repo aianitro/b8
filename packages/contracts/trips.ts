@@ -106,6 +106,18 @@
 // `places` or `cities` and are no part of a place's identity. `tripPlaceDateLabel` is the single source of the day-first display
 // text (`14 Mar 2026`) used by the item page and the map's tooltips.
 //
+// PLACE RANGES (TR1av, plan/tasks/TR1av-place-visit-range/). A place and a city may also carry an optional END day,
+// `visitedUntil` (`YYYY-MM-DD`, text both ways), beside `visitedOn`; NULL means a single day, which is the meaning of
+// `visitedOn` alone and is unchanged. In a request the key is THREE-STATE like `visitedOn`: ABSENT keeps the stored end of the
+// same place ONLY while the entry's resulting start equals the stored start (a stated start that differs, or `visitedOn: null`,
+// drops the end, so an old client that knows only single days can never leave a stale end), `null` clears the end, a text sets
+// it. An end equal to the resulting start is a single day and the store writes NULL; an end before the start, or a text end with
+// no resulting start, is refused. The one pure predicate `tripPlaceRangeProblem` decides refusing AND clearing: a range is kept
+// exactly when it returns `null`, both ends must pass `tripPlaceDateProblem`, and a period edit that leaves EITHER end outside
+// clears the WHOLE range (both columns) in the same transaction. Ranges never change the order of `places` or `cities`.
+// `tripPlaceRangeLabel` is the single source of the compact display text ('14–18 Mar 2026'); `tripPlaceDateLabel` is unchanged.
+// A same-body check judges a text `visitedUntil` of a body that restates the whole period, as it does `visitedOn`.
+//
 // Layering: `zod`, `./places`, `./placePlans` and `./travelCities` only (the catalog lookups, the typed-name rule, the strict day
 // parser and the city shapes are shared, not copied). No `next/*`, no `pg`, no `lib/**`, no clock.
 
@@ -273,6 +285,52 @@ export function tripPlaceDateLabel(day: string): string {
   return `${Number(m[3])} ${PLACE_DATE_MONTHS[month - 1]} ${m[1]}`;
 }
 
+/**
+ * TR1av: why the range (`start`, `end`) may not be a place's visit on an item with `period`, or `null` when it may. THE one
+ * predicate for refusing a range a request states AND for deciding which stored ranges a period edit clears (a range is kept
+ * exactly when this returns `null`, and a cleared range loses BOTH ends). With `end` null (or absent) it IS
+ * `tripPlaceDateProblem` on the start, so a single day is judged exactly as before. With an `end`: a `start` is required, both
+ * ends must pass `tripPlaceDateProblem` (each a real day from 1900 to 2100, inside the period, or on an undated item not after
+ * `today`), and the end may not be before the start. An end EQUAL to the start is accepted here (the store writes it as a single
+ * day). The message never echoes a date or a place. Pure: no Date, no clock; `today` is the database's `YYYY-MM-DD` day.
+ */
+export function tripPlaceRangeProblem(
+  period: { precision: TripPrecision; start: string; end: string } | null,
+  start: string | null,
+  end: string | null | undefined,
+  today: string,
+): string | null {
+  if (end === null || end === undefined) return tripPlaceDateProblem(period, start ?? '', today);
+  if (start === null) return 'an end day needs a start day';
+  const startProblem = tripPlaceDateProblem(period, start, today);
+  if (startProblem !== null) return startProblem;
+  const endProblem = tripPlaceDateProblem(period, end, today);
+  if (endProblem !== null) return endProblem;
+  return end < start ? 'the end may not be before the start' : null;
+}
+
+/**
+ * TR1av: a visit as shown to a person, compact. `end` null or equal to `start` is exactly `tripPlaceDateLabel(start)`
+ * ('14 Mar 2026'). Within one month the month and year are said once ('14–18 Mar 2026', EN DASH U+2013, no spaces); within one
+ * year the year is said once at the end ('28 Mar – 2 Apr 2026', EN DASH with a space each side); across years both ends are
+ * whole ('30 Dec 2026 – 3 Jan 2027'). A string mapping of `YYYY-MM-DD` text: no Date, no Intl, no locale, never a hyphen-minus
+ * and never the word "to". Throws `RangeError` for text that is not `YYYY-MM-DD` with a month 01 to 12, and for an `end` before
+ * `start` (callers pass validated days).
+ */
+export function tripPlaceRangeLabel(start: string, end: string | null | undefined): string {
+  const first = tripPlaceDateLabel(start);
+  if (end === null || end === undefined) return first;
+  const last = tripPlaceDateLabel(end);
+  if (end < start) throw new RangeError('the end may not be before the start');
+  if (end === start) return first;
+  const a = DAY_SHAPE.exec(start) as RegExpExecArray;
+  const b = DAY_SHAPE.exec(end) as RegExpExecArray;
+  if (a[1] !== b[1]) return `${first} – ${last}`;
+  const monthWord = PLACE_DATE_MONTHS[Number(a[2]) - 1];
+  if (a[2] === b[2]) return `${Number(a[3])}–${Number(b[3])} ${monthWord} ${a[1]}`;
+  return `${Number(a[3])} ${monthWord} – ${Number(b[3])} ${PLACE_DATE_MONTHS[Number(b[2]) - 1]} ${a[1]}`;
+}
+
 // ─── Field schemas ───────────────────────────────────────────────────────────────────────────
 
 /** A path id: a positive decimal integer in the int4 range with no sign, no leading zero, no fraction. */
@@ -356,6 +414,8 @@ export interface TripItemPlaceKey {
    * `compareTripItemPlaces` or of `itemPlaceKey`, so it never changes an order or an identity.
    */
   visitedOn?: string | null | undefined;
+  /** TR1av: the end of the place's visit range, when it has one; read only for the map's tooltip text, like `visitedOn`. */
+  visitedUntil?: string | null | undefined;
 }
 
 /**
@@ -407,6 +467,8 @@ export const TripItemPlaceRequestSchema = z
     // TR1u: absent = keep the stored date (none if the place is new), null = no date, text = set it. Never transformed, so the
     // parsed value tells absent from null.
     visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+    // TR1av: absent = keep the stored end while the start is unchanged, null = a single day, text = set it. Never transformed.
+    visitedUntil: PlaceVisitedOnSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     itemPlaceProblems(v, (message, path) => ctx.addIssue({ code: 'custom', message, path: [path] }));
@@ -424,6 +486,8 @@ export const TripItemPlaceSchema = z
     name: z.string().optional(),
     // TR1u: the server always sends it (text, or null = no date given); optional here so older fixtures still parse.
     visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+    // TR1av: the server always sends it (text, or null = a single day or no date); optional here so older fixtures still parse.
+    visitedUntil: PlaceVisitedOnSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     itemPlaceProblems(v, (message, path) => ctx.addIssue({ code: 'custom', message, path: [path] }));
@@ -505,8 +569,8 @@ type DateIssueCtx = { addIssue: (issue: { code: 'custom'; message: string; path:
  */
 function bodyDateIssues(
   lists: {
-    places?: readonly { visitedOn?: string | null | undefined }[] | undefined;
-    cities?: readonly { visitedOn?: string | null | undefined }[] | undefined;
+    places?: readonly { visitedOn?: string | null | undefined; visitedUntil?: string | null | undefined }[] | undefined;
+    cities?: readonly { visitedOn?: string | null | undefined; visitedUntil?: string | null | undefined }[] | undefined;
   },
   period: { precision: TripPrecision; start: string; end: string },
   ctx: DateIssueCtx,
@@ -516,9 +580,21 @@ function bodyDateIssues(
     if (!Array.isArray(list)) continue;
     list.forEach((entry, i) => {
       const date = entry?.visitedOn;
-      if (typeof date !== 'string') return;
-      const problem = tripPlaceDateProblem(period, date, '');
-      if (problem !== null) ctx.addIssue({ code: 'custom', message: problem, path: [field, i, 'visitedOn'] });
+      const startProblem = typeof date === 'string' ? tripPlaceDateProblem(period, date, '') : null;
+      if (startProblem !== null) ctx.addIssue({ code: 'custom', message: startProblem, path: [field, i, 'visitedOn'] });
+      // TR1av: a text end is judged with the one range predicate. With a stated start that already failed, the issue is on
+      // `visitedOn` and is not repeated. With the start stated `null` there is no start, so a text end is refused. With the start
+      // ABSENT the stored start is unknown here, so only the end's own day rule is judged (its order against the stored start
+      // is the store's).
+      const until = entry?.visitedUntil;
+      if (typeof until !== 'string' || startProblem !== null) return;
+      const problem =
+        date === null
+          ? tripPlaceRangeProblem(period, null, until, '')
+          : typeof date === 'string'
+            ? tripPlaceRangeProblem(period, date, until, '')
+            : tripPlaceDateProblem(period, until, '');
+      if (problem !== null) ctx.addIssue({ code: 'custom', message: problem, path: [field, i, 'visitedUntil'] });
     });
   }
 }

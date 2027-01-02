@@ -74,12 +74,39 @@ function withoutAdder(html: string, region: RegExp): string {
   return out;
 }
 
+/**
+ * TR1av (plan/tasks/TR1av-place-visit-range/SPEC.md R9, "Existing tests that change"): every chip whose date field holds a
+ * day now carries one "+ to" control after that field, which the spec adds on purpose. Exactly `n` of them are cut out
+ * before hashing, so the SAME pinned hashes prove every other byte of the form is unchanged (no constant is re-pinned).
+ */
+function withoutRangeControls(html: string, n: number): string {
+  const to = html.match(/<button type="button" data-place-date-to-add=""[^>]*>\+ to<\/button>/g) ?? [];
+  expect(to.length).toBe(n);
+  // TR1av G3 B2: each chip's date-and-remove span now wraps inside the chip (`min-w-0 max-w-full flex-wrap`) and each chip
+  // date field gained `max-w-full`, so a range never leaves the chip's border on a phone. Exactly those two class strings
+  // are put back to their old text (one span and one field per chip, counted) before hashing, so the same pinned hashes
+  // still prove every other byte is unchanged.
+  const chips = (html.match(/<li [^>]*rounded-2xl/g) ?? []).length;
+  const span = 'class="flex min-w-0 max-w-full flex-wrap items-center gap-1"';
+  expect(html.split(span).length - 1).toBe(chips);
+  const field = 'min-h-11 min-w-0 max-w-full rounded-md border border-gray-200';
+  expect(html.split(`data-place-date="" `).length - 1).toBe(chips);
+  // G3 N5: the field restore is counted too, so it cannot absorb a new element carrying the same class string.
+  const dateInputs = html.split(`data-place-date="" `).length - 1 + html.split(`data-place-date-until="" `).length - 1;
+  expect(html.split(`${field} bg-white px-2 text-base`).length - 1).toBe(dateInputs);
+  return to.reduce((h, b) => h.replace(b, ''), html)
+    .replaceAll(span, 'class="flex items-center gap-1"')
+    .replaceAll(`${field} bg-white px-2 text-base`, 'min-h-11 min-w-0 rounded-md border border-gray-200 bg-white px-2 text-base');
+}
+
 const CASES = {
   addBlank: () => render(null),
-  addWithPlaces: () => render(null, [{ kind: 'country', code: 'FR' }, { kind: 'country', code: 'JP' }]),
-  editDated: () => render(DATED),
-  editPending: () => render(PENDING),
-  editUndated: () => render(UNDATED),
+  addWithPlaces: () => withoutRangeControls(render(null, [{ kind: 'country', code: 'FR' }, { kind: 'country', code: 'JP' }]), 0),
+  // TR1av: each of the three items has two dated chips (France and Zqtown), so two "+ to" controls; the Add form's two
+  // chips have no date, so none.
+  editDated: () => withoutRangeControls(render(DATED), 2),
+  editPending: () => withoutRangeControls(render(PENDING), 2),
+  editUndated: () => withoutRangeControls(render(UNDATED), 2),
 } as const;
 
 /** Measured on HEAD 108f020 before `TripPlaceAdder.tsx` was touched (TR1ac EVIDENCE.md, "P1 measurement"). */

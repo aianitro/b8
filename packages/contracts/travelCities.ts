@@ -36,6 +36,14 @@
 // shape rule here is only "a real calendar day, 1900 to 2100"; whether the day lies inside the item's period is trips.ts's
 // `tripPlaceDateProblem` and the store's. In a response `visitedOn` is the text or `null` ("no date given"), never "".
 //
+// VISIT RANGE (TR1av, plan/tasks/TR1av-place-visit-range/). A city may also carry an optional END day, `visitedUntil`
+// (`YYYY-MM-DD`), stored beside `visitedOn`; NULL means the visit is a single day. In a request the key is three-state like
+// `visitedOn`: ABSENT keeps the stored end of the same city ONLY while the resulting start is unchanged (a stated start that
+// differs, or `visitedOn: null`, drops the end), `null` clears it, a text sets it. It shares `PlaceVisitedOnSchema`'s shape rule
+// and is NOT part of the identity, order or duplicate rule. The range rules (both ends inside the period, end after the start,
+// whole-range clearing on a period edit) are trips.ts's `tripPlaceRangeProblem` and the store's. In a response it is the text
+// or `null`, never "".
+//
 // ON THE LIST (TR1am, plan/tasks/TR1am-city-list-toggle/). A city carries one stored boolean, `onList` (default true): false
 // leaves it out of the places text of the item's row on the /travel list and nothing else (map, tooltips, counts, first-time
 // detection and the trip page's Places list all ignore it). It is a presentation flag, stored because the owner typed it. In a
@@ -229,6 +237,8 @@ export const TripCityListRequestSchema = z.strictObject({
   listKey: CityListKeySchema,
   // TR1u: absent = keep, null = no date, text = set. Not part of the identity.
   visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+  // TR1av: absent = keep the end while the start is unchanged, null = single day, text = set it. Not part of the identity.
+  visitedUntil: PlaceVisitedOnSchema.nullable().optional(),
   // TR1am: absent = keep the flag the same city already has (true when new), false = hidden from the /travel list. Not part of the identity.
   onList: z.boolean().optional(),
 });
@@ -264,6 +274,8 @@ export const TripCityTypedRequestSchema = z
     ...CityIdentityShape,
     // TR1u: absent = keep, null = no date, text = set. Not part of the identity.
     visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+    // TR1av: absent = keep the end while the start is unchanged, null = single day, text = set it. Not part of the identity.
+    visitedUntil: PlaceVisitedOnSchema.nullable().optional(),
     // TR1am: absent = keep the flag the same city already has (true when new), false = hidden from the /travel list. Not part of the identity.
     onList: z.boolean().optional(),
   })
@@ -320,6 +332,8 @@ export const TripCitySchema = z
     source: CitySourceSchema,
     // TR1u: the server always sends it (text, or null = no date given); optional here so older fixtures still parse.
     visitedOn: PlaceVisitedOnSchema.nullable().optional(),
+    // TR1av: the server always sends it (text, or null = a single day or no date); optional here so older fixtures still parse.
+    visitedUntil: PlaceVisitedOnSchema.nullable().optional(),
     // TR1am: REQUIRED boolean, never null or absent: true = named on the /travel list, false = hidden from its places text.
     // Required (unlike visitedOn) so a reply or fixture cannot drop the state and the client lose it.
     onList: z.boolean(),

@@ -24,6 +24,14 @@
 // it is not read as "this town is new". It follows the label in the line's flow and wraps with it. The same history reaches
 // the adder for its badges. With no marks prop (a failed history read) the list renders exactly as before.
 //
+// VISIT RANGES (TR1av, plan/tasks/TR1av-place-visit-range/SPEC.md R7, R8). A line whose visit has an end shows it as one
+// compact range ('14–18 Mar 2026', the contract's `tripPlaceRangeLabel`) in the same date span; a single day reads exactly
+// as before. The open date editor keeps its one date field and, once that field holds a day, a small "+ to" control that
+// reveals an end field (`min` the start, `max` the stored period's last day or today); a line that already has an end opens
+// with the end field shown. The editor is one group: moving focus between its start, "+ to" and end does not save; Enter, or
+// focus leaving the group, saves once; Esc saves nothing. An emptied end is a single day again; an emptied start clears both.
+// The pure rules are `inlineEdit.ts`'s (`rangeDraftOf`, `rangeCommit`, `blurLeavesEditor`, `onceOnly`).
+//
 // ON THE LIST (TR1am, plan/tasks/TR1am-city-list-toggle/SPEC.md R6, R7). Each city line, and only a city line, has one more
 // control first in its controls: an eye. It says whether the /travel list names that city: an eye with "Hide from list" while
 // it does, an eye-off with "Show on list" (and the label muted, the line marked `data-city-hidden`) while it does not. The
@@ -34,15 +42,18 @@
 // next success clears. The whole-list saves of the other controls are not touched by it. The rest of the line's markup is
 // byte for byte what it was (cityListUi TRAM-U7).
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarPlus, Eye, EyeOff, Plus, X } from 'lucide-react';
 import { travelPlaceLabel } from '@b8/contracts/travel';
 import { cityIdentity, type TripCity } from '@b8/contracts/travelCities';
-import { tripPlaceDateLabel, type TripDetail, type TripItemPlace, type TripItemPlaceKey } from '@b8/contracts/trips';
+import { tripPlaceRangeLabel, type TripDetail, type TripItemPlace, type TripItemPlaceKey } from '@b8/contracts/trips';
 import { placeFlag } from '@/lib/places/flag';
 import { PIN_TREE_PATH } from '@/lib/places/pinGlyph';
 import { CITY_UNRESOLVED_TEXT, cityFlag, itemPlaceLines, shortTownLabel, type FormCity } from '@/lib/travel/travelPage';
-import { storedDateBounds } from '@/lib/travel/inlineEdit';
+import {
+  keepFocus, offersRangeEnd, onEditorBlur, onceOnly, rangeCommit, rangeDraftOf, rangeToKey, storedDateBounds, withDraftStart,
+  type RangeDraft,
+} from '@/lib/travel/inlineEdit';
 import type { SaveResult } from '@/lib/travel/useTripSaves';
 import { markLines, newMarkText, type NewPlaceMark } from '@/lib/travel/newPlaces';
 import TripPlaceAdder, { NewPlaceTag, type NewPlaceContext } from './TripPlaceAdder';
@@ -71,7 +82,8 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   today: string;
   onRemove: (entry: PlaceEntry) => Promise<SaveResult>;
   onRestore: (entry: PlaceEntry) => void;
-  onDate: (entry: PlaceEntry, day: string | null) => void;
+  /** TR1av: `until` is the end of the range (null = a single day), always stated by this list's editor. */
+  onDate: (entry: PlaceEntry, day: string | null, until: string | null) => void;
   onAddPlace: (place: TripItemPlaceKey) => string | null;
   onAddCity: (city: FormCity) => string | null;
   /**
@@ -143,6 +155,7 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
                 : travelPlaceLabel(line.place) ?? line.place.code)
               : shortTownLabel(line.city);
             const day = line.type === 'place' ? line.place.visitedOn : line.city.visitedOn;
+            const until = line.type === 'place' ? line.place.visitedUntil : line.city.visitedUntil;
             // TR1am N1: while a city's eye save is in flight its remove waits, so Undo never restores it with a stale flag.
             const listPending = line.type === 'city' && listing.has(cityIdentity(line.city));
             // Phone: the date and the controls form a right-hand column so they line up across lines; from sm they follow
@@ -152,12 +165,12 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
               <span data-place-controls="" className="ml-auto flex shrink-0 items-center gap-1 sm:ml-0">
                 {first}
                 {dating === key ? (
-                  <DateField day={day ?? null} label={label} bounds={bounds}
-                    onDone={(next) => { setDating(null); if (next !== undefined) onDate(entry, next); }} />
+                  <DateField day={day ?? null} until={until ?? null} label={label} bounds={bounds}
+                    onDone={(next) => { setDating(null); if (next !== undefined) onDate(entry, next.day, next.until); }} />
                 ) : typeof day === 'string' && day !== '' ? (
                   <button type="button" aria-label={`Visit date, ${label}`} data-place-date-edit="" onClick={() => setDating(key)}
                     className="min-h-11 shrink-0 rounded-md hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10 sm:min-h-0">
-                    <PlaceDate day={day} />
+                    <PlaceDate day={day} until={until} />
                   </button>
                 ) : (
                   <button type="button" aria-label={`Add visit date, ${label}`} data-place-date-add="" onClick={() => setDating(key)} className={LINE_CONTROL}>
@@ -231,29 +244,52 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
 }
 
 /**
- * The date field of one line, bounded by the stored period. `onDone(day)` with the new day or `null` (emptied), or
- * `onDone(undefined)` for Esc (nothing changes). Enter and leaving the field both end it, once.
+ * The date editor of one line, bounded by the stored period. `onDone({ day, until })` with the new start (or `null`, emptied)
+ * and end (`null` for a single day), or `onDone(undefined)` for Esc or an unchanged edit (nothing is sent). TR1av: the start
+ * field keeps its name and attributes; "+ to" (`data-place-date-to`) appears once the start holds a day and reveals the end
+ * field (`data-place-date-until`, `min` the start). Enter in either date field, or focus leaving the whole group, ends the
+ * edit once; focus moving inside the group (start, "+ to", end) does not. G3 B1: "+ to" never takes the focus from the start
+ * field (its pointerdown is cancelled) and the group's blur is judged a tick later on `document.activeElement`, because
+ * Safari and Firefox on macOS report a null `relatedTarget` for a click on a button. G3 N2: Enter on "+ to" reveals the end
+ * field (the button's own activation); only Escape there cancels.
  */
-function DateField({ day, label, bounds, onDone }: {
-  day: string | null; label: string; bounds: { min?: string; max?: string }; onDone: (day: string | null | undefined) => void;
+function DateField({ day, until, label, bounds, onDone }: {
+  day: string | null; until: string | null; label: string; bounds: { min?: string; max?: string };
+  onDone: (next: { day: string | null; until: string | null } | undefined) => void;
 }) {
-  const [value, setValue] = useState(day ?? '');
-  const done = useRef(false);
-  const finish = (next: string | null | undefined) => {
-    if (done.current) return;
-    done.current = true;
-    onDone(next);
+  const [draft, setDraft] = useState<RangeDraft>(() => rangeDraftOf(day, until));
+  const group = useRef<HTMLSpanElement>(null);
+  // The latest draft, for a commit that runs a tick after the blur (G3 B1) and must not read a stale render's copy.
+  const latest = useRef(draft);
+  useLayoutEffect(() => { latest.current = draft; }, [draft]);
+  const finish = useRef(onceOnly(onDone)).current;
+  const commit = () => finish(rangeCommit({ day, until }, latest.current));
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') { e.preventDefault(); commit(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(undefined); }
   };
-  const commit = () => finish(value === '' ? null : value === (day ?? '') ? undefined : value);
+  // Stacked (start, "+ to", end under one another) at every width, so the open editor is never wider than one date field:
+  // the line's label keeps its width on a phone (TR1av R13), and on a narrow desktop column two fields side by side pushed
+  // the line's × past the list's edge (G3 B2 re-probe).
   return (
-    <input type="date" autoFocus value={value} min={bounds.min} max={bounds.max} aria-label={`Visit date, ${label}`} data-place-date-field=""
-      onChange={(e) => setValue(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') { e.preventDefault(); commit(); }
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(undefined); }
-      }}
-      onBlur={commit}
-      className="min-h-11 min-w-0 shrink-0 rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 sm:min-h-0 sm:py-0.5" />
+    <span ref={group} data-place-date-range="" className="flex min-w-0 flex-col items-end gap-1"
+      onBlur={() => onEditorBlur((fn) => { setTimeout(fn, 0); }, () => group.current, () => document.activeElement, commit)}>
+      <input type="date" autoFocus value={draft.start} min={bounds.min} max={bounds.max} aria-label={`Visit date, ${label}`} data-place-date-field=""
+        onChange={(e) => setDraft((d) => withDraftStart(d, e.target.value))} onKeyDown={keys} className="min-h-11 min-w-0 max-w-full shrink-0 rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 sm:min-h-0 sm:py-0.5" />
+      {offersRangeEnd(draft) ? (
+        <button type="button" data-place-date-to="" aria-label={`Add end date, ${label}`}
+          onPointerDown={keepFocus} onMouseDown={keepFocus}
+          onKeyDown={(e) => { if (rangeToKey(e.key) === 'cancel') { e.preventDefault(); e.stopPropagation(); finish(undefined); } }}
+          onClick={() => setDraft((d) => ({ ...d, endOpen: true }))}
+          className="min-h-11 shrink-0 rounded-md px-1 text-xs text-gray-500 hover:text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/10 sm:min-h-0">+ to</button>
+      ) : null}
+      {draft.start !== '' && draft.endOpen ? (
+        // "+ to" pressed: the end field mounts empty and takes the focus (still inside the group, so nothing saves); a line
+        // that opens with an end already shown keeps the focus on its start field.
+        <input type="date" autoFocus={draft.end === ''} value={draft.end} min={draft.start} max={bounds.max} aria-label={`Visit end date, ${label}`} data-place-date-until=""
+          onChange={(e) => setDraft((d) => ({ ...d, end: e.target.value }))} onKeyDown={keys} className="min-h-11 min-w-0 max-w-full shrink-0 rounded-md border border-gray-200 bg-white px-2 text-base sm:text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10 sm:min-h-0 sm:py-0.5" />
+      ) : null}
+    </span>
   );
 }
 
@@ -271,8 +307,12 @@ function PlaceIcon({ flag, park }: { flag: string | null; park: boolean }) {
 /**
  * TR1u: a line's visit date, '14 Mar 2026', after its label; nothing at all when the line has none (no dash, no "Date
  * unknown"). It never shrinks or wraps, so on a phone a long label wraps beside it instead of running under it.
+ * TR1av (R7): a range reads '14–18 Mar 2026' in the same span (`tripPlaceRangeLabel`, which is exactly `tripPlaceDateLabel`
+ * for a single day, so a line without an end is byte for byte as before). An end that is not a day after the start is
+ * ignored, never thrown on.
  */
-function PlaceDate({ day }: { day: string | null | undefined }) {
+function PlaceDate({ day, until }: { day: string | null | undefined; until?: string | null }) {
   if (typeof day !== 'string' || day === '') return null;
-  return <span data-item-place-date="" className="shrink-0 whitespace-nowrap text-xs leading-5 text-gray-500">{tripPlaceDateLabel(day)}</span>;
+  const end = typeof until === 'string' && /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(until) && until > day ? until : null;
+  return <span data-item-place-date="" className="shrink-0 whitespace-nowrap text-xs leading-5 text-gray-500">{tripPlaceRangeLabel(day, end)}</span>;
 }
