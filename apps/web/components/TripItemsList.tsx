@@ -170,16 +170,29 @@ function NewChip({ identity, text, label, memberIds, colors }: { identity: strin
 }
 
 function Row({ t, members, flipRank, marks = [] }: { t: TripSummary; members: ReadonlyMap<number, ListMember>; flipRank?: number; marks?: readonly NewPlaceMark[] }) {
-  const places = placesGroups(t);
+  let places = placesGroups(t);
   // The chips, per group and item: `markLines` over every line in the order drawn, folded back onto the groups.
   const placed = marks.length === 0 ? [] : markLines(places.flatMap((g) => g.holds), marks);
   const names = new Map([...members].map(([id, m]) => [id, m.displayName]));
   const colors = new Map([...members].map(([id, m]) => [id, m.pinColor]));
   let at = 0;
-  const chips = places.map((g) => g.items.map(() => {
+  const allChips = places.map((g) => g.items.map(() => {
     const p = placed[at++] ?? null;
     return p === null ? null : <NewChip identity={`${p.mark.kind}:${p.mark.code}`} text={newMarkText(p.mark, p.mark.memberIds, names, { category: p.category })} label={newMarkText(p.mark, t.memberIds, names, { category: p.category })} memberIds={p.mark.memberIds} colors={colors} />;
   }));
+  // Owner 2027-01-01: the list names a state only when it is new for someone (it carries a New chip); a States line
+  // left empty is dropped. Chips were placed over the full groups above, so they are filtered alongside the items.
+  const kept = places.map((g, gi) => {
+    const row = allChips[gi] ?? [];
+    if (g.kind !== 'states') return { g, row };
+    const keep = g.items.map((_, i) => row[i] != null);
+    return {
+      g: { ...g, items: g.items.filter((_, i) => keep[i]), codes: g.codes?.filter((_, i) => keep[i]), holds: g.holds.filter((_, i) => keep[i]) },
+      row: row.filter((_, i) => keep[i]),
+    };
+  }).filter(({ g }) => g.items.length > 0);
+  places = kept.map(({ g }) => g);
+  const chips = kept.map(({ row }) => row);
   const body = (
     <>
       <div className="flex min-w-0 items-start gap-3">

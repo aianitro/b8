@@ -143,6 +143,21 @@ describe('NP-W1: the list row chips (owner 2027-01-01, supersedes the summary li
     expect(marks(row)).toEqual([`country:NZ | New`, `state:VT | New`]);
     expect(row).toContain(`title="New for ${NAMES.get(2)}" aria-label="New for ${NAMES.get(2)}"`);
   });
+  it('names a state only when it is new for someone; a States line with none is dropped (owner 2027-01-01)', () => {
+    const three = [
+      SUMMARY(7, { memberIds: [1], tab: 'past', went: true, periodStart: '2080-01-01', start: '2080-01', end: '2080-01', places: [{ kind: 'state', code: 'VT' }] }),
+      SUMMARY(8, { memberIds: [1], places: [{ kind: 'state', code: 'VT' }, { kind: 'state', code: 'WY' }] }),
+      SUMMARY(9, { memberIds: [1], periodStart: '2088-01-01', start: '2088-01', end: '2088-01', places: [{ kind: 'country', code: 'NZ' }, { kind: 'state', code: 'VT' }] }),
+    ];
+    const html = keep(list(three, firstTimePlaces(three)));
+    const mixed = rowOf(html, 8);
+    expect(mixed).toContain('Wyoming');
+    expect(mixed).not.toContain('Vermont');
+    const none = rowOf(html, 9);
+    expect(none).not.toContain('Vermont');
+    expect(none).not.toContain('data-state-flag');
+    expect(none.match(/data-item-places-line/g)).toHaveLength(1);
+  });
   it('a row with nothing new has no summary and is byte-identical to the render with no marks at all', () => {
     const withMarks = keep(list(items, marked));
     const without = keep(list(items));
