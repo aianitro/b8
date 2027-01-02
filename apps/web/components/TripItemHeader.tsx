@@ -350,7 +350,8 @@ export default function TripItemHeader({ trip, members, today, history = null, h
       <FieldError field="dates" state={fields.dates} />
       <FieldError field="went" state={fields.went} />
       <TripNoteEdit note={shown.note} onSave={saveNote} onEdit={() => clear('note')} />
-      <FieldTick state={fields.note} />
+      {/* A flex box so the idle (empty) live region takes no line: as a bare inline-flex it left a blank row under the photo. */}
+      <div className="flex"><FieldTick state={fields.note} /></div>
       <FieldError field="note" state={fields.note} />
     </>
   );
