@@ -168,6 +168,8 @@ export default function TripPlacesEdit({ trip, today, onRemove, onRestore, onDat
   const markAt = (i: number) => {
     const at = placed?.[i] ?? null;
     if (at === null || newPlaces === undefined) return null;
+    // Owner 2027-01-02: a city or typed-place line carries no "New state"; the regions strip under the cover marks the state.
+    if (at.category && at.mark.category === 'state') return null;
     return <NewPlaceTag identity={`${at.mark.kind}:${at.mark.code}`} text={newMarkText(at.mark, trip.memberIds, newPlaces.context.names, { category: at.category })} memberIds={at.mark.memberIds} colors={newPlaces.context.colors} />;
   };
   const numbered = stopNumbers !== undefined && Object.keys(stopNumbers).length > 0;

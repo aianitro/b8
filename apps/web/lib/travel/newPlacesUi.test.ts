@@ -172,14 +172,15 @@ describe('NP-W1: the list row chips (owner 2027-01-01, supersedes the summary li
 // ─── NP-W2 ───────────────────────────────────────────────────────────────────────────────────
 
 describe('NP-W2: the Places box of the item page', () => {
-  it('marks NZ New on its line and state:VT "New state for ZQNP Bob" on the city line, nothing else', () => {
+  // Owner 2027-01-02: a city line no longer carries "New state"; the regions strip under the cover marks the state.
+  it('marks NZ New on its line and nothing on the city line holding state:VT', () => {
     const html = keep(placesEdit(DETAIL(), W2_HISTORY));
-    expect(marks(html)).toEqual(['country:NZ | New', 'state:VT | New state for ZQNP Bob']);
+    expect(marks(html)).toEqual(['country:NZ | New']);
     const lines = [...html.matchAll(/<li [^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[0]);
     expect(lines[0]).toContain('data-item-place="country"');
     expect(lines[0]).toContain('data-new-place="country:NZ"');
     expect(lines[1]).toContain('data-item-city="unresolved"');
-    expect(lines[1]).toContain('data-new-place="state:VT"');
+    expect(lines[1]).not.toContain('data-new-place');
   });
   it('with no history the markup is byte-identical to the prop omitted', () => {
     const omitted = placesEdit(DETAIL());
@@ -190,7 +191,7 @@ describe('NP-W2: the Places box of the item page', () => {
     expect(omitted).not.toContain('data-new-place');
   });
   it('the head derives the same marks from a history, and draws none for a null history (byte-identical to none given)', () => {
-    expect(marks(stripRegions(keep(header(DETAIL(), W2_HISTORY))))).toEqual(['country:NZ | New', 'state:VT | New state for ZQNP Bob']);
+    expect(marks(stripRegions(keep(header(DETAIL(), W2_HISTORY))))).toEqual(['country:NZ | New']);
     // Owner 2027-01-02: the regions strip under the cover carries the same state mark as a plain "New" chip.
     const strip = header(DETAIL(), W2_HISTORY).match(/<section data-item-regions=""[\s\S]*?<\/section>/)?.[0] ?? '';
     expect(marks(strip)).toEqual(['state:VT | New']);
@@ -200,7 +201,7 @@ describe('NP-W2: the Places box of the item page', () => {
   });
   it("the head leaves the item's own stored copy out of the history", () => {
     const self: NewPlaceItem = { id: 7, periodStart: '2080-01-01', tab: 'past', memberIds: [1, 2], places: [{ kind: 'country', code: 'NZ' }], cities: [] };
-    expect(marks(stripRegions(header(DETAIL(), [self])))).toEqual(['country:NZ | New', 'state:VT | New state']);
+    expect(marks(stripRegions(header(DETAIL(), [self])))).toEqual(['country:NZ | New']);
   });
 });
 
@@ -210,7 +211,7 @@ describe('NP-W3: a mark is wrapping text in the flow', () => {
   it('is a span with min-w-0 and break-words, and no positioning, nowrap or z class', () => {
     const html = placesEdit(DETAIL(), W2_HISTORY);
     const tags = [...html.matchAll(/<(\w+) data-new-place="[^"]*"[^>]*>/g)];
-    expect(tags.length).toBe(2);
+    expect(tags.length).toBe(1);
     for (const [tag, name] of tags) {
       expect(name).toBe('span');
       const cls = tag.match(/class="([^"]*)"/)?.[1] ?? '';

@@ -234,18 +234,19 @@ describe('NP-P3: a failed list draws no summary and hands no history', () => {
 // ─── NP-P4 ───────────────────────────────────────────────────────────────────────────────────
 
 describe('NP-P4: the item page of D', () => {
+  // Owner 2027-01-02: the city line holding VT carries no "New state"; the regions strip above the Places box marks VT.
   it('draws exactly the four marks, on the right lines, with two list reads', async () => {
     const html = await itemPage(D);
     expect(marks(html)).toEqual([
+      'state:VT | New',
       'country:IS | New for ZQNP Ann, ZQNP Bob',
       'country:NZ | New for ZQNP Cy',
       'territory:PF | New',
-      'state:VT | New state',
     ]);
     const lines = [...html.matchAll(/<li [^>]*data-item-(?:place|city)="[^"]*"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[0]);
     expect(lines).toHaveLength(4);
     expect(lines[3]).toContain('data-item-city="unresolved"');
-    expect(lines[3]).toContain('data-new-place="state:VT"');
+    expect(lines[3]).not.toContain('data-new-place');
     expect(rec.lists).toEqual(['upcoming', 'past']);
   });
 });
